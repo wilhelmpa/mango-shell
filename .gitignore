@@ -1,0 +1,17 @@
+# Build outputs & Cargo state
+mango-shell-rs/target/
+
+# Python caches & legacy Python prototypes
+scripts/__pycache__/
+scripts/mango-bar.py
+scripts/mango-menu.py
+scripts/mango-shell.py
+
+# Machine-specific / runtime files
+scripts/*.patched
+scripts/setup-keyring-autologin.sh
+pre-cleanup-packages.txt
+theme-backup/
+current-wallpaper
+desktop-positions.json
+shell-config.json
