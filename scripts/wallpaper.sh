@@ -1,9 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-STATE_FILE="/home/wilhelmpa/.config/mango/current-wallpaper"
-WALLPAPER_DIR="/home/wilhelmpa/Bilder/Wallpaper"
-DEFAULT_WP="/home/wilhelmpa/Bilder/Wallpaper/os-x-mountain-lion-5120x3200-24070.jpg"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+MANGO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+STATE_FILE="$MANGO_DIR/current-wallpaper"
+if [ -n "${MANGO_WALLPAPER_DIR:-}" ]; then
+    WALLPAPER_DIR="$MANGO_WALLPAPER_DIR"
+elif [ -d "$HOME/Bilder/Wallpaper" ]; then
+    WALLPAPER_DIR="$HOME/Bilder/Wallpaper"
+elif [ -d "$HOME/Pictures/Wallpaper" ]; then
+    WALLPAPER_DIR="$HOME/Pictures/Wallpaper"
+elif [ -d "$HOME/Wallpapers" ]; then
+    WALLPAPER_DIR="$HOME/Wallpapers"
+else
+    WALLPAPER_DIR="$HOME/Pictures/Wallpaper"
+fi
+DEFAULT_WP=""
 LOCK_FILE="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/mango-wallpaper.lock"
 
 apply_wallpaper() {
@@ -35,14 +47,17 @@ apply_wallpaper() {
 
     exec 9>&-
 
-    if [ ! -f "/home/wilhelmpa/.config/mango/disable-wallpaper-theme" ] && [ -x "/home/wilhelmpa/.config/mango/scripts/wallpaper-theme.py" ]; then
-        setsid -f /home/wilhelmpa/.config/mango/scripts/wallpaper-theme.py apply "$resolved" </dev/null >/dev/null 2>&1
+    if [ ! -f "$MANGO_DIR/disable-wallpaper-theme" ] && [ -x "$SCRIPT_DIR/wallpaper-theme.py" ]; then
+        setsid -f "$SCRIPT_DIR/wallpaper-theme.py" apply "$resolved" </dev/null >/dev/null 2>&1
     fi
 }
 
 first_fallback_wp() {
-    if [ -f "$DEFAULT_WP" ]; then
+    if [ -n "$DEFAULT_WP" ] && [ -f "$DEFAULT_WP" ]; then
         printf '%s\n' "$DEFAULT_WP"
+        return 0
+    fi
+    if [ ! -d "$WALLPAPER_DIR" ]; then
         return 0
     fi
     find "$WALLPAPER_DIR" -maxdepth 1 -type f \

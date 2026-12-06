@@ -28,7 +28,7 @@ THEME_JSON_PATH = os.path.expanduser("~/.config/mango/theme.json")
 GTK4_COLORS_PATH = os.path.expanduser("~/.config/gtk-4.0/mango-wallpaper-colors.css")
 MANGOBAR_CSS_PATH = os.path.expanduser("~/.config/mangobar/style.css")
 GHOSTTY_THEME_PATH = os.path.expanduser("~/.config/ghostty/themes/Neutral Dark")
-MANGO_SHELL_BIN = "/home/wilhelmpa/.config/mango/scripts/mango-shell"
+MANGO_SHELL_BIN = os.path.expanduser("~/.config/mango/scripts/mango-shell")
 
 NEUTRAL_PALETTE: Dict[str, str] = {
     "mode": "neutral",

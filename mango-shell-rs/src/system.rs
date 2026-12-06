@@ -11,15 +11,18 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 
-pub const FAN_SCRIPT: &str = "/home/wilhelmpa/.config/mango/scripts/fan-status.sh";
-pub const POWER_PROFILE_SCRIPT: &str = "/home/wilhelmpa/.config/mango/scripts/power-profile.sh";
-pub const BRIGHTNESS_SCRIPT: &str = "/home/wilhelmpa/.config/mango/scripts/brightness.sh";
-pub const WALLPAPER_SCRIPT: &str = "/home/wilhelmpa/.config/mango/scripts/wallpaper.sh";
+pub fn script_path(name: &str) -> String {
+    home_dir()
+        .join(".config/mango/scripts")
+        .join(name)
+        .to_string_lossy()
+        .into_owned()
+}
 pub const K12_DEV: &str = "/sys/class/ec_gmktec_k12";
 pub const K12_HELPER: &str = "/usr/local/libexec/k12-fan-control";
 
 pub fn home_dir() -> PathBuf {
-    PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/home/wilhelmpa".to_string()))
+    PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".to_string()))
 }
 
 pub fn spawn_detached(prog: &str, args: &[&str]) {
@@ -1075,10 +1078,8 @@ pub fn set_wallpaper_theme_enabled(enabled: bool, current_wp: &str) {
     if enabled {
         let _ = fs::remove_file(&flag);
         if !current_wp.is_empty() && Path::new(current_wp).is_file() {
-            spawn_detached(
-                "/home/wilhelmpa/.config/mango/scripts/wallpaper-theme.py",
-                &["apply", current_wp],
-            );
+            let script = script_path("wallpaper-theme.py");
+            spawn_detached(&script, &["apply", current_wp]);
         }
     } else {
         let _ = fs::write(&flag, "disabled\n");

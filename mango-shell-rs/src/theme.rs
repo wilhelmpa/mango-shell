@@ -2,7 +2,6 @@ use crate::system::{get_current_wallpaper, BarEdge, ShellConfig};
 use image::imageops::FilterType;
 use serde::Deserialize;
 use std::fs;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use wayland_client::protocol::wl_shm;
 
@@ -134,8 +133,7 @@ struct ThemeJson {
 
 pub fn load_theme() -> Theme {
     let mut t = Theme::default();
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/home/wilhelmpa".to_string());
-    let path = PathBuf::from(home).join(".config/mango/theme.json");
+    let path = crate::system::home_dir().join(".config/mango/theme.json");
     let Ok(raw) = fs::read_to_string(path) else {
         return t;
     };
@@ -355,8 +353,7 @@ static LAST_GTK_CSS: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 static LAST_GHOSTTY_BG: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 
 fn sync_gtk_wallpaper_colors(t: &Theme, window_blur_enabled: bool) {
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/home/wilhelmpa".to_string());
-    let gtk_dir = PathBuf::from(home).join(".config/gtk-4.0");
+    let gtk_dir = crate::system::home_dir().join(".config/gtk-4.0");
     if !gtk_dir.is_dir() {
         return;
     }
@@ -407,8 +404,7 @@ fn sync_ghostty_wallpaper_colors(t: &Theme) {
         return;
     }
 
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/home/wilhelmpa".to_string());
-    let path = PathBuf::from(home).join(".config/ghostty/themes/Neutral Dark");
+    let path = crate::system::home_dir().join(".config/ghostty/themes/Neutral Dark");
     let Ok(raw) = fs::read_to_string(&path) else {
         return;
     };

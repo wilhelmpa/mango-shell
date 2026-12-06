@@ -7,10 +7,10 @@ use crate::system::{
     get_power_profile, is_dnd_enabled, launch_app, list_audio_sinks, list_audio_streams,
     list_mako_history, list_mango_layouts, list_minimized_clients, list_wallpapers,
     load_desktop_apps, load_shell_config, mmsg_dispatch, read_clipboard_text, read_fan_state,
-    save_shell_config, search_user_files, set_power_profile, set_stream_volume,
+    save_shell_config, script_path, search_user_files, set_power_profile, set_stream_volume,
     set_wallpaper_theme_enabled, spawn_detached, toggle_dnd, toggle_stream_mute, AppEntry,
     AudioSink, AudioStream, BarEdge, CalendarEvent, ClientInfo, FileHit, K12FanState,
-    LayoutOption, MediaStatus, NotifItem, ShellConfig, ThumbRgba, WallpaperItem, WALLPAPER_SCRIPT,
+    LayoutOption, MediaStatus, NotifItem, ShellConfig, ThumbRgba, WallpaperItem,
 };
 use crate::theme::{hls_to_rgba, MenuBlurBackdrop, Rgba, Theme};
 use calloop::channel::Sender;
@@ -3882,7 +3882,7 @@ impl MenuState {
                     crate::system::home_dir().join(".config/mango/current-wallpaper"),
                     format!("{path}\n"),
                 );
-                spawn_detached(WALLPAPER_SCRIPT, &["set", &path]);
+                spawn_detached(&script_path("wallpaper.sh"), &["set", &path]);
                 MenuEventResult::ApplyTheme
             }
             MenuHitAction::RandomWallpaper => {
@@ -3916,7 +3916,7 @@ impl MenuState {
                         crate::system::home_dir().join(".config/mango/current-wallpaper"),
                         format!("{path}\n"),
                     );
-                    spawn_detached(WALLPAPER_SCRIPT, &["set", &path]);
+                    spawn_detached(&script_path("wallpaper.sh"), &["set", &path]);
                     return MenuEventResult::ApplyTheme;
                 }
                 MenuEventResult::None

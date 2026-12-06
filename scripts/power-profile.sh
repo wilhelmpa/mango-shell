@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 DEST="org.freedesktop.UPower.PowerProfiles"
 OBJ="/org/freedesktop/UPower/PowerProfiles"
 IFACE="org.freedesktop.UPower.PowerProfiles"
@@ -11,7 +13,7 @@ get_profile() {
 
 set_profile() {
     busctl set-property "$DEST" "$OBJ" "$IFACE" ActiveProfile s "$1"
-    /home/wilhelmpa/.config/mango/scripts/mango-bar refresh powerprofile >/dev/null 2>&1 || true
+    "$SCRIPT_DIR/mango-bar" refresh powerprofile >/dev/null 2>&1 || true
     pkill -RTMIN+8 mangobar 2>/dev/null || true
 }
 

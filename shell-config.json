@@ -8,7 +8,7 @@
   "custom_sat": 0,
   "bar_opacity": 50,
   "blur_enabled": true,
-  "blur_strength": 10,
+  "blur_strength": 15,
   "font_scale": 100,
   "dock_size": 25,
   "bar_edge": "bottom",

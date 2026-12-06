@@ -3,7 +3,9 @@ set -euo pipefail
 
 RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 SOCK="$RUNTIME_DIR/mango-shell.sock"
-BIN="/home/wilhelmpa/.config/mango/mango-shell-rs/target/release/mango-shell-rs"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+BIN="$REPO_DIR/mango-shell-rs/target/release/mango-shell-rs"
 
 send_cmd() {
     python3 - "$SOCK" "$*" <<'PY'

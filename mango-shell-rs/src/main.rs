@@ -28,8 +28,7 @@ use crate::system::{
     get_all_clients,
     get_all_monitors, is_dnd_enabled, launch_app, load_desktop_apps, match_app_for_client,
     mmsg_dispatch, mmsg_dispatch_sync, read_audio_label, read_fan_state, read_media_status,
-    run_capture, BarEdge, ClientInfo, MonitorState, BRIGHTNESS_SCRIPT, FAN_SCRIPT,
-    POWER_PROFILE_SCRIPT,
+    run_capture, script_path, BarEdge, ClientInfo, MonitorState,
 };
 use wayland_protocols_wlr::gamma_control::v1::client::{
     zwlr_gamma_control_manager_v1::{self, ZwlrGammaControlManagerV1},
@@ -349,9 +348,9 @@ impl AppState {
                     return;
                 }
                 let val = match key.as_str() {
-                    "fan" => run_capture(FAN_SCRIPT, &[]),
-                    "powerprofile" => run_capture(POWER_PROFILE_SCRIPT, &["status"]),
-                    "brightness" => run_capture(BRIGHTNESS_SCRIPT, &["get"]),
+                    "fan" => run_capture(&script_path("fan-status.sh"), &[]),
+                    "powerprofile" => run_capture(&script_path("power-profile.sh"), &["status"]),
+                    "brightness" => run_capture(&script_path("brightness.sh"), &["get"]),
                     "audio" => Some(read_audio_label()),
                     _ => None,
                 };
@@ -3174,9 +3173,9 @@ impl AppState {
             thread::sleep(Duration::from_millis(80));
             let val = match target {
                 "audio" => Some(read_audio_label()),
-                "powerprofile" => run_capture(POWER_PROFILE_SCRIPT, &["status"]),
-                "brightness" => run_capture(BRIGHTNESS_SCRIPT, &["get"]),
-                "fan" => run_capture(FAN_SCRIPT, &[]),
+                "powerprofile" => run_capture(&script_path("power-profile.sh"), &["status"]),
+                "brightness" => run_capture(&script_path("brightness.sh"), &["get"]),
+                "fan" => run_capture(&script_path("fan-status.sh"), &[]),
                 _ => None,
             };
             if let Some(v) = val {

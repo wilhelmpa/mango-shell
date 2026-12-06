@@ -1,8 +1,8 @@
 use crate::icons::{draw_icon, IconResolver, UiIcon};
 use crate::render::{Canvas, TextEngine};
 use crate::system::{
-    format_de_clock, mmsg_dispatch, spawn_detached, BarEdge, MediaStatus, MonitorState,
-    BRIGHTNESS_SCRIPT, POWER_PROFILE_SCRIPT, WALLPAPER_SCRIPT,
+    format_de_clock, mmsg_dispatch, script_path, spawn_detached, BarEdge, MediaStatus,
+    MonitorState,
 };
 use crate::theme::{Rgba, Theme};
 use chrono::Local;
@@ -1308,12 +1308,12 @@ pub fn handle_bar_click(connector: &str, action: &PillAction, right_click: bool)
             if right_click {
                 return Some("powerprofile".into());
             } else {
-                spawn_detached(POWER_PROFILE_SCRIPT, &["cycle"]);
+                spawn_detached(&script_path("power-profile.sh"), &["cycle"]);
             }
         }
         PillAction::Wallpaper => {
             if right_click {
-                spawn_detached(WALLPAPER_SCRIPT, &["random"]);
+                spawn_detached(&script_path("wallpaper.sh"), &["random"]);
             } else {
                 return Some("wallpaper".into());
             }
@@ -1333,7 +1333,7 @@ pub fn handle_bar_scroll(action: &PillAction, delta_y: f64) -> Option<&'static s
     let up = delta_y < 0.0;
     match action {
         PillAction::Brightness => {
-            spawn_detached(BRIGHTNESS_SCRIPT, &[if up { "up" } else { "down" }, "5"]);
+            spawn_detached(&script_path("brightness.sh"), &[if up { "up" } else { "down" }, "5"]);
             Some("brightness")
         }
         PillAction::Audio => {

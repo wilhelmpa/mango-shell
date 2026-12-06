@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 RUNTIME="${XDG_RUNTIME_DIR:-/tmp}"
 BUS_CACHE="$RUNTIME/mangobar-ddc-buses"
 VAL_CACHE="$RUNTIME/mangobar-ddc-val"
@@ -47,7 +49,7 @@ apply_val() {
     (( target < 10 )) && target=10
     (( target > 100 )) && target=100
     printf '%s\n' "$target" > "$VAL_CACHE"
-    /home/wilhelmpa/.config/mango/scripts/mango-bar refresh brightness >/dev/null 2>&1 || true
+    "$SCRIPT_DIR/mango-bar" refresh brightness >/dev/null 2>&1 || true
     pkill -RTMIN+9 mangobar 2>/dev/null || true
     (
         flock -x 9

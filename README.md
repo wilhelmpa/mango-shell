@@ -69,7 +69,7 @@ Das Design-Panel (`Super + W` oder Klick auf die Design-/Wallpaper-Pill) bietet 
 Das mitgelieferte `shell-config.json` enthält die aktuellen Standardwerte für Bar, Typografie, Glas-Effekte und Fensterabstände (ohne private Kalender-URLs):
 - **Bar & Layout:** `bar_edge: "bottom"`, `dock_size: 25`, `dock_workspace_isolated: true`, `widget_padding: 10` (`Padding H`), `widget_padding_v: 5` (`Rand V`), `window_gap_inner: 8`, `window_gap_outer: 8`.
 - **Typografie & Icons:** `font_scale: 100`, `icon_scale: 100`, `font_weight: 400`.
-- **Farben & Glas:** `tonal_from_wallpaper: true`, `bar_opacity: 50`, `widget_opacity: 40`, `widget_tone: 10`, `blur_enabled: true`, `window_blur_enabled: true`, `blur_strength: 10`, `overlay_border: false`, `inner_border: false`.
+- **Farben & Glas:** `tonal_from_wallpaper: true`, `bar_opacity: 50`, `widget_opacity: 40`, `widget_tone: 10`, `blur_enabled: true`, `window_blur_enabled: true`, `blur_strength: 15`, `overlay_border: false`, `inner_border: false`.
 
 ---
 
@@ -124,20 +124,64 @@ Das mitgelieferte `shell-config.json` enthält die aktuellen Standardwerte für 
 
 ---
 
-## Abhängigkeiten & Build
+## Installation
 
-**Laufzeit:**
-- `mango` (`MangoWM`, `mmsg`), `swaybg`, `mako` (`makoctl`)
-- `wireplumber` / `pipewire` (`pw-dump`, `wpctl`), optional `playerctl` (MPRIS2-Mediensteuerung)
-- `grim`, `wl-clipboard` (`wl-copy`), optional `wf-recorder` (Bildschirmvideos)
-- `glib2` (`gio` für `.desktop`-Starts & Papierkorb), `ddcutil` (Monitorhelligkeit), `power-profiles-daemon` (`powerprofilesctl`)
-- **Inter**-Schriftart (v4.x empfohlen für variable Gewichte `300–700`) und **Colloid**-Icon-Theme (`~/.local/share/icons/Colloid-Grey-Dark` o. ä.)
+Alle Skripte und Konfigurationsdateien verwenden dynamisch `$HOME` bzw. skript-relative Pfade — es ist kein fester Benutzername eingetragen.
 
-**Kompilieren & Starten:**
+### 1. Abhängigkeiten installieren
+
+**Build- & Laufzeit-Abhängigkeiten:**
+- **Compositor & Basis:** `mango` (`MangoWM`, `mmsg`), Rust (`cargo`, `rustc`), `swaybg`, `mako` (`makoctl`), `swayidle`
+- **Audio & Medien:** `wireplumber`, `pipewire` (`pw-dump`, `wpctl`), optional `playerctl` (MPRIS2-Steuerung)
+- **Capture & Zwischenablage:** `grim`, `wl-clipboard` (`wl-copy`), optional `wf-recorder` (Bildschirmvideos)
+- **System & Hardware:** `glib2` (`gio` für `.desktop`-Starts & Papierkorb), `ddcutil` (Monitorhelligkeit), `power-profiles-daemon` (`powerprofilesctl`), `lxqt-policykit` (oder ein Polkit-Agent)
+- **Schrift & Icons:** **Inter** (v4.x empfohlen für variable Gewichte `300–700`) und das **Colloid**-Icon-Theme (z. B. `~/.local/share/icons/Colloid-Grey-Dark`)
+
+**Beispiel für Fedora:**
+```bash
+sudo dnf install -y \
+  cargo rust swaybg mako swayidle wireplumber pipewire \
+  grim wl-clipboard wf-recorder glib2 ddcutil \
+  power-profiles-daemon playerctl lxqt-policykit
+```
+*(Unter Arch/Debian/anderen Distros die entsprechenden Paketnamen inkl. `mangowm`/`mango` aus dem Paketmanager bzw. AUR/Quelltext installieren.)*
+
+### 2. Repository nach `~/.config/mango` klonen
+
+```bash
+# Bestehende Mango-Konfiguration ggf. sichern
+[ -d ~/.config/mango ] && mv ~/.config/mango ~/.config/mango.bak
+
+git clone https://github.com/wilhelmpa/mango-shell.git ~/.config/mango
+chmod +x ~/.config/mango/scripts/*
+```
+
+### 3. `mango-shell-rs` bauen
+
 ```bash
 cd ~/.config/mango/mango-shell-rs
 cargo build --release
+```
 
-# Daemon neu starten
+### 4. Monitore & Wallpaper anpassen
+
+- **Monitore:** In [`config.conf`](config.conf) die `monitor_rule`-Zeilen (und ggf. die Output-Namen in [`scripts/idle.sh`](scripts/idle.sh)) an die eigenen Anschlüsse anpassen (ermittelbar über `wlr-randr` oder `mmsg -g -o`).
+- **Wallpaper:** Eigene Hintergrundbilder in `~/Pictures/Wallpaper`, `~/Bilder/Wallpaper` oder `~/Wallpapers` ablegen (alternativ `MANGO_WALLPAPER_DIR` setzen).
+
+### 5. Starten & Konfig neu laden
+
+```bash
+# MangoWM-Konfiguration neu laden (oder MangoWM neu starten)
+mmsg dispatch reload_config
+
+# Shell-Daemon starten bzw. neu starten
 ~/.config/mango/scripts/mango-shell restart
 ```
+
+### Optional: GTK4/GTK3 & Ghostty Glas-Integration
+
+`mango-shell-rs` schreibt bei jedem Wallpaper-/Farbwechsel automatisch:
+- `~/.config/gtk-4.0/mango-wallpaper-colors.css` (definiert u. a. `@wp_win_bg` — je nach **`Fenster`**-Blur-Schalter halbtransparent oder deckend)
+- `~/.config/ghostty/themes/Neutral Dark` (und passt `background-opacity` in `~/.config/ghostty/config.ghostty` inkl. Live-Reload per `SIGUSR2` an)
+
+Um das Glas-Theme in GTK4/GTK3-Apps zu nutzen, einfach `@import url("mango-wallpaper-colors.css");` in `~/.config/gtk-4.0/gtk.css` bzw. `@import url("../gtk-4.0/mango-wallpaper-colors.css");` in `~/.config/gtk-3.0/gtk.css` einbinden und die Hintergrundfarben über `@wp_win_bg` setzen. In Ghostty genügt `theme = Neutral Dark`.
