@@ -622,7 +622,7 @@ impl MenuState {
         self.icon_scale_slider = None;
 
         // First compute exact height + layout before creating the canvas
-        match kind {
+        let mut canvas = match kind {
             MenuKind::Apps => self.render_apps(w, scale, theme, text),
             MenuKind::Layout => self.render_layout(w, scale, theme, text),
             MenuKind::Wallpaper => self.render_wallpaper(w, scale, theme, text),
@@ -635,7 +635,11 @@ impl MenuState {
             MenuKind::DockContext => self.render_dock_context(w, scale, theme, text),
             MenuKind::Display => self.render_display(w, scale, theme, text),
             MenuKind::DesktopContext => self.render_desktop_context(w, scale, theme, text),
+        }?;
+        if self.shell_config.blur_enabled && self.shell_config.bar_opacity > 0 {
+            canvas.clip_rounded_rect_hard(12.0);
         }
+        Some(canvas)
     }
 
     fn draw_card_frame(
@@ -644,8 +648,13 @@ impl MenuState {
         h: f32,
         theme: &Theme,
         show_border: bool,
+        hard_blur_mask: bool,
     ) {
-        canvas.fill_rounded_rect(0.0, 0.0, w, h, 12.0, theme.bg);
+        if hard_blur_mask {
+            canvas.fill_rounded_rect_hard(12.0, theme.bg);
+        } else {
+            canvas.fill_rounded_rect(0.0, 0.0, w, h, 12.0, theme.bg);
+        }
         if show_border {
             canvas.stroke_rounded_rect(0.5, 0.5, w - 1.0, h - 1.0, 11.5, 1.0, theme.border);
         }
@@ -755,7 +764,7 @@ impl MenuState {
         }
 
         let mut canvas = Canvas::new(w as u32, total_h, scale)?;
-        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme, self.shell_config.overlay_border);
+        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme, self.shell_config.overlay_border, self.shell_config.blur_enabled);
         self.draw_search_box(&mut canvas, text, pad_x, pad_y, w - 2.0 * pad_x, "Apps, Rechnen (=), Dateien…", theme);
 
         let icon_target_px = (20 * scale.max(1)) as u32;
@@ -949,7 +958,7 @@ impl MenuState {
         self.scroll_y = self.scroll_y.clamp(0.0, self.max_scroll);
 
         let mut canvas = Canvas::new(w as u32, total_h, scale)?;
-        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme, self.shell_config.overlay_border);
+        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme, self.shell_config.overlay_border, self.shell_config.blur_enabled);
 
         let item_w = w - 2.0 * pad_x - if self.max_scroll > 0.0 { 8.0 } else { 0.0 };
         let mut view = Canvas::new(w as u32, view_h.ceil() as u32, scale)?;
@@ -1006,7 +1015,7 @@ impl MenuState {
         }
 
         let mut canvas = Canvas::new(w as u32, total_h, scale)?;
-        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme, self.shell_config.overlay_border);
+        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme, self.shell_config.overlay_border, self.shell_config.blur_enabled);
         if !header.is_empty() {
             canvas.draw_text_left(text, header, pad_x + 8.0, pad_y + 10.0, 11.0, theme.fg_muted, None);
         }
@@ -1124,7 +1133,7 @@ impl MenuState {
         self.max_scroll = 0.0;
 
         let mut canvas = Canvas::new(w as u32, total_h, scale)?;
-        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme, self.shell_config.overlay_border);
+        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme, self.shell_config.overlay_border, self.shell_config.blur_enabled);
 
         canvas.draw_text_left(text, "Anzeige & Nachtlicht", pad_x + 4.0, pad_y + 10.0, 11.0, theme.fg_muted, None);
 
@@ -1282,7 +1291,7 @@ impl MenuState {
         self.scroll_y = self.scroll_y.clamp(0.0, self.max_scroll);
 
         let mut canvas = Canvas::new(w as u32, total_h, scale)?;
-        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme, self.shell_config.overlay_border);
+        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme, self.shell_config.overlay_border, self.shell_config.blur_enabled);
 
         let month_name = match self.cal_month {
             1 => "Januar",
@@ -1747,7 +1756,7 @@ impl MenuState {
             self.card_height = total_h;
             self.max_scroll = 0.0;
             let mut canvas = Canvas::new(w as u32, total_h, scale)?;
-            Self::draw_card_frame(&mut canvas, w, total_h as f32, theme, self.shell_config.overlay_border);
+            Self::draw_card_frame(&mut canvas, w, total_h as f32, theme, self.shell_config.overlay_border, self.shell_config.blur_enabled);
             canvas.draw_text_left(text, &hdr, pad_x + 8.0, pad_y + 10.0, 11.0, theme.fg_muted, None);
             canvas.draw_text_left(text, "Keine minimierten Fenster", pad_x + 8.0, pad_y + hdr_h + 8.0, 11.0, theme.fg_dim, None);
 
@@ -1782,7 +1791,7 @@ impl MenuState {
         self.scroll_y = self.scroll_y.clamp(0.0, self.max_scroll);
 
         let mut canvas = Canvas::new(w as u32, total_h, scale)?;
-        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme, self.shell_config.overlay_border);
+        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme, self.shell_config.overlay_border, self.shell_config.blur_enabled);
         canvas.draw_text_left(text, &hdr, pad_x + 8.0, pad_y + 10.0, 11.0, theme.fg_muted, None);
 
         let icon_target_px = (18 * scale.max(1)) as u32;
@@ -1893,7 +1902,7 @@ impl MenuState {
         self.scroll_y = self.scroll_y.clamp(0.0, self.max_scroll);
 
         let mut canvas = Canvas::new(w as u32, total_h, scale)?;
-        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme, self.shell_config.overlay_border);
+        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme, self.shell_config.overlay_border, self.shell_config.blur_enabled);
 
         // Top volume row
         let mute_x = pad_x + 4.0;
@@ -2054,7 +2063,7 @@ impl MenuState {
         self.max_scroll = 0.0;
 
         let mut canvas = Canvas::new(w as u32, total_h, scale)?;
-        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme, self.shell_config.overlay_border);
+        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme, self.shell_config.overlay_border, self.shell_config.blur_enabled);
 
         // Header
         draw_icon(&mut canvas, UiIcon::Fan, pad_x + 14.0, pad_y + 12.0, 14.0, theme.fg_main);
@@ -2197,7 +2206,7 @@ impl MenuState {
         }
 
         let mut canvas = Canvas::new(w as u32, total_h, scale)?;
-        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme, self.shell_config.overlay_border);
+        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme, self.shell_config.overlay_border, self.shell_config.blur_enabled);
 
         let hdr_txt = format!("Wallpaper & Design  ·  {}", self.wallpapers.len());
         canvas.draw_text_left(text, &hdr_txt, pad_x + 4.0, pad_y + 13.0, 12.0, theme.fg_muted, None);

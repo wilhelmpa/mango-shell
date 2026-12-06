@@ -107,6 +107,104 @@ impl Canvas {
             .fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
     }
 
+    /// Exact symmetric rounded-rect fill with hard 1-bit outer alpha edge (no partial-alpha
+    /// fringe pixels). Used for surfaces behind scenefx `transparency_mask_source` blur, where
+    /// any pixel with `alpha > 0` triggers full-strength 100% blur in the stencil buffer.
+    pub fn fill_rounded_rect_hard(&mut self, r: f32, color: Rgba) {
+        if color.a == 0 {
+            return;
+        }
+        let pw = self.pixmap.width() as usize;
+        let ph = self.pixmap.height() as usize;
+        let sc = self.scale.max(1) as f32;
+        let r_px = (r * sc).max(0.0).min(pw as f32 * 0.5).min(ph as f32 * 0.5);
+        let r2 = r_px * r_px;
+        let pw_f = pw as f32;
+        let ph_f = ph as f32;
+        let a = color.a as u32;
+        let pr = ((color.r as u32 * a + 127) / 255) as u8;
+        let pg = ((color.g as u32 * a + 127) / 255) as u8;
+        let pb = ((color.b as u32 * a + 127) / 255) as u8;
+        let pa = color.a;
+        let data = self.pixmap.data_mut();
+        for py in 0..ph {
+            let fy = py as f32 + 0.5;
+            let in_top = fy < r_px;
+            let in_bot = fy > ph_f - r_px;
+            let dy = if in_top {
+                r_px - fy
+            } else if in_bot {
+                fy - (ph_f - r_px)
+            } else {
+                0.0
+            };
+            let dy2 = dy * dy;
+            let row_off = py * pw * 4;
+            for px in 0..pw {
+                if in_top || in_bot {
+                    let fx = px as f32 + 0.5;
+                    let dx = if fx < r_px {
+                        r_px - fx
+                    } else if fx > pw_f - r_px {
+                        fx - (pw_f - r_px)
+                    } else {
+                        0.0
+                    };
+                    if dx > 0.0 && dx * dx + dy2 > r2 {
+                        continue;
+                    }
+                }
+                let idx = row_off + px * 4;
+                data[idx] = pr;
+                data[idx + 1] = pg;
+                data[idx + 2] = pb;
+                data[idx + 3] = pa;
+            }
+        }
+    }
+
+    /// Zero out any stray outer-corner pixels outside the exact symmetric rounded-rect SDF
+    /// (e.g. anti-aliased stroke spillover when `overlay_border` is enabled alongside blur).
+    pub fn clip_rounded_rect_hard(&mut self, r: f32) {
+        let pw = self.pixmap.width() as usize;
+        let ph = self.pixmap.height() as usize;
+        let sc = self.scale.max(1) as f32;
+        let r_px = (r * sc).max(0.0).min(pw as f32 * 0.5).min(ph as f32 * 0.5);
+        if r_px <= 0.0 {
+            return;
+        }
+        let r2 = r_px * r_px;
+        let pw_f = pw as f32;
+        let ph_f = ph as f32;
+        let band = (r_px.ceil() as usize).min(pw).min(ph);
+        let data = self.pixmap.data_mut();
+        let clear_corner = |data: &mut [u8],
+                            y_range: std::ops::Range<usize>,
+                            x_range: std::ops::Range<usize>,
+                            cx: f32,
+                            cy: f32| {
+            for py in y_range {
+                let dy = (py as f32 + 0.5) - cy;
+                let dy2 = dy * dy;
+                let row_off = py * pw * 4;
+                for px in x_range.clone() {
+                    let dx = (px as f32 + 0.5) - cx;
+                    if dx * dx + dy2 > r2 {
+                        let idx = row_off + px * 4;
+                        data[idx] = 0;
+                        data[idx + 1] = 0;
+                        data[idx + 2] = 0;
+                        data[idx + 3] = 0;
+                    }
+                }
+            }
+        };
+        clear_corner(data, 0..band, 0..band, r_px, r_px);
+        clear_corner(data, 0..band, (pw - band)..pw, pw_f - r_px, r_px);
+        clear_corner(data, (ph - band)..ph, 0..band, r_px, ph_f - r_px);
+        clear_corner(data, (ph - band)..ph, (pw - band)..pw, pw_f - r_px, ph_f - r_px);
+    }
+
     pub fn stroke_rounded_rect(
         &mut self,
         x: f32,
