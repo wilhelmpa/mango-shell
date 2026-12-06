@@ -276,6 +276,8 @@ pub struct MenuState {
     pub font_scale_dragging: bool,
     pub dock_size_slider: Option<SliderRect>,
     pub dock_size_dragging: bool,
+    pub widget_padding_slider: Option<SliderRect>,
+    pub widget_padding_dragging: bool,
     pub widget_opacity_slider: Option<SliderRect>,
     pub widget_opacity_dragging: bool,
     pub icon_scale_slider: Option<SliderRect>,
@@ -350,6 +352,8 @@ impl MenuState {
             font_scale_dragging: false,
             dock_size_slider: None,
             dock_size_dragging: false,
+            widget_padding_slider: None,
+            widget_padding_dragging: false,
             widget_opacity_slider: None,
             widget_opacity_dragging: false,
             icon_scale_slider: None,
@@ -468,6 +472,7 @@ impl MenuState {
             || self.blur_dragging
             || self.font_scale_dragging
             || self.dock_size_dragging
+            || self.widget_padding_dragging
             || self.widget_opacity_dragging
             || self.icon_scale_dragging
     }
@@ -483,6 +488,7 @@ impl MenuState {
         self.blur_dragging = false;
         self.font_scale_dragging = false;
         self.dock_size_dragging = false;
+        self.widget_padding_dragging = false;
         self.widget_opacity_dragging = false;
         self.icon_scale_dragging = false;
     }
@@ -634,6 +640,7 @@ impl MenuState {
         self.blur_slider = None;
         self.font_scale_slider = None;
         self.dock_size_slider = None;
+        self.widget_padding_slider = None;
         self.widget_opacity_slider = None;
         self.icon_scale_slider = None;
 
@@ -2970,10 +2977,24 @@ impl MenuState {
                     text,
                     in_x,
                     c2_y + 28.0,
-                    in_w,
+                    half_w,
                     "Dock-Größe",
                     &format!("{dk_sz} px"),
                     ((dk_sz - 20) as f32) / 16.0,
+                    true,
+                    theme,
+                ));
+
+                let wp_px = self.shell_config.widget_padding.clamp(4, 16);
+                self.widget_padding_slider = Some(Self::draw_design_slider(
+                    &mut canvas,
+                    text,
+                    col2_x,
+                    c2_y + 28.0,
+                    half_w,
+                    "Widget-Padding",
+                    &format!("{wp_px} px"),
+                    ((wp_px - 4) as f32) / 12.0,
                     true,
                     theme,
                 ));
@@ -3039,7 +3060,7 @@ impl MenuState {
                     Some(in_w - 54.0),
                 );
 
-                let cap = format!("Schrift {fs_pct}% ({fw_name}) · Symbole {is_pct}% · Dock {dk_sz} px");
+                let cap = format!("Schrift {fs_pct}% ({fw_name}) · Symbole {is_pct}% · Dock {dk_sz} · Pad {wp_px} px");
                 canvas.draw_text_center(
                     text,
                     &cap,
@@ -3241,6 +3262,7 @@ impl MenuState {
                 (self.font_scale_slider, &mut self.font_scale_dragging),
                 (self.icon_scale_slider, &mut self.icon_scale_dragging),
                 (self.dock_size_slider, &mut self.dock_size_dragging),
+                (self.widget_padding_slider, &mut self.widget_padding_dragging),
             ] {
                 if let Some(sl) = rect_opt {
                     if x >= sl.x && x <= sl.x + sl.w && y >= sl.y && y <= sl.y + sl.h {
@@ -3412,6 +3434,20 @@ impl MenuState {
                     self.shell_config.dock_size = dk;
                     save_shell_config(&self.shell_config);
                     return MenuEventResult::ApplyBarLayout;
+                }
+            }
+            return MenuEventResult::None;
+        }
+        if self.widget_padding_dragging {
+            if let Some(wpsl) = self.widget_padding_slider {
+                let real_x = wpsl.x + 6.0;
+                let real_w = (wpsl.w - 12.0).max(1.0);
+                let frac = ((x - real_x) / real_w).clamp(0.0, 1.0);
+                let wp = (4.0 + frac * 12.0).round() as u8;
+                if self.shell_config.widget_padding != wp {
+                    self.shell_config.widget_padding = wp;
+                    save_shell_config(&self.shell_config);
+                    return MenuEventResult::ApplyTheme;
                 }
             }
             return MenuEventResult::None;

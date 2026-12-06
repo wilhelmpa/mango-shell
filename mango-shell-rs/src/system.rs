@@ -900,6 +900,10 @@ fn default_border_hue() -> u16 {
     210
 }
 
+fn default_widget_padding() -> u8 {
+    9
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum WidgetBgMode {
@@ -990,6 +994,8 @@ pub struct ShellConfig {
     pub border_hue: u16,
     #[serde(default)]
     pub border_sat: u8,
+    #[serde(default = "default_widget_padding")]
+    pub widget_padding: u8,
 }
 
 impl Default for ShellConfig {
@@ -1017,6 +1023,7 @@ impl Default for ShellConfig {
             border_custom_color: false,
             border_hue: 210,
             border_sat: 0,
+            widget_padding: 9,
         }
     }
 }

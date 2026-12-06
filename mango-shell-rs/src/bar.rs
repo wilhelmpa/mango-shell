@@ -134,16 +134,16 @@ fn parse_audio_pill(raw: &str) -> (UiIcon, &str) {
     (icon, if clean.is_empty() { "—" } else { clean })
 }
 
-fn pill_width(text: &mut TextEngine, icon: Option<UiIcon>, label: &str, min_w: f32) -> f32 {
-    if icon.is_some() && label.is_empty() {
-        return min_w;
-    }
+fn pill_width(text: &mut TextEngine, icon: Option<UiIcon>, label: &str, min_w: f32, pad_x: f32) -> f32 {
     let ico_sz = BAR_ICON_SIZE * crate::icons::icon_scale_factor();
+    if icon.is_some() && label.is_empty() {
+        return (ico_sz + 2.0 * pad_x).ceil().max(min_w);
+    }
     let tw = text.measure_width(label, FONT_SIZE);
     let w = if icon.is_some() {
-        ico_sz + ICON_TEXT_GAP + tw + 18.0
+        ico_sz + ICON_TEXT_GAP + tw + 2.0 * pad_x
     } else {
-        tw + 18.0
+        tw + 2.0 * pad_x
     };
     w.ceil().max(min_w)
 }
@@ -274,6 +274,7 @@ pub fn render_bar(
     height_logical: u32,
     edge: BarEdge,
     dock_size: u8,
+    widget_padding: u8,
     scale: i32,
     theme: &Theme,
     text: &mut TextEngine,
@@ -290,6 +291,7 @@ pub fn render_bar(
             height_logical,
             edge,
             dock_size,
+            widget_padding,
             scale,
             theme,
             text,
@@ -306,6 +308,7 @@ pub fn render_bar(
         height_logical,
         edge,
         dock_size,
+        widget_padding,
         scale,
         theme,
         text,
@@ -324,6 +327,7 @@ fn render_bar_horizontal(
     height_logical: u32,
     edge: BarEdge,
     dock_size: u8,
+    widget_padding: u8,
     scale: i32,
     theme: &Theme,
     text: &mut TextEngine,
@@ -340,6 +344,10 @@ fn render_bar_horizontal(
     let pill_h = (h - 12.0).max(22.0);
     let pill_y = (h - pill_h) * 0.5;
     let square_w = pill_h;
+    let pad_x = widget_padding.clamp(4, 16) as f32;
+    let gap = (pad_x * 0.55).round().clamp(3.0, 9.0);
+    let ico_sz = BAR_ICON_SIZE * crate::icons::icon_scale_factor();
+    let icon_pill_w = (ico_sz + 2.0 * pad_x).ceil().max(square_w);
     let dock_icon_sz = (dock_size.clamp(20, 36) as f32).min(h - 6.0);
     let dock_pill_w = (dock_icon_sz + 1.0).max(square_w);
 
@@ -347,14 +355,15 @@ fn render_bar_horizontal(
 
     let mut hits: Vec<HitRect> = Vec::with_capacity(32);
     let cy = h * 0.5;
-    let gap = 5.0f32;
     let mut lx = 8.0f32;
 
     // --- Center geometry pre-calculated for left dock overflow guard ---
     let ws_slot = (pill_h - 4.0).max(18.0);
     let media_ctrl_w = 4.0 + 3.0 * ws_slot + 4.0;
     let dnd_extra = if status.dnd_enabled { 12.0 } else { 0.0 };
-    let clk_w = (text.measure_width(&status.clock, FONT_SIZE) + 28.0 + dnd_extra).ceil();
+    let clk_w = (text.measure_width(&status.clock, FONT_SIZE) + 2.0 * pad_x + dnd_extra)
+        .ceil()
+        .max(square_w);
     let center_total_w = if status.media.is_some() {
         clk_w + gap + media_ctrl_w
     } else {
@@ -383,7 +392,7 @@ fn render_bar_horizontal(
         mon.layout_symbol.as_str()
     };
 
-    // --- Left: Apps (icon-only, symmetric with Power) ---
+    // --- Left: Apps (icon-only, symmetric with Power & other icon pills) ---
     draw_pill(
         &mut canvas,
         text,
@@ -392,7 +401,7 @@ fn render_bar_horizontal(
         hover_idx,
         lx,
         pill_y,
-        square_w,
+        icon_pill_w,
         pill_h,
         Some(UiIcon::Apps),
         "",
@@ -400,7 +409,7 @@ fn render_bar_horizontal(
         theme.fg_main,
         PillAction::Menu("apps".into()),
     );
-    lx += square_w + gap;
+    lx += icon_pill_w + gap;
 
     // --- Left: Workspaces & Layout (seamless segmented pill, layout right next to active workspace) ---
     let ws_pad = 2.0f32;
@@ -450,7 +459,7 @@ fn render_bar_horizontal(
             theme.fg_soft
         };
         if show_desktop_tag == Some(t.index) && t.client_count == 0 {
-            draw_icon(&mut canvas, UiIcon::Desktop, wx + ws_slot * 0.5, cy, 13.0, fg);
+            draw_icon(&mut canvas, UiIcon::Desktop, wx + ws_slot * 0.5, cy, 14.0, fg);
         } else {
             let lbl = t.index.to_string();
             canvas.draw_text_center(text, &lbl, wx + ws_slot * 0.5, cy, FONT_SIZE, fg, None);
@@ -606,7 +615,7 @@ fn render_bar_horizontal(
                 h: pill_h,
                 action: PillAction::Dock(di),
             });
-            lx += dock_pill_w + 4.0;
+            lx += dock_pill_w + (gap - 1.0).max(3.0);
         }
     }
 
@@ -647,7 +656,7 @@ fn render_bar_horizontal(
     right_specs.push((
         Some(UiIcon::Power),
         String::new(),
-        square_w,
+        icon_pill_w,
         theme.popover,
         theme.fg_main,
         PillAction::Menu("power".into()),
@@ -656,7 +665,7 @@ fn render_bar_horizontal(
     right_specs.push((
         Some(aud_ico),
         aud_lbl.to_string(),
-        pill_width(text, Some(aud_ico), aud_lbl, square_w),
+        pill_width(text, Some(aud_ico), aud_lbl, square_w, pad_x),
         theme.dialog,
         theme.fg_soft,
         PillAction::Audio,
@@ -670,7 +679,7 @@ fn render_bar_horizontal(
     right_specs.push((
         Some(UiIcon::Brightness),
         bri_lbl.to_string(),
-        pill_width(text, Some(UiIcon::Brightness), bri_lbl, square_w),
+        pill_width(text, Some(UiIcon::Brightness), bri_lbl, square_w, pad_x),
         bri_bg,
         bri_fg,
         PillAction::Brightness,
@@ -679,7 +688,7 @@ fn render_bar_horizontal(
     right_specs.push((
         Some(pp_ico),
         pp_lbl.to_string(),
-        pill_width(text, Some(pp_ico), pp_lbl, square_w),
+        pill_width(text, Some(pp_ico), pp_lbl, square_w, pad_x),
         theme.dialog,
         theme.fg_soft,
         PillAction::PowerProfile,
@@ -688,7 +697,7 @@ fn render_bar_horizontal(
     right_specs.push((
         Some(UiIcon::Fan),
         fan_lbl.to_string(),
-        pill_width(text, Some(UiIcon::Fan), fan_lbl, square_w),
+        pill_width(text, Some(UiIcon::Fan), fan_lbl, square_w, pad_x),
         theme.dialog,
         theme.fg_soft,
         PillAction::Menu("fan".into()),
@@ -698,7 +707,7 @@ fn render_bar_horizontal(
         right_specs.push((
             Some(UiIcon::Stop),
             rec_lbl.clone(),
-            pill_width(text, Some(UiIcon::Stop), &rec_lbl, square_w),
+            pill_width(text, Some(UiIcon::Stop), &rec_lbl, square_w, pad_x),
             theme.alert_bg,
             theme.alert_fg,
             PillAction::StopRecording,
@@ -707,7 +716,7 @@ fn render_bar_horizontal(
         right_specs.push((
             Some(UiIcon::Camera),
             String::new(),
-            square_w,
+            icon_pill_w,
             theme.dialog,
             theme.fg_soft,
             PillAction::Capture,
@@ -716,7 +725,7 @@ fn render_bar_horizontal(
     right_specs.push((
         Some(UiIcon::Wallpaper),
         String::new(),
-        square_w,
+        icon_pill_w,
         theme.dialog,
         theme.fg_soft,
         PillAction::Wallpaper,
@@ -776,7 +785,7 @@ fn render_bar_horizontal(
                 } else {
                     theme.fg_soft
                 };
-                draw_icon(&mut canvas, ico, bx + ws_slot * 0.5, cy, 12.5, ifg);
+                draw_icon(&mut canvas, ico, bx + ws_slot * 0.5, cy, 13.5, ifg);
                 hits.push(HitRect {
                     x: bx,
                     y: pill_y,
@@ -798,6 +807,7 @@ fn render_bar_vertical(
     height_logical: u32,
     edge: BarEdge,
     dock_size: u8,
+    widget_padding: u8,
     scale: i32,
     theme: &Theme,
     text: &mut TextEngine,
@@ -814,7 +824,8 @@ fn render_bar_vertical(
     let pill_w = (w - 12.0).max(24.0);
     let pill_x = (w - pill_w) * 0.5;
     let cx = w * 0.5;
-    let gap = 5.0f32;
+    let pad = widget_padding.clamp(4, 16) as f32;
+    let gap = (pad * 0.55).round().clamp(3.0, 9.0);
     let dock_icon_sz = (dock_size.clamp(20, 36) as f32).min(w - 6.0);
     let dock_pill_h = (dock_icon_sz + 1.0).max(pill_w);
 
@@ -823,7 +834,7 @@ fn render_bar_vertical(
 
     // Center Clock + optional Media controls height
     let ws_slot = (pill_w - 4.0).max(18.0);
-    let clk_h = 38.0f32;
+    let clk_h = (32.0 + pad * 0.7).round();
     let media_ctrl_h = 4.0 + 3.0 * ws_slot + 4.0;
     let center_total_h = if status.media.is_some() {
         clk_h + gap + media_ctrl_h
