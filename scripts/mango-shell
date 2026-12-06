@@ -56,6 +56,15 @@ case "$cmd" in
             send_cmd "$msg" 2>/dev/null || true
         fi
         ;;
+    restore-minimized)
+        msg="restore-minimized"
+        if [ -n "$arg" ]; then
+            msg="restore-minimized $arg"
+        fi
+        if [ -S "$SOCK" ]; then
+            send_cmd "$msg" 2>/dev/null || true
+        fi
+        ;;
     restart)
         if [ -S "$SOCK" ]; then
             send_cmd "quit" 2>/dev/null || true

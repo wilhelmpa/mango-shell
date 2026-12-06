@@ -46,6 +46,7 @@ pub enum UiIcon {
     Folder,
     Trash,
     Terminal,
+    Desktop,
 }
 
 #[derive(Clone)]
@@ -651,6 +652,22 @@ pub fn draw_icon(canvas: &mut Canvas, icon: UiIcon, cx: f32, cy: f32, size: f32,
             bar.move_to(b0x, b0y);
             bar.line_to(b1x, b1y);
             stroke_path(bar, pm);
+        }
+        UiIcon::Desktop => {
+            if let Some(scr) = rounded_rect_24(ox, oy, unit, 3.0, 4.2, 18.0, 11.8, 2.2) {
+                pm.fill_path(&scr, &fill_soft, FillRule::Winding, Transform::identity(), None);
+                pm.stroke_path(&scr, &paint, &stroke, Transform::identity(), None);
+            }
+            let mut stand = PathBuilder::new();
+            let (s0x, s0y) = pt(12.0, 16.0);
+            let (s1x, s1y) = pt(12.0, 19.6);
+            stand.move_to(s0x, s0y);
+            stand.line_to(s1x, s1y);
+            let (b0x, b0y) = pt(7.6, 19.6);
+            let (b1x, b1y) = pt(16.4, 19.6);
+            stand.move_to(b0x, b0y);
+            stand.line_to(b1x, b1y);
+            stroke_path(stand, pm);
         }
     }
 }

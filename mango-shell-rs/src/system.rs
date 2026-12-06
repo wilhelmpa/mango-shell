@@ -100,6 +100,7 @@ pub struct ClientInfo {
     #[serde(default)]
     pub is_fullscreen: bool,
     #[serde(default)]
+    #[allow(dead_code)]
     pub is_maximized: bool,
     #[serde(default)]
     pub x: i32,
@@ -178,6 +179,14 @@ pub fn get_all_monitors() -> Vec<MonitorState> {
     serde_json::from_str::<AllMonitorsResp>(&raw)
         .map(|r| r.monitors)
         .unwrap_or_default()
+}
+
+pub fn get_cursor_pos() -> Option<(f64, f64)> {
+    let raw = run_capture("mmsg", &["get", "cursorpos"])?;
+    let v: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    let x = v.get("x")?.as_f64()?;
+    let y = v.get("y")?.as_f64()?;
+    Some((x, y))
 }
 
 #[derive(Clone, Debug)]

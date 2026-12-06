@@ -34,6 +34,10 @@ use wayland_protocols_wlr::gamma_control::v1::client::{
     zwlr_gamma_control_manager_v1::{self, ZwlrGammaControlManagerV1},
     zwlr_gamma_control_v1::{self, ZwlrGammaControlV1},
 };
+use wayland_protocols_wlr::virtual_pointer::v1::client::{
+    zwlr_virtual_pointer_manager_v1::{self, ZwlrVirtualPointerManagerV1},
+    zwlr_virtual_pointer_v1::{self, ZwlrVirtualPointerV1},
+};
 use crate::theme::{load_theme, Theme};
 use crate::tracker::MinimizePositionTracker;
 
@@ -121,26 +125,6 @@ struct HotCornerSurface {
     width: u32,
     height: u32,
     configured: bool,
-}
-
-#[derive(Clone, Debug)]
-struct SavedDesktopWindow {
-    id: i64,
-    is_floating: bool,
-    is_fullscreen: bool,
-    is_maximized: bool,
-    x: i32,
-    y: i32,
-    width: i32,
-    height: i32,
-}
-
-#[derive(Clone, Debug)]
-struct SavedMonitorDesktop {
-    active_tags: Vec<i32>,
-    tiled_order: Vec<i64>,
-    windows: Vec<SavedDesktopWindow>,
-    focused_id: Option<i64>,
 }
 
 struct BarSurface {
@@ -251,9 +235,7 @@ struct AppState {
     bars: Vec<BarSurface>,
     hot_corners: Vec<HotCornerSurface>,
     last_hot_corner: Instant,
-    show_desktop_saved: HashMap<String, SavedMonitorDesktop>,
-    show_desktop_busy: Arc<AtomicBool>,
-    min_tracker: Arc<MinimizePositionTracker>,
+    show_desktop_tags: HashMap<String, (Vec<i32>, i32, Instant)>,
     gamma: GammaManager,
 
     desktop: Option<DesktopOverlay>,
@@ -277,6 +259,9 @@ struct AppState {
     bg_tx: CalloopSender<BgMessage>,
     inflight_status: Arc<Mutex<HashSet<String>>>,
     pending_trim: bool,
+    #[allow(dead_code)]
+    vpointer_mgr: Option<ZwlrVirtualPointerManagerV1>,
+    vpointer: Option<ZwlrVirtualPointerV1>,
 }
 
 impl AppState {
@@ -679,291 +664,145 @@ impl AppState {
         }
     }
 
-    fn toggle_show_desktop(&mut self, connector: &str) {
-        if self
-            .show_desktop_busy
-            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-            .is_err()
-        {
+    fn warp_cursor_to(&self, x: f64, y: f64) {
+        let Some(ref vp) = self.vpointer else {
             return;
-        }
-
-        let all_monitors = get_all_monitors();
-        let all_clients = get_all_clients();
-        let mut active_tags: Vec<i32> = all_monitors
-            .iter()
-            .find(|m| m.name == connector)
-            .map(|m| {
-                m.tags
-                    .iter()
-                    .filter(|t| t.is_active)
-                    .map(|t| t.index)
-                    .collect()
-            })
-            .unwrap_or_default();
-        let matches_active_tags = |c: &ClientInfo, tags: &[i32]| -> bool {
-            if tags.is_empty() {
-                c.is_visible
-            } else {
-                c.tags.is_empty() || c.tags.iter().any(|t| tags.contains(t))
-            }
         };
-        let visible: Vec<ClientInfo> = all_clients
+        let mut min_x = i32::MAX;
+        let mut min_y = i32::MAX;
+        let mut max_x = i32::MIN;
+        let mut max_y = i32::MIN;
+        for m in self.monitors_data.values() {
+            if m.width > 0 && m.height > 0 {
+                min_x = min_x.min(m.x);
+                min_y = min_y.min(m.y);
+                max_x = max_x.max(m.x + m.width);
+                max_y = max_y.max(m.y + m.height);
+            }
+        }
+        if min_x == i32::MAX {
+            min_x = 0;
+            min_y = 0;
+            max_x = 3840;
+            max_y = 1280;
+        }
+        let x_ext = (max_x - min_x).max(1) as u32;
+        let y_ext = (max_y - min_y).max(1) as u32;
+        let rx = (x - min_x as f64).round().clamp(0.0, (x_ext - 1) as f64) as u32;
+        let ry = (y - min_y as f64).round().clamp(0.0, (y_ext - 1) as f64) as u32;
+        vp.motion_absolute(0, rx, ry, x_ext, y_ext);
+        vp.frame();
+    }
+
+    fn restore_minimized_keep_cursor(&self, cid_opt: Option<i64>) {
+        let saved_pos = crate::system::get_cursor_pos();
+        let tx = self.bg_tx.clone();
+        thread::spawn(move || {
+            if let Some(cid) = cid_opt {
+                mmsg_dispatch_sync(&["restore_minimized", &format!("client,{cid}")]);
+            } else {
+                mmsg_dispatch_sync(&["restore_minimized"]);
+            }
+            if let Some((cx, cy)) = saved_pos {
+                thread::sleep(Duration::from_millis(12));
+                let _ = tx.send(BgMessage::RestoreCursorPos(cx, cy));
+                thread::sleep(Duration::from_millis(35));
+                let _ = tx.send(BgMessage::RestoreCursorPos(cx, cy));
+            }
+        });
+    }
+
+    fn toggle_show_desktop(&mut self, connector: &str) {
+        let all_monitors = get_all_monitors();
+        let Some(mon) = all_monitors.iter().find(|m| m.name == connector) else {
+            return;
+        };
+        let prev_active_mon = all_monitors.iter().find(|m| m.active).map(|m| m.name.clone());
+        let cur_active: Vec<i32> = mon
+            .tags
             .iter()
-            .filter(|c| c.monitor == connector && !c.is_minimized && matches_active_tags(c, &active_tags))
-            .cloned()
+            .filter(|t| t.is_active)
+            .map(|t| t.index)
             .collect();
 
-        if !visible.is_empty() {
-            if active_tags.is_empty() {
-                if let Some(first) = visible.first() {
-                    active_tags = first.tags.clone();
-                }
-            }
-            let tiled_order: Vec<i64> = visible
-                .iter()
-                .filter(|c| !c.is_floating)
-                .map(|c| c.id)
-                .collect();
-            let focused_id = visible.iter().find(|c| c.is_focused).map(|c| c.id);
-            let windows: Vec<SavedDesktopWindow> = visible
-                .iter()
-                .map(|c| SavedDesktopWindow {
-                    id: c.id,
-                    is_floating: c.is_floating,
-                    is_fullscreen: c.is_fullscreen,
-                    is_maximized: c.is_maximized,
-                    x: c.x,
-                    y: c.y,
-                    width: c.width,
-                    height: c.height,
-                })
-                .collect();
-            let mut hide_ids: Vec<i64> = visible
-                .iter()
-                .filter(|c| c.is_floating)
-                .map(|c| c.id)
-                .collect();
-            hide_ids.extend(tiled_order.iter().rev().copied());
-            self.show_desktop_saved.insert(
-                connector.to_string(),
-                SavedMonitorDesktop {
-                    active_tags,
-                    tiled_order,
-                    windows,
-                    focused_id,
-                },
-            );
-            self.min_tracker.record_batch_snapshot(&all_clients, &hide_ids);
-            let busy = Arc::clone(&self.show_desktop_busy);
-            thread::spawn(move || {
-                for cid in hide_ids {
-                    mmsg_dispatch_sync(&["minimized", &format!("client,{cid}")]);
-                }
-                thread::sleep(Duration::from_millis(30));
-                busy.store(false, Ordering::SeqCst);
-            });
-        } else if let Some(saved) = self.show_desktop_saved.remove(connector) {
-            let mut to_restore: Vec<SavedDesktopWindow> = Vec::new();
-            // With new_is_master=1, restore tiled stack bottom-up so every window lands in its exact original slot cleanly without post-restore shuffling
-            for &cid in saved.tiled_order.iter().rev() {
-                if let Some(w) = saved.windows.iter().find(|w| w.id == cid) {
-                    if all_clients.iter().any(|c| c.id == w.id && c.is_minimized) {
-                        to_restore.push(w.clone());
-                    }
-                }
-            }
-            for w in &saved.windows {
-                if !to_restore.iter().any(|x| x.id == w.id)
-                    && all_clients.iter().any(|c| c.id == w.id && c.is_minimized)
-                {
-                    to_restore.push(w.clone());
-                }
-            }
-            if to_restore.is_empty() {
-                self.show_desktop_busy.store(false, Ordering::SeqCst);
-                return;
-            }
-            let restore_ids: Vec<i64> = to_restore.iter().map(|w| w.id).collect();
-            self.min_tracker.suppress_ids(&restore_ids);
-            let conn = connector.to_string();
-            let tracker = Arc::clone(&self.min_tracker);
-            let busy = Arc::clone(&self.show_desktop_busy);
-
-            thread::spawn(move || {
-                // 1. Focus target monitor & tag(s) first so MangoWM restores onto this monitor
-                mmsg_dispatch_sync(&[&format!("focusmon,{conn}")]);
-                if let Some(&tag) = saved.active_tags.first() {
-                    mmsg_dispatch_sync(&[&format!("view,{tag},{conn}")]);
-                    for &extra in saved.active_tags.iter().skip(1) {
+        if let Some((saved_tags, desktop_tag, _)) = self.show_desktop_tags.remove(connector) {
+            let still_on_desktop = cur_active.as_slice() == [desktop_tag]
+                && mon
+                    .tags
+                    .iter()
+                    .find(|t| t.index == desktop_tag)
+                    .map_or(true, |t| t.client_count == 0);
+            if still_on_desktop && !saved_tags.is_empty() {
+                let conn = connector.to_string();
+                let prev_mon = prev_active_mon;
+                thread::spawn(move || {
+                    mmsg_dispatch_sync(&[&format!("focusmon,{conn}")]);
+                    mmsg_dispatch_sync(&[&format!("view,{}", saved_tags[0])]);
+                    for &extra in saved_tags.iter().skip(1) {
                         mmsg_dispatch_sync(&[&format!("toggleview,{extra}")]);
                     }
-                }
-
-                // 2. Restore each saved minimized client
-                for w in &to_restore {
-                    mmsg_dispatch_sync(&["restore_minimized", &format!("client,{}", w.id)]);
-                }
-                thread::sleep(Duration::from_millis(45));
-
-                // 3. Ensure every restored window actually sits on `conn`
-                let after = get_all_clients();
-                let mut moved = false;
-                for w in &to_restore {
-                    if after
-                        .iter()
-                        .find(|c| c.id == w.id)
-                        .map_or(false, |c| c.monitor != conn)
-                    {
-                        mmsg_dispatch_sync(&[&format!("tagmon,{conn}"), &format!("client,{}", w.id)]);
-                        moved = true;
-                    }
-                }
-                if moved {
-                    mmsg_dispatch_sync(&[&format!("focusmon,{conn}")]);
-                    thread::sleep(Duration::from_millis(30));
-                }
-
-                // 4. Restore exact tiling slot order on `conn`
-                let on_saved_tags = |c: &ClientInfo| -> bool {
-                    saved.active_tags.is_empty()
-                        || c.tags.is_empty()
-                        || c.tags.iter().any(|t| saved.active_tags.contains(t))
-                };
-                let cur_after = get_all_clients();
-                let desired_tiled: Vec<i64> = saved
-                    .tiled_order
-                    .iter()
-                    .copied()
-                    .filter(|&cid| {
-                        cur_after.iter().any(|c| {
-                            c.id == cid
-                                && c.monitor == conn
-                                && !c.is_minimized
-                                && !c.is_floating
-                                && on_saved_tags(c)
-                        })
-                    })
-                    .collect();
-                for (target_idx, &cid) in desired_tiled.iter().enumerate() {
-                    let max_steps = desired_tiled.len().saturating_mul(2).max(2);
-                    for _ in 0..max_steps {
-                        let snap = get_all_clients();
-                        let peers: Vec<i64> = snap
-                            .iter()
-                            .filter(|c| {
-                                c.monitor == conn
-                                    && !c.is_minimized
-                                    && !c.is_floating
-                                    && on_saved_tags(c)
-                            })
-                            .map(|c| c.id)
-                            .collect();
-                        let Some(cur_idx) = peers.iter().position(|&id| id == cid) else {
-                            break;
-                        };
-                        if cur_idx == target_idx {
-                            break;
-                        }
-                        let dir = if cur_idx > target_idx {
-                            "exchange_stack_client,prev"
-                        } else {
-                            "exchange_stack_client,next"
-                        };
-                        mmsg_dispatch_sync(&[dir, &format!("client,{cid}")]);
-
-                        let snap2 = get_all_clients();
-                        let peers2: Vec<i64> = snap2
-                            .iter()
-                            .filter(|c| {
-                                c.monitor == conn
-                                    && !c.is_minimized
-                                    && !c.is_floating
-                                    && on_saved_tags(c)
-                            })
-                            .map(|c| c.id)
-                            .collect();
-                        if peers2.iter().position(|&id| id == cid) == Some(cur_idx) {
-                            mmsg_dispatch_sync(&[&format!("focusid,{cid}")]);
-                            mmsg_dispatch_sync(&[dir]);
-                            let snap3 = get_all_clients();
-                            let peers3: Vec<i64> = snap3
-                                .iter()
-                                .filter(|c| {
-                                    c.monitor == conn
-                                        && !c.is_minimized
-                                        && !c.is_floating
-                                        && on_saved_tags(c)
-                                })
-                                .map(|c| c.id)
-                                .collect();
-                            if peers3.iter().position(|&id| id == cid) == Some(cur_idx) {
-                                break;
-                            }
+                    if let Some(pm) = prev_mon {
+                        if pm != conn {
+                            mmsg_dispatch_sync(&[&format!("focusmon,{pm}")]);
                         }
                     }
-                }
+                });
+                self.mark_all_bars_dirty();
+                self.redraw_dirty_bars();
+                return;
+            }
+        }
 
-                // 5. Restore floating geometry + maximized / fullscreen states
-                let cur_all = get_all_clients();
-                for w in &to_restore {
-                    if let Some(mut cur) = cur_all.iter().find(|c| c.id == w.id).cloned() {
-                        if w.is_floating {
-                            if !cur.is_floating {
-                                mmsg_dispatch_sync(&["togglefloating", &format!("client,{}", w.id)]);
-                                thread::sleep(Duration::from_millis(15));
-                                if let Some(updated) =
-                                    get_all_clients().into_iter().find(|c| c.id == w.id)
-                                {
-                                    cur = updated;
-                                }
-                            }
-                            let dx = w.x - cur.x;
-                            let dy = w.y - cur.y;
-                            if dx != 0 || dy != 0 {
-                                mmsg_dispatch_sync(&[
-                                    &format!("movewin,{dx:+},{dy:+}"),
-                                    &format!("client,{}", w.id),
-                                ]);
-                            }
-                            let dw = w.width - cur.width;
-                            let dh = w.height - cur.height;
-                            if dw != 0 || dh != 0 {
-                                mmsg_dispatch_sync(&[
-                                    &format!("resizewin,{dw:+},{dh:+}"),
-                                    &format!("client,{}", w.id),
-                                ]);
-                            }
-                        } else if cur.is_floating {
-                            mmsg_dispatch_sync(&["togglefloating", &format!("client,{}", w.id)]);
-                        }
-                        if w.is_maximized && !cur.is_maximized {
-                            mmsg_dispatch_sync(&[
-                                "togglemaximizescreen",
-                                &format!("client,{}", w.id),
-                            ]);
-                        }
-                        if w.is_fullscreen && !cur.is_fullscreen {
-                            mmsg_dispatch_sync(&[
-                                "togglefullscreen",
-                                &format!("client,{}", w.id),
-                            ]);
-                        }
-                    }
-                }
+        // Only switch to an empty workspace if the current workspace(s) on this monitor have windows
+        let has_windows = mon.tags.iter().any(|t| t.is_active && t.client_count > 0);
+        if !has_windows {
+            return;
+        }
+        let Some(empty_tag) = mon
+            .tags
+            .iter()
+            .rev()
+            .find(|t| !t.is_active && t.client_count == 0)
+            .map(|t| t.index)
+        else {
+            return;
+        };
 
-                // 6. Restore original focus
-                if let Some(fid) = saved.focused_id {
-                    mmsg_dispatch_sync(&[&format!("focusid,{fid}")]);
+        self.show_desktop_tags
+            .insert(connector.to_string(), (cur_active, empty_tag, Instant::now()));
+        let conn = connector.to_string();
+        let prev_mon = prev_active_mon;
+        thread::spawn(move || {
+            mmsg_dispatch_sync(&[&format!("focusmon,{conn}")]);
+            mmsg_dispatch_sync(&[&format!("view,{empty_tag}")]);
+            if let Some(pm) = prev_mon {
+                if pm != conn {
+                    mmsg_dispatch_sync(&[&format!("focusmon,{pm}")]);
                 }
+            }
+        });
+        self.mark_all_bars_dirty();
+        self.redraw_dirty_bars();
+    }
 
-                // Wait for mmsg watch all-clients stream to drain before unsuppressing
-                thread::sleep(Duration::from_millis(45));
-                tracker.unsuppress_ids(&restore_ids);
-                busy.store(false, Ordering::SeqCst);
-            });
+    fn prepare_desktop_launch(&mut self) {
+        let Some(conn) = self.desktop.as_ref().map(|d| d.connector.clone()) else {
+            return;
+        };
+        if let Some((saved_tags, _dt, _)) = self.show_desktop_tags.remove(&conn) {
+            if let Some(&first) = saved_tags.first() {
+                mmsg_dispatch_sync(&[&format!("focusmon,{conn}")]);
+                mmsg_dispatch_sync(&[&format!("view,{first}")]);
+                for &extra in saved_tags.iter().skip(1) {
+                    mmsg_dispatch_sync(&[&format!("toggleview,{extra}")]);
+                }
+            } else {
+                mmsg_dispatch_sync(&[&format!("focusmon,{conn}")]);
+            }
+            self.mark_all_bars_dirty();
+            self.redraw_dirty_bars();
         } else {
-            self.show_desktop_busy.store(false, Ordering::SeqCst);
+            mmsg_dispatch_sync(&[&format!("focusmon,{conn}")]);
         }
     }
 
@@ -994,6 +833,10 @@ impl AppState {
                     hide_clients: 0,
                     tags: Vec::new(),
                 });
+            let show_desk_tag = self
+                .show_desktop_tags
+                .get(&bar.connector)
+                .map(|(_, dt, _)| *dt);
             let Some(rendered) = render_bar(
                 bar.width,
                 bar.scale,
@@ -1004,6 +847,7 @@ impl AppState {
                 &bar.dock_items,
                 &self.status,
                 bar.hover_idx,
+                show_desk_tag,
             ) else {
                 continue;
             };
@@ -1604,9 +1448,49 @@ impl AppState {
             }
             MenuEventResult::DesktopOpen(p) => {
                 self.close_menu();
+                self.prepare_desktop_launch();
                 if let Some(ref d) = self.desktop {
                     d.state.open_selected_or_path(p.as_deref());
                 }
+            }
+            MenuEventResult::DesktopCopy(p) => {
+                self.close_menu();
+                let changed = self
+                    .desktop
+                    .as_mut()
+                    .map_or(false, |d| d.state.copy_selected(p.as_deref(), false));
+                if changed {
+                    self.request_desktop_redraw();
+                }
+            }
+            MenuEventResult::DesktopCut(p) => {
+                self.close_menu();
+                let changed = self
+                    .desktop
+                    .as_mut()
+                    .map_or(false, |d| d.state.copy_selected(p.as_deref(), true));
+                if changed {
+                    self.request_desktop_redraw();
+                }
+            }
+            MenuEventResult::DesktopPaste(p) => {
+                self.close_menu();
+                let changed = self
+                    .desktop
+                    .as_mut()
+                    .map_or(false, |d| d.state.paste_into(p.as_deref()));
+                if changed {
+                    self.request_desktop_redraw();
+                }
+            }
+            MenuEventResult::DesktopOpenTerminal => {
+                self.close_menu();
+                self.prepare_desktop_launch();
+                let dir = crate::desktop::desktop_dir();
+                crate::system::spawn_detached(
+                    "ghostty",
+                    &[&format!("--working-directory={}", dir.to_string_lossy())],
+                );
             }
             MenuEventResult::DesktopTrash(p) => {
                 self.close_menu();
@@ -1655,6 +1539,10 @@ impl AppState {
             }
             "capture" => {
                 self.open_capture(None);
+            }
+            "restore-minimized" => {
+                let cid = parts.get(1).and_then(|s| s.parse::<i64>().ok());
+                self.restore_minimized_keep_cursor(cid);
             }
             "show-desktop" => {
                 let conn = parts
@@ -1856,7 +1744,7 @@ impl OutputHandler for AppState {
                     Some(&output),
                 );
                 dlayer.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
-                dlayer.set_margin(0, 0, BAR_HEIGHT as i32, 0);
+                dlayer.set_margin(0, 0, 0, 0);
                 dlayer.set_exclusive_zone(-1);
                 dlayer.set_keyboard_interactivity(KeyboardInteractivity::OnDemand);
                 dlayer.set_size(0, 0);
@@ -2185,16 +2073,61 @@ impl KeyboardHandler for AppState {
             self.handle_menu_result(res);
             return;
         }
-        if let Some(ref mut d) = self.desktop {
+        if self.desktop.is_some() {
+            let ctrl = self.desktop.as_ref().map_or(false, |d| d.state.ctrl_held);
+            if ctrl {
+                match event.keysym {
+                    Keysym::c | Keysym::C => {
+                        if let Some(ref mut d) = self.desktop {
+                            if d.state.copy_selected(None, false) {
+                                self.request_desktop_redraw();
+                            }
+                        }
+                        return;
+                    }
+                    Keysym::x | Keysym::X => {
+                        if let Some(ref mut d) = self.desktop {
+                            if d.state.copy_selected(None, true) {
+                                self.request_desktop_redraw();
+                            }
+                        }
+                        return;
+                    }
+                    Keysym::v | Keysym::V => {
+                        if let Some(ref mut d) = self.desktop {
+                            if d.state.paste_into(None) {
+                                self.request_desktop_redraw();
+                            }
+                        }
+                        return;
+                    }
+                    Keysym::a | Keysym::A => {
+                        if let Some(ref mut d) = self.desktop {
+                            if d.state.select_all() {
+                                self.request_desktop_redraw();
+                            }
+                        }
+                        return;
+                    }
+                    _ => {}
+                }
+            }
             if name == "Escape" {
-                d.state.selected.clear();
-                let _ = d.state.cancel_drag();
+                if let Some(ref mut d) = self.desktop {
+                    d.state.selected.clear();
+                    let _ = d.state.cancel_drag();
+                }
                 self.close_drag_ghost();
                 self.request_desktop_redraw();
             } else if name == "Return" || name == "KP_Enter" {
-                d.state.open_selected_or_path(None);
+                self.prepare_desktop_launch();
+                if let Some(ref d) = self.desktop {
+                    d.state.open_selected_or_path(None);
+                }
             } else if name == "Delete" {
-                d.state.trash_selected(None);
+                if let Some(ref mut d) = self.desktop {
+                    d.state.trash_selected(None);
+                }
             }
         }
     }
@@ -2474,6 +2407,13 @@ impl PointerHandler for AppState {
                                         self.desktop_menu_pos = Some((px.round() as i32, py.round() as i32));
                                         self.open_menu(MenuKind::DesktopContext);
                                     }
+                                    DesktopClickOutcome::OpenEntry(path) => {
+                                        self.prepare_desktop_launch();
+                                        if let Some(ref d) = self.desktop {
+                                            d.state.open_selected_or_path(Some(&path));
+                                        }
+                                        self.request_desktop_redraw();
+                                    }
                                 }
                                 Some(PointerTarget::Desktop)
                             }
@@ -2519,7 +2459,7 @@ impl PointerHandler for AppState {
                                                         match item.state {
                                                             DockState::Minimized => {
                                                                 if let Some(cid) = item.client_id {
-                                                                    mmsg_dispatch(&["restore_minimized", &format!("client,{cid}")]);
+                                                                    self.restore_minimized_keep_cursor(Some(cid));
                                                                 }
                                                             }
                                                             DockState::Focused => {
@@ -2532,8 +2472,9 @@ impl PointerHandler for AppState {
                                                                     let tag_opt = item.tag;
                                                                     let c_name = conn.clone();
                                                                     thread::spawn(move || {
+                                                                        mmsg_dispatch_sync(&[&format!("focusmon,{c_name}")]);
                                                                         if let Some(t) = tag_opt {
-                                                                            mmsg_dispatch_sync(&[&format!("view,{t},{c_name}")]);
+                                                                            mmsg_dispatch_sync(&[&format!("view,{t}")]);
                                                                         }
                                                                         mmsg_dispatch_sync(&[&format!("focusid,{cid}")]);
                                                                     });
@@ -2781,6 +2722,30 @@ impl wayland_client::Dispatch<ZwlrGammaControlManagerV1, ()> for AppState {
     }
 }
 
+impl wayland_client::Dispatch<ZwlrVirtualPointerManagerV1, ()> for AppState {
+    fn event(
+        _state: &mut Self,
+        _proxy: &ZwlrVirtualPointerManagerV1,
+        _event: zwlr_virtual_pointer_manager_v1::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl wayland_client::Dispatch<ZwlrVirtualPointerV1, ()> for AppState {
+    fn event(
+        _state: &mut Self,
+        _proxy: &ZwlrVirtualPointerV1,
+        _event: zwlr_virtual_pointer_v1::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+    }
+}
+
 impl wayland_client::Dispatch<ZwlrGammaControlV1, u32> for AppState {
     fn event(
         state: &mut Self,
@@ -2886,6 +2851,13 @@ fn handle_bg_message(msg: BgMessage, state: &mut AppState) {
     match msg {
         BgMessage::MonitorUpdate(mons) => {
             for m in mons {
+                state.show_desktop_tags.retain(|conn, (_, dt, created_at)| {
+                    if conn != &m.name || created_at.elapsed() < Duration::from_millis(450) {
+                        return true;
+                    }
+                    let on_dt = m.tags.iter().filter(|t| t.is_active).collect::<Vec<_>>();
+                    on_dt.len() == 1 && on_dt[0].index == *dt && on_dt[0].client_count == 0
+                });
                 state.monitors_data.insert(m.name.clone(), m);
             }
             state.rebuild_all_docks();
@@ -2966,6 +2938,9 @@ fn handle_bg_message(msg: BgMessage, state: &mut AppState) {
         BgMessage::RedrawMenu => {
             state.redraw_menu();
         }
+        BgMessage::RestoreCursorPos(cx, cy) => {
+            state.warp_cursor_to(cx, cy);
+        }
     }
 }
 
@@ -2990,7 +2965,7 @@ fn main() {
     start_monitor_watcher(bg_tx.clone(), Arc::clone(&stop), Arc::clone(&watch_mon_child));
     start_desktop_watcher(bg_tx.clone(), Arc::clone(&stop));
 
-    let min_tracker = Arc::new(MinimizePositionTracker::new());
+    let min_tracker = MinimizePositionTracker::new();
     min_tracker.start(bg_tx.clone());
 
     let mut initial_monitors = HashMap::new();
@@ -3004,6 +2979,12 @@ fn main() {
     let night_en = menu_state.shell_config.night_light_enabled;
     let night_tk = menu_state.shell_config.night_light_temp;
     let gamma = GammaManager::bind(&globals, &qh, night_en, night_tk);
+    let vpointer_mgr = globals
+        .bind::<ZwlrVirtualPointerManagerV1, _, _>(&qh, 1..=2, ())
+        .ok();
+    let vpointer = vpointer_mgr
+        .as_ref()
+        .map(|mgr| mgr.create_virtual_pointer(None, &qh, ()));
 
     let mut init_status = BarSharedStatus::default();
     init_status.dnd_enabled = is_dnd_enabled();
@@ -3027,9 +3008,7 @@ fn main() {
         bars: Vec::new(),
         hot_corners: Vec::new(),
         last_hot_corner: Instant::now() - Duration::from_secs(10),
-        show_desktop_saved: HashMap::new(),
-        show_desktop_busy: Arc::new(AtomicBool::new(false)),
-        min_tracker: Arc::clone(&min_tracker),
+        show_desktop_tags: HashMap::new(),
         gamma,
         desktop: None,
         drag_ghost: None,
@@ -3049,6 +3028,8 @@ fn main() {
         bg_tx: bg_tx.clone(),
         inflight_status: Arc::new(Mutex::new(HashSet::new())),
         pending_trim: false,
+        vpointer_mgr,
+        vpointer,
     };
 
     state.request_status_refresh("all");

@@ -5,11 +5,13 @@ use crate::system::{home_dir, load_or_build_thumb_rgba, spawn_detached, ThumbRgb
 use crate::theme::{Rgba, Theme};
 use calloop::channel::Sender as CalloopSender;
 use std::collections::{HashMap, HashSet};
-use std::ffi::CString;
+use std::ffi::{CString, OsString};
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::fd::FromRawFd;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
@@ -18,7 +20,7 @@ use std::time::{Duration, Instant};
 const CELL_W: f32 = 94.0;
 const CELL_H: f32 = 104.0;
 const MARGIN_X: f32 = 18.0;
-const MARGIN_Y: f32 = 18.0;
+const MARGIN_Y: f32 = 12.0;
 const ICON_SZ: f32 = 44.0;
 
 #[repr(C)]
@@ -128,6 +130,7 @@ pub enum DesktopClickOutcome {
     None,
     Redraw,
     OpenContext(Option<PathBuf>),
+    OpenEntry(PathBuf),
 }
 
 pub struct DesktopState {
@@ -144,6 +147,7 @@ pub struct DesktopState {
     pub marquee: Option<((f32, f32), (f32, f32))>,
     pub last_click: Option<(String, Instant)>,
     pub ctrl_held: bool,
+    pub cut_paths: HashSet<PathBuf>,
 }
 
 impl DesktopState {
@@ -151,7 +155,7 @@ impl DesktopState {
         let positions = load_positions();
         let mut s = Self {
             width: 1920,
-            height: 1242,
+            height: 1280,
             entries: Vec::new(),
             selected: HashSet::new(),
             hover_idx: None,
@@ -162,13 +166,14 @@ impl DesktopState {
             marquee: None,
             last_click: None,
             ctrl_held: false,
+            cut_paths: HashSet::new(),
         };
         s.reload_entries();
         s
     }
 
     fn rows_per_col(&self) -> usize {
-        (((self.height as f32) - 2.0 * MARGIN_Y) / CELL_H)
+        (((self.height as f32) - MARGIN_Y) / CELL_H)
             .floor()
             .max(1.0) as usize
     }
@@ -395,6 +400,95 @@ impl DesktopState {
         }
     }
 
+    pub fn select_all(&mut self) -> bool {
+        let before = self.selected.len();
+        self.selected.clear();
+        for e in &self.entries {
+            if e.kind == DesktopEntryKind::File {
+                self.selected.insert(e.file_name.clone());
+            }
+        }
+        before != self.selected.len() || !self.selected.is_empty()
+    }
+
+    pub fn copy_selected(&mut self, fallback: Option<&Path>, cut: bool) -> bool {
+        let mut paths: Vec<PathBuf> = self
+            .entries
+            .iter()
+            .filter(|e| e.kind == DesktopEntryKind::File && self.selected.contains(&e.file_name))
+            .map(|e| e.path.clone())
+            .collect();
+        if paths.is_empty() {
+            if let Some(p) = fallback {
+                let home = home_dir();
+                if p != home.as_path() && p != Path::new("trash:///") {
+                    paths.push(p.to_path_buf());
+                }
+            }
+        }
+        if paths.is_empty() {
+            return false;
+        }
+        write_file_clipboard(cut, &paths);
+        self.cut_paths.clear();
+        if cut {
+            for p in paths {
+                self.cut_paths.insert(p);
+            }
+        }
+        true
+    }
+
+    pub fn paste_into(&mut self, target_dir_opt: Option<&Path>) -> bool {
+        let Some((cut, paths)) = read_file_clipboard() else {
+            return false;
+        };
+        if paths.is_empty() {
+            return false;
+        }
+        let dest_dir = target_dir_opt
+            .filter(|p| p.is_dir())
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(desktop_dir);
+        self.cut_paths.clear();
+
+        thread::spawn(move || {
+            for src in paths {
+                if !src.exists() {
+                    continue;
+                }
+                if cut {
+                    if src == dest_dir || src.parent() == Some(dest_dir.as_path()) {
+                        continue;
+                    }
+                    let _ = Command::new("gio")
+                        .args(["move", &src.to_string_lossy(), &dest_dir.to_string_lossy()])
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status();
+                } else {
+                    let dst = unique_copy_target(&dest_dir, &src);
+                    let _ = Command::new("gio")
+                        .args(["copy", &src.to_string_lossy(), &dst.to_string_lossy()])
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status();
+                }
+            }
+            if cut {
+                let _ = Command::new("wl-copy")
+                    .arg("--clear")
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            }
+        });
+        true
+    }
+
     pub fn create_new_folder(&self) {
         let base = desktop_dir();
         let mut cand = base.join("Neuer Ordner");
@@ -467,8 +561,7 @@ impl DesktopState {
             if let Some((ref prev_name, ts)) = self.last_click {
                 if prev_name == &fname && ts.elapsed() < Duration::from_millis(400) {
                     self.last_click = None;
-                    open_desktop_entry(&self.entries[idx]);
-                    return DesktopClickOutcome::Redraw;
+                    return DesktopClickOutcome::OpenEntry(path);
                 }
             }
             self.last_click = Some((fname.clone(), Instant::now()));
@@ -529,11 +622,33 @@ impl DesktopState {
                 let old_col = self.entries[idx].col;
                 let old_row = self.entries[idx].row;
                 if tcol != old_col || trow != old_row {
-                    if let Some(other) = self
+                    let other_opt = self
                         .entries
                         .iter()
-                        .position(|e| e.col == tcol && e.row == trow)
-                    {
+                        .position(|e| e.col == tcol && e.row == trow);
+                    if self.entries[idx].kind == DesktopEntryKind::File {
+                        if let Some(other) = other_opt {
+                            if self.entries[other].kind == DesktopEntryKind::Trash {
+                                let pstr = self.entries[idx].path.to_string_lossy().to_string();
+                                spawn_detached("gio", &["trash", &pstr]);
+                                self.positions.remove(&self.entries[idx].file_name);
+                                save_positions(&self.positions);
+                                return true;
+                            }
+                            if self.entries[other].kind == DesktopEntryKind::Home
+                                || (self.entries[other].kind == DesktopEntryKind::File
+                                    && self.entries[other].is_dir)
+                            {
+                                let src = self.entries[idx].path.to_string_lossy().to_string();
+                                let dst = self.entries[other].path.to_string_lossy().to_string();
+                                spawn_detached("gio", &["move", &src, &dst]);
+                                self.positions.remove(&self.entries[idx].file_name);
+                                save_positions(&self.positions);
+                                return true;
+                            }
+                        }
+                    }
+                    if let Some(other) = other_opt {
                         self.entries[other].col = old_col;
                         self.entries[other].row = old_row;
                         self.positions
@@ -630,7 +745,14 @@ impl DesktopState {
 
             let ix = cx + (cw - ICON_SZ) * 0.5;
             let iy = cy + 12.0;
-            let icon_alpha = if lifted_idx == Some(i) { 0.35 } else { 1.0 };
+            let is_cut = self.cut_paths.contains(&e.path);
+            let icon_alpha = if lifted_idx == Some(i) {
+                0.35
+            } else if is_cut {
+                0.52
+            } else {
+                1.0
+            };
             let pstr = e.path.to_string_lossy().to_string();
             if e.is_image {
                 if let Some(th) = self.thumbs.get(&pstr) {
@@ -660,13 +782,36 @@ impl DesktopState {
         }
 
         // Target grid cell outline (ghost icon itself rides smoothly on mango-drag-ghost overlay)
-        if lifted_idx.is_some() {
+        if let Some(d_idx) = lifted_idx {
             if let Some((tcol, trow)) = self.drag_target_cell {
                 let (tx, ty, tw, th) = self.cell_rect(tcol, trow);
-                let ghost_bd = Rgba::new(theme.active_bg.r, theme.active_bg.g, theme.active_bg.b, 190);
-                let ghost_bg = Rgba::new(theme.active_bg.r, theme.active_bg.g, theme.active_bg.b, 36);
-                canvas.fill_rounded_rect(tx + 3.0, ty + 3.0, tw - 6.0, th - 6.0, 10.0, ghost_bg);
-                canvas.stroke_rounded_rect(tx + 3.0, ty + 3.0, tw - 6.0, th - 6.0, 10.0, 1.5, ghost_bd);
+                let dragging_file = self
+                    .entries
+                    .get(d_idx)
+                    .map_or(false, |e| e.kind == DesktopEntryKind::File);
+                let drop_target = if dragging_file {
+                    self.entries.iter().find(|e| e.col == tcol && e.row == trow)
+                } else {
+                    None
+                };
+                match drop_target.map(|e| (e.kind, e.is_dir)) {
+                    Some((DesktopEntryKind::Trash, _)) => {
+                        let fill = Rgba::new(theme.alert_bg.r, theme.alert_bg.g, theme.alert_bg.b, 140);
+                        canvas.fill_rounded_rect(tx + 3.0, ty + 3.0, tw - 6.0, th - 6.0, 10.0, fill);
+                        canvas.stroke_rounded_rect(tx + 3.0, ty + 3.0, tw - 6.0, th - 6.0, 10.0, 2.0, theme.alert_fg);
+                    }
+                    Some((DesktopEntryKind::Home, _)) | Some((DesktopEntryKind::File, true)) => {
+                        let fill = Rgba::new(theme.active_bg.r, theme.active_bg.g, theme.active_bg.b, 95);
+                        canvas.fill_rounded_rect(tx + 3.0, ty + 3.0, tw - 6.0, th - 6.0, 10.0, fill);
+                        canvas.stroke_rounded_rect(tx + 3.0, ty + 3.0, tw - 6.0, th - 6.0, 10.0, 2.0, theme.active_bg);
+                    }
+                    _ => {
+                        let ghost_bd = Rgba::new(theme.active_bg.r, theme.active_bg.g, theme.active_bg.b, 190);
+                        let ghost_bg = Rgba::new(theme.active_bg.r, theme.active_bg.g, theme.active_bg.b, 36);
+                        canvas.fill_rounded_rect(tx + 3.0, ty + 3.0, tw - 6.0, th - 6.0, 10.0, ghost_bg);
+                        canvas.stroke_rounded_rect(tx + 3.0, ty + 3.0, tw - 6.0, th - 6.0, 10.0, 1.5, ghost_bd);
+                    }
+                }
             }
         }
 
@@ -806,6 +951,159 @@ fn open_desktop_entry(e: &DesktopEntry) {
 
 fn positions_path() -> PathBuf {
     home_dir().join(".config/mango/desktop-positions.json")
+}
+
+fn url_encode_path(p: &Path) -> String {
+    let mut out = String::from("file://");
+    for &b in p.as_os_str().as_bytes() {
+        let keep = b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~' | b'/');
+        if keep {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{:02X}", b));
+        }
+    }
+    out
+}
+
+fn url_decode_file_uri(raw: &str) -> Option<PathBuf> {
+    let t = raw.trim();
+    let rest = if let Some(s) = t.strip_prefix("file://localhost") {
+        s
+    } else if let Some(s) = t.strip_prefix("file://") {
+        s
+    } else {
+        return None;
+    };
+    let bytes = rest.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(hi), Some(lo)) = (
+                (bytes[i + 1] as char).to_digit(16),
+                (bytes[i + 2] as char).to_digit(16),
+            ) {
+                out.push(((hi << 4) | lo) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    Some(PathBuf::from(OsString::from_vec(out)))
+}
+
+fn write_file_clipboard(cut: bool, paths: &[PathBuf]) {
+    let mut uris = Vec::with_capacity(paths.len());
+    for p in paths {
+        uris.push(url_encode_path(p));
+    }
+    let payload = format!("{}\n{}", if cut { "cut" } else { "copy" }, uris.join("\n"));
+    thread::spawn(move || {
+        if let Ok(mut ch) = Command::new("wl-copy")
+            .args(["--type", "x-special/gnome-copied-files"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            if let Some(mut stdin) = ch.stdin.take() {
+                let _ = stdin.write_all(payload.as_bytes());
+            }
+            let _ = ch.wait();
+        }
+    });
+}
+
+pub fn has_clipboard_files() -> bool {
+    let Ok(out) = Command::new("wl-paste")
+        .arg("--list-types")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    else {
+        return false;
+    };
+    if !out.status.success() {
+        return false;
+    }
+    let txt = String::from_utf8_lossy(&out.stdout);
+    txt.lines()
+        .any(|l| matches!(l.trim(), "x-special/gnome-copied-files" | "text/uri-list"))
+}
+
+fn read_file_clipboard() -> Option<(bool, Vec<PathBuf>)> {
+    if let Ok(out) = Command::new("wl-paste")
+        .args(["--no-newline", "--type", "x-special/gnome-copied-files"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    {
+        if out.status.success() {
+            let txt = String::from_utf8_lossy(&out.stdout);
+            let mut lines = txt.lines();
+            let mode = lines.next().unwrap_or("").trim().to_lowercase();
+            let cut = mode == "cut";
+            let paths: Vec<PathBuf> = lines.filter_map(url_decode_file_uri).collect();
+            if !paths.is_empty() {
+                return Some((cut, paths));
+            }
+        }
+    }
+    if let Ok(out) = Command::new("wl-paste")
+        .args(["--no-newline", "--type", "text/uri-list"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    {
+        if out.status.success() {
+            let txt = String::from_utf8_lossy(&out.stdout);
+            let paths: Vec<PathBuf> = txt
+                .lines()
+                .filter(|l| !l.trim().starts_with('#'))
+                .filter_map(url_decode_file_uri)
+                .collect();
+            if !paths.is_empty() {
+                return Some((false, paths));
+            }
+        }
+    }
+    None
+}
+
+fn unique_copy_target(dest_dir: &Path, src: &Path) -> PathBuf {
+    let fname = src
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "Kopie".to_string());
+    let cand = dest_dir.join(&fname);
+    if !cand.exists() {
+        return cand;
+    }
+    let (stem, ext) = if src.is_dir() {
+        (fname.as_str(), String::new())
+    } else if let Some(dot) = fname.rfind('.') {
+        if dot > 0 {
+            (&fname[..dot], fname[dot..].to_string())
+        } else {
+            (fname.as_str(), String::new())
+        }
+    } else {
+        (fname.as_str(), String::new())
+    };
+    let first = dest_dir.join(format!("{stem} (Kopie){ext}"));
+    if !first.exists() {
+        return first;
+    }
+    for n in 2..=999 {
+        let c = dest_dir.join(format!("{stem} (Kopie {n}){ext}"));
+        if !c.exists() {
+            return c;
+        }
+    }
+    first
 }
 
 fn load_positions() -> HashMap<String, (usize, usize)> {

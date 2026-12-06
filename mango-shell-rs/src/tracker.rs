@@ -30,7 +30,6 @@ struct TrackerInner {
     prev_clients: Vec<ClientInfo>,
     saved_states: HashMap<i64, SavedWindowState>,
     restoring_ids: HashSet<i64>,
-    batch_hiding: HashSet<i64>,
     watch_child: Option<Child>,
 }
 
@@ -48,61 +47,9 @@ impl MinimizePositionTracker {
                 prev_clients: Vec::new(),
                 saved_states: HashMap::new(),
                 restoring_ids: HashSet::new(),
-                batch_hiding: HashSet::new(),
                 watch_child: None,
             })),
             restore_lock: Arc::new(Mutex::new(())),
-        }
-    }
-
-    pub fn record_batch_snapshot(&self, all_clients: &[ClientInfo], target_ids: &[i64]) {
-        let Ok(mut guard) = self.state.lock() else {
-            return;
-        };
-        for &cid in target_ids {
-            let Some(c) = all_clients.iter().find(|c| c.id == cid && !c.is_minimized) else {
-                continue;
-            };
-            let peers = tiled_peers(all_clients, &c.monitor, c.tags.first().copied());
-            let slot_index = peers.iter().position(|&id| id == cid).unwrap_or(0);
-            let peers_before = if peers.contains(&cid) {
-                peers[..slot_index].to_vec()
-            } else {
-                Vec::new()
-            };
-            guard.saved_states.insert(
-                cid,
-                SavedWindowState {
-                    is_floating: c.is_floating,
-                    x: c.x,
-                    y: c.y,
-                    width: c.width,
-                    height: c.height,
-                    slot_index,
-                    peers_before,
-                },
-            );
-            guard.batch_hiding.insert(cid);
-        }
-    }
-
-    pub fn suppress_ids(&self, ids: &[i64]) {
-        let Ok(mut guard) = self.state.lock() else {
-            return;
-        };
-        for &cid in ids {
-            guard.restoring_ids.insert(cid);
-            guard.saved_states.remove(&cid);
-            guard.batch_hiding.remove(&cid);
-        }
-    }
-
-    pub fn unsuppress_ids(&self, ids: &[i64]) {
-        let Ok(mut guard) = self.state.lock() else {
-            return;
-        };
-        for &cid in ids {
-            guard.restoring_ids.remove(&cid);
         }
     }
 
@@ -203,7 +150,6 @@ fn handle_snapshot(
             prev_clients,
             saved_states,
             restoring_ids,
-            batch_hiding,
             ..
         } = &mut *guard;
 
@@ -216,9 +162,6 @@ fn handle_snapshot(
                     continue;
                 };
                 if !prev_c.is_minimized && cur_c.is_minimized {
-                    if batch_hiding.remove(&cid) {
-                        continue;
-                    }
                     let mon = prev_c.monitor.as_str();
                     let tag = prev_c.tags.first().copied();
                     let peers = tiled_peers(prev_clients, mon, tag);
@@ -253,7 +196,6 @@ fn handle_snapshot(
 
         let live_ids: HashSet<i64> = cur_by_id.keys().copied().collect();
         saved_states.retain(|cid, _| live_ids.contains(cid));
-        batch_hiding.retain(|cid| live_ids.contains(cid));
         *prev_clients = clients;
     }
 

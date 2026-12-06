@@ -19,7 +19,7 @@ Ein einziger schlanker Daemon (`mango-shell-rs`, ~5,8 MB Release-Binary, 0 GTK/Q
 ### 2. Multi-Monitor Overlays & Ergonomie (`src/menu.rs`, `src/main.rs`)
 - **Wegklicken überall:** Vollflächige `mango-menu-backdrop`-Overlays auf **allen** Monitoren sowie Klicks auf leere Leistenflächen schließen offene Menüs und Capture-Overlays zuverlässig.
 - **Einheitliche Cursor-Shapes:** Natives `ThemedPointer`-Cursor-Handling setzt kontextabhängig `Pointer`, `Default`, `Crosshair` (Capture) bzw. `Grabbing` (Drag-and-Drop).
-- **Kein Cursor-Sprung:** `warp_cursor=0` in `config.conf` sorgt dafür, dass der Mauszeiger niemals unerwartet zu Fenstern springt.
+- **Kein Cursor-Sprung:** `warp_cursor=0` und `drag_warp_cursor=0` in `config.conf` sorgen dafür, dass der Mauszeiger niemals unerwartet zu Fenstern springt.
 - **Launcher (`Alt+Space` / `Super+Space`):** Fuzzy-App-Suche, Live-Taschenrechner (Ergebnis mit `Enter` in `wl-copy`), schnelle Dateisuche (`~/Schreibtisch`, `~/Dokumente`, `~/Downloads`) und Rechts-Klick-Pinning.
 - **Kalender & Benachrichtigungen:** Monatskalender + `makoctl`-Benachrichtigungsverlauf + `Do Not Disturb`-Schalter.
 - **Per-App Audio-Mixer:** Globale PipeWire-Ausgabe + individuelle App-Streams über `pw-dump` und `wpctl`.
@@ -34,14 +34,15 @@ Ein einziger schlanker Daemon (`mango-shell-rs`, ~5,8 MB Release-Binary, 0 GTK/Q
   - **Video:** Aufnahme über `wf-recorder` mit Live-`REC MM:SS`-Timer-Pill in der Leiste zum Stoppen.
 
 ### 5. Desktop-Icons & Drag-Ghost (`src/desktop.rs`)
-- Native `Layer::Bottom`-Oberfläche (`mango-desktop`) auf dem Hauptmonitor (`DP-3`) mit `inotify`-Live-Synchronisation auf `~/Schreibtisch` und `~/.local/share/Trash/files`.
+- Native `Layer::Bottom`-Oberfläche (`mango-desktop`) über die volle Bildschirmhöhe (inkl. voller `12`-Reihen-Rasterfläche bis direkt zur Taskleiste) auf dem Hauptmonitor (`DP-3`) mit `inotify`-Live-Synchronisation auf `~/Schreibtisch` und `~/.local/share/Trash/files`.
 - **Virtuelle System-Icons:** `Persönlicher Ordner` (`user-home`) und `Papierkorb` (`user-trash` / `user-trash-full` live je nach Füllstand, inkl. „Papierkorb leeren“ im Rechts-Klick-Menü) — geschützt vor versehentlichem Löschen.
+- **Drag & Drop & Zwischenablage:** Dateien/Ordner lassen sich im Raster frei anordnen, direkt in **Ordner / Home** (`gio move`) oder den **Papierkorb** (`gio trash`) ziehen (mit farblichem Drop-Ziel-Feedback) sowie per **Kopieren / Ausschneiden / Einfügen** (`Ctrl+C/X/V/A` und Rechts-Klick-Menü über `x-special/gnome-copied-files`, voll kompatibel zu Nautilus) verwalten. Beim Öffnen einer Datei auf dem Desktop wird automatisch der aktive Workspace auf `DP-3` fokussiert.
 - **120 FPS Drag & Drop:** Das gezogene Icon fährt auf einem klick-durchlässigen `94×104` `mango-drag-ghost`-Overlay mit leerer Input-`Region`; die Desktop-Oberfläche selbst nutzt `wl_surface::frame`-VSync-Pacing, einen persistenten Canvas und Zero-Pixel-Skip im SHM-Transfer.
 
 ### 6. Hot Corners & „Desktop anzeigen“ (`src/main.rs`)
 - **4 äußere Hot Corners (`mango-hotcorner`, 4×4 px Overlay-Trigger):**
   - **Oben links / oben rechts:** Globale Workspace-Übersicht (`toggleworkspaceoverview,all`).
-  - **Unten links / unten rechts:** **Desktop anzeigen** — wirkt **ausschließlich auf dem ausgelösten Monitor** und aktiven Workspace (`active_tags`). Blendet Fenster sauber von unten nach oben aus und stellt beim erneuten Auslösen exakt Monitor, Tags, Tiling-Slot-Reihenfolge (`new_is_master=1`-kompatibel ohne Nachtausch), Floating-Geometrie (`x/y/w/h`), Maximiert/Fullscreen und Fokus wieder her.
+  - **Unten links / unten rechts:** **Desktop anzeigen** — wechselt **ausschließlich auf dem ausgelösten Monitor** sauber mit Mangos nativer horizontaler Tag-Animation auf einen leeren Workspace (`UiIcon::Desktop`-Monitor-Symbol im Workspace-Switcher) und beim erneuten Auslösen exakt auf die zuvor aktiven Workspaces zurück, ohne laufende Fenster anzufassen oder flackern zu lassen.
 
 ---
 

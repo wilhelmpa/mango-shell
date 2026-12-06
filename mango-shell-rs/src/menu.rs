@@ -132,6 +132,9 @@ pub enum MenuHitAction {
     ToggleNightLight,
     SetNightTempPreset(u32),
     DesktopOpen,
+    DesktopCopy,
+    DesktopCut,
+    DesktopPaste,
     DesktopTrash,
     DesktopEmptyTrash,
     DesktopNewFolder,
@@ -175,9 +178,13 @@ pub enum MenuEventResult {
     RefreshDock,
     ApplyNightLight,
     DesktopOpen(Option<PathBuf>),
+    DesktopCopy(Option<PathBuf>),
+    DesktopCut(Option<PathBuf>),
+    DesktopPaste(Option<PathBuf>),
     DesktopTrash(Option<PathBuf>),
     DesktopEmptyTrash,
     DesktopNewFolder,
+    DesktopOpenTerminal,
     DesktopSortName,
     DesktopRefresh,
 }
@@ -191,6 +198,7 @@ pub enum BgMessage {
     ThumbLoaded(u64, String, ThumbRgba),
     FanChanged,
     RedrawMenu,
+    RestoreCursorPos(f64, f64),
 }
 
 pub struct MenuState {
@@ -968,16 +976,27 @@ impl MenuState {
 
     fn render_desktop_context(&mut self, w: f32, scale: i32, theme: &Theme, text: &mut TextEngine) -> Option<Canvas> {
         let mut rows: Vec<(UiIcon, String, bool, MenuHitAction)> = Vec::new();
+        let can_paste = crate::desktop::has_clipboard_files();
         if let Some(ref p) = self.desktop_target_path {
             if p == Path::new("trash:///") {
                 rows.push((UiIcon::File, "Papierkorb öffnen".into(), false, MenuHitAction::DesktopOpen));
                 rows.push((UiIcon::Trash, "Papierkorb leeren".into(), false, MenuHitAction::DesktopEmptyTrash));
             } else if p == &crate::system::home_dir() {
                 rows.push((UiIcon::Folder, "Öffnen".into(), false, MenuHitAction::DesktopOpen));
+                if can_paste {
+                    rows.push((UiIcon::File, "Einfügen".into(), false, MenuHitAction::DesktopPaste));
+                }
             } else {
                 rows.push((UiIcon::File, "Öffnen".into(), false, MenuHitAction::DesktopOpen));
+                rows.push((UiIcon::File, "Kopieren".into(), false, MenuHitAction::DesktopCopy));
+                rows.push((UiIcon::Filter, "Ausschneiden".into(), false, MenuHitAction::DesktopCut));
+                if p.is_dir() && can_paste {
+                    rows.push((UiIcon::Folder, "Einfügen".into(), false, MenuHitAction::DesktopPaste));
+                }
                 rows.push((UiIcon::Trash, "In Papierkorb".into(), false, MenuHitAction::DesktopTrash));
             }
+        } else if can_paste {
+            rows.push((UiIcon::File, "Einfügen".into(), false, MenuHitAction::DesktopPaste));
         }
         rows.push((UiIcon::Folder, "Neuer Ordner".into(), false, MenuHitAction::DesktopNewFolder));
         rows.push((UiIcon::Terminal, "Terminal öffnen".into(), false, MenuHitAction::DesktopOpenTerminal));
@@ -2318,16 +2337,37 @@ impl MenuState {
                 MenuEventResult::Close
             }
             MenuHitAction::RestoreMinimized(cid) => {
-                mmsg_dispatch(&["restore_minimized", &format!("client,{cid}")]);
+                let saved_pos = crate::system::get_cursor_pos();
+                let tx = bg_tx.clone();
+                thread::spawn(move || {
+                    crate::system::mmsg_dispatch_sync(&[
+                        "restore_minimized",
+                        &format!("client,{cid}"),
+                    ]);
+                    if let Some((cx, cy)) = saved_pos {
+                        std::thread::sleep(std::time::Duration::from_millis(12));
+                        let _ = tx.send(BgMessage::RestoreCursorPos(cx, cy));
+                        std::thread::sleep(std::time::Duration::from_millis(35));
+                        let _ = tx.send(BgMessage::RestoreCursorPos(cx, cy));
+                    }
+                });
                 MenuEventResult::Close
             }
             MenuHitAction::RestoreAllMinimized(ids) => {
+                let saved_pos = crate::system::get_cursor_pos();
+                let tx = bg_tx.clone();
                 thread::spawn(move || {
                     for cid in ids {
                         crate::system::mmsg_dispatch_sync(&[
                             "restore_minimized",
                             &format!("client,{cid}"),
                         ]);
+                    }
+                    if let Some((cx, cy)) = saved_pos {
+                        std::thread::sleep(std::time::Duration::from_millis(15));
+                        let _ = tx.send(BgMessage::RestoreCursorPos(cx, cy));
+                        std::thread::sleep(std::time::Duration::from_millis(35));
+                        let _ = tx.send(BgMessage::RestoreCursorPos(cx, cy));
                     }
                 });
                 MenuEventResult::Close
@@ -2375,16 +2415,21 @@ impl MenuState {
             MenuHitAction::DesktopOpen => {
                 MenuEventResult::DesktopOpen(self.desktop_target_path.take())
             }
+            MenuHitAction::DesktopCopy => {
+                MenuEventResult::DesktopCopy(self.desktop_target_path.take())
+            }
+            MenuHitAction::DesktopCut => {
+                MenuEventResult::DesktopCut(self.desktop_target_path.take())
+            }
+            MenuHitAction::DesktopPaste => {
+                MenuEventResult::DesktopPaste(self.desktop_target_path.take())
+            }
             MenuHitAction::DesktopTrash => {
                 MenuEventResult::DesktopTrash(self.desktop_target_path.take())
             }
             MenuHitAction::DesktopEmptyTrash => MenuEventResult::DesktopEmptyTrash,
             MenuHitAction::DesktopNewFolder => MenuEventResult::DesktopNewFolder,
-            MenuHitAction::DesktopOpenTerminal => {
-                let dir = crate::desktop::desktop_dir();
-                spawn_detached("ghostty", &[&format!("--working-directory={}", dir.to_string_lossy())]);
-                MenuEventResult::Close
-            }
+            MenuHitAction::DesktopOpenTerminal => MenuEventResult::DesktopOpenTerminal,
             MenuHitAction::DesktopSortName => MenuEventResult::DesktopSortName,
             MenuHitAction::DesktopRefresh => MenuEventResult::DesktopRefresh,
         }

@@ -220,6 +220,7 @@ pub fn render_bar(
     dock_items: &[DockItem],
     status: &BarSharedStatus,
     hover_idx: Option<usize>,
+    show_desktop_tag: Option<i32>,
 ) -> Option<RenderedBar> {
     let mut canvas = Canvas::new(width_logical, BAR_HEIGHT, scale)?;
     let w = width_logical as f32;
@@ -307,8 +308,12 @@ pub fn render_bar(
         } else {
             theme.fg_soft
         };
-        let lbl = t.index.to_string();
-        canvas.draw_text_center(text, &lbl, wx + ws_slot * 0.5, cy, FONT_SIZE, fg, None);
+        if show_desktop_tag == Some(t.index) && t.client_count == 0 {
+            draw_icon(&mut canvas, UiIcon::Desktop, wx + ws_slot * 0.5, cy, 13.0, fg);
+        } else {
+            let lbl = t.index.to_string();
+            canvas.draw_text_center(text, &lbl, wx + ws_slot * 0.5, cy, FONT_SIZE, fg, None);
+        }
         hits.push(HitRect {
             x: wx,
             y: PILL_Y,
@@ -593,16 +598,16 @@ pub fn handle_bar_click(connector: &str, action: &PillAction, right_click: bool)
             }
         }
         PillAction::Workspace(idx) => {
-            if right_click {
-                let conn = connector.to_string();
-                let i = *idx;
-                std::thread::spawn(move || {
-                    crate::system::mmsg_dispatch_sync(&[&format!("focusmon,{conn}")]);
+            let conn = connector.to_string();
+            let i = *idx;
+            std::thread::spawn(move || {
+                crate::system::mmsg_dispatch_sync(&[&format!("focusmon,{conn}")]);
+                if right_click {
                     crate::system::mmsg_dispatch_sync(&[&format!("toggleview,{i}")]);
-                });
-            } else {
-                mmsg_dispatch(&[&format!("view,{idx},{connector}")]);
-            }
+                } else {
+                    crate::system::mmsg_dispatch_sync(&[&format!("view,{i}")]);
+                }
+            });
         }
         PillAction::Layout => {
             if right_click {
