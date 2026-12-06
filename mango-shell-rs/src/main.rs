@@ -599,7 +599,11 @@ impl AppState {
 
     fn reconfigure_all_bars(&mut self) {
         let edge = self.menu.shell_config.bar_edge;
-        let thick = bar_thickness(edge, self.menu.shell_config.dock_size);
+        let thick = bar_thickness(
+            edge,
+            self.menu.shell_config.dock_size,
+            self.menu.shell_config.widget_padding_v,
+        );
         for bar in &mut self.bars {
             Self::apply_bar_surface_config(&bar.layer, edge, thick);
             bar.trigger = None;
@@ -1016,6 +1020,7 @@ impl AppState {
                 edge,
                 dock_size,
                 self.menu.shell_config.widget_padding,
+                self.menu.shell_config.widget_padding_v,
                 self.menu.shell_config.inner_border,
                 bar.scale,
                 &self.theme,
@@ -1106,7 +1111,11 @@ impl AppState {
                 target_output.as_ref(),
             );
             let edge = self.menu.shell_config.bar_edge;
-            let thick = bar_thickness(edge, self.menu.shell_config.dock_size);
+            let thick = bar_thickness(
+            edge,
+            self.menu.shell_config.dock_size,
+            self.menu.shell_config.widget_padding_v,
+        );
             if kind == MenuKind::DesktopContext {
                 if let Some((dx, dy)) = saved_desktop_pos {
                     let (dw, dh) = self
@@ -1149,7 +1158,11 @@ impl AppState {
     fn spawn_backdrops(&mut self, exclude_connector: Option<&str>) {
         self.backdrop_overlays.clear();
         let edge = self.menu.shell_config.bar_edge;
-        let thick = bar_thickness(edge, self.menu.shell_config.dock_size);
+        let thick = bar_thickness(
+            edge,
+            self.menu.shell_config.dock_size,
+            self.menu.shell_config.widget_padding_v,
+        );
         let (mt, mr, mb, ml) = Self::backdrop_margins(edge, thick);
         for bar in &self.bars {
             if exclude_connector == Some(bar.connector.as_str()) {
@@ -1951,7 +1964,11 @@ impl OutputHandler for AppState {
             Some(&output),
         );
         let edge = self.menu.shell_config.bar_edge;
-        let thick = bar_thickness(edge, self.menu.shell_config.dock_size);
+        let thick = bar_thickness(
+            edge,
+            self.menu.shell_config.dock_size,
+            self.menu.shell_config.widget_padding_v,
+        );
         Self::apply_bar_surface_config(&layer, edge, thick);
 
         self.gamma.add_output(&output, qh);
@@ -2106,7 +2123,11 @@ impl LayerShellHandler for AppState {
     ) {
         let sid = layer.wl_surface().id().protocol_id();
         let edge = self.menu.shell_config.bar_edge;
-        let thick = bar_thickness(edge, self.menu.shell_config.dock_size);
+        let thick = bar_thickness(
+            edge,
+            self.menu.shell_config.dock_size,
+            self.menu.shell_config.widget_padding_v,
+        );
         for bar in &mut self.bars {
             if bar.layer.wl_surface().id().protocol_id() == sid {
                 bar.width = if configure.new_size.0 > 0 {

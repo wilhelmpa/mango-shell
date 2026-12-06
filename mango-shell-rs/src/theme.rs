@@ -1,4 +1,4 @@
-use crate::system::{ShellConfig, WidgetBgMode};
+use crate::system::ShellConfig;
 use serde::Deserialize;
 use std::fs;
 use std::path::PathBuf;
@@ -249,29 +249,28 @@ pub fn build_tonal_theme(hue_deg: f32, sat_pct: u8) -> Theme {
     t
 }
 
-fn adjust_surface_rgb(c: &mut Rgba, mode: WidgetBgMode) {
-    match mode {
-        WidgetBgMode::Dark => {
-            c.r = ((c.r as f32) * 0.72).round().clamp(0.0, 255.0) as u8;
-            c.g = ((c.g as f32) * 0.72).round().clamp(0.0, 255.0) as u8;
-            c.b = ((c.b as f32) * 0.72).round().clamp(0.0, 255.0) as u8;
-        }
-        WidgetBgMode::Default => {}
-        WidgetBgMode::Bright => {
-            c.r = c.r.saturating_add(22);
-            c.g = c.g.saturating_add(22);
-            c.b = c.b.saturating_add(22);
-        }
+fn adjust_surface_rgb(c: &mut Rgba, tone: i8) {
+    let t = (tone.clamp(-100, 100) as f32) / 100.0;
+    if t < 0.0 {
+        let f = (1.0 + t * 0.92).clamp(0.08, 1.0);
+        c.r = ((c.r as f32) * f).round().clamp(0.0, 255.0) as u8;
+        c.g = ((c.g as f32) * f).round().clamp(0.0, 255.0) as u8;
+        c.b = ((c.b as f32) * f).round().clamp(0.0, 255.0) as u8;
+    } else if t > 0.0 {
+        let lift = t * 0.45;
+        c.r = ((c.r as f32) + (225.0 - c.r as f32) * lift).round().clamp(0.0, 255.0) as u8;
+        c.g = ((c.g as f32) + (225.0 - c.g as f32) * lift).round().clamp(0.0, 255.0) as u8;
+        c.b = ((c.b as f32) + (225.0 - c.b as f32) * lift).round().clamp(0.0, 255.0) as u8;
     }
 }
 
 impl Theme {
-    pub fn apply_surface_style(&mut self, bar_opacity: u8, widget_opacity: u8, widget_mode: WidgetBgMode) {
-        adjust_surface_rgb(&mut self.dialog, widget_mode);
-        adjust_surface_rgb(&mut self.popover, widget_mode);
-        adjust_surface_rgb(&mut self.thumb, widget_mode);
-        adjust_surface_rgb(&mut self.elevated, widget_mode);
-        adjust_surface_rgb(&mut self.hover_btn, widget_mode);
+    pub fn apply_surface_style(&mut self, bar_opacity: u8, widget_opacity: u8, widget_tone: i8) {
+        adjust_surface_rgb(&mut self.dialog, widget_tone);
+        adjust_surface_rgb(&mut self.popover, widget_tone);
+        adjust_surface_rgb(&mut self.thumb, widget_tone);
+        adjust_surface_rgb(&mut self.elevated, widget_tone);
+        adjust_surface_rgb(&mut self.hover_btn, widget_tone);
 
         let bfrac = (bar_opacity.min(100) as f32) / 100.0;
         self.bg.a = (bfrac * 255.0).round() as u8;
@@ -317,7 +316,7 @@ pub fn load_effective_theme(cfg: &ShellConfig) -> Theme {
     } else {
         build_tonal_theme(cfg.custom_hue as f32, cfg.custom_sat)
     };
-    t.apply_surface_style(cfg.bar_opacity, cfg.widget_opacity, cfg.widget_bg_mode);
+    t.apply_surface_style(cfg.bar_opacity, cfg.widget_opacity, cfg.widget_tone);
     t.apply_border_color(cfg.border_custom_color, cfg.border_hue, cfg.border_sat);
     t
 }

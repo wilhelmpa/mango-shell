@@ -283,6 +283,7 @@ pub fn render_bar(
     edge: BarEdge,
     dock_size: u8,
     widget_padding: u8,
+    widget_padding_v: u8,
     inner_border: bool,
     scale: i32,
     theme: &Theme,
@@ -301,6 +302,7 @@ pub fn render_bar(
             edge,
             dock_size,
             widget_padding,
+            widget_padding_v,
             inner_border,
             scale,
             theme,
@@ -319,6 +321,7 @@ pub fn render_bar(
         edge,
         dock_size,
         widget_padding,
+        widget_padding_v,
         inner_border,
         scale,
         theme,
@@ -339,6 +342,7 @@ fn render_bar_horizontal(
     edge: BarEdge,
     dock_size: u8,
     widget_padding: u8,
+    widget_padding_v: u8,
     inner_border: bool,
     scale: i32,
     theme: &Theme,
@@ -353,15 +357,16 @@ fn render_bar_horizontal(
     let mut canvas = Canvas::new(width_logical, height_logical, scale)?;
     let w = width_logical as f32;
     let h = height_logical as f32;
-    let pill_h = (h - 12.0).max(22.0);
+    let vp = widget_padding_v.clamp(0, 10) as f32;
+    let pill_h = (h - 2.0 * vp).max(18.0).min(h);
     let pill_y = (h - pill_h) * 0.5;
-    let square_w = pill_h;
+    let square_w = pill_h.min((h - 10.0).max(22.0));
     let pad_x = widget_padding.clamp(4, 16) as f32;
     let gap = (pad_x * 0.55).round().clamp(3.0, 9.0);
     let ico_sz = BAR_ICON_SIZE * crate::icons::icon_scale_factor();
     let icon_pill_w = (ico_sz + 2.0 * pad_x).ceil().max(square_w);
     let dock_icon_sz = (dock_size.clamp(20, 36) as f32).min(h - 6.0);
-    let dock_pill_w = (dock_icon_sz + 1.0).max(square_w);
+    let dock_pill_w = (dock_icon_sz + 2.0).max(square_w);
 
     canvas.fill_rect(0.0, 0.0, w, h, theme.bg);
 
@@ -370,7 +375,7 @@ fn render_bar_horizontal(
     let mut lx = 8.0f32;
 
     // --- Center geometry pre-calculated for left dock overflow guard ---
-    let ws_slot = (pill_h - 4.0).max(18.0);
+    let ws_slot = (pill_h - 4.0).max(14.0);
     let media_ctrl_w = 4.0 + 3.0 * ws_slot + 4.0;
     let dnd_extra = if status.dnd_enabled { 12.0 } else { 0.0 };
     let clk_w = (text.measure_width(&status.clock, FONT_SIZE) + 2.0 * pad_x + dnd_extra)
@@ -533,9 +538,11 @@ fn render_bar_horizontal(
     // --- Left: Dock (pinned + running + minimized app icons) ---
     let icon_target_px = (dock_icon_sz as u32 * scale.max(1) as u32).max(24);
     let ind_y = if edge == BarEdge::Top {
-        2.5
+        if vp <= 2.0 { 0.5 } else { (pill_y - 3.5).max(0.5) }
+    } else if vp <= 2.0 {
+        h - 2.5
     } else {
-        pill_y + pill_h + 1.5
+        (pill_y + pill_h + 1.5).min(h - 2.5)
     };
     if !dock_items.is_empty() && lx + dock_pill_w + gap + 3.0 <= clk_x - 12.0 {
         canvas.fill_rounded_rect(lx + 1.0, cy - 7.0, 1.0, 14.0, 0.5, theme.border);
@@ -831,6 +838,7 @@ fn render_bar_vertical(
     edge: BarEdge,
     dock_size: u8,
     widget_padding: u8,
+    widget_padding_v: u8,
     inner_border: bool,
     scale: i32,
     theme: &Theme,
@@ -845,19 +853,20 @@ fn render_bar_vertical(
     let mut canvas = Canvas::new(width_logical, height_logical, scale)?;
     let w = width_logical as f32;
     let h = height_logical as f32;
-    let pill_w = (w - 12.0).max(24.0);
+    let vp = widget_padding_v.clamp(0, 10) as f32;
+    let pill_w = (w - 2.0 * vp).max(20.0).min(w);
     let pill_x = (w - pill_w) * 0.5;
     let cx = w * 0.5;
     let pad = widget_padding.clamp(4, 16) as f32;
     let gap = (pad * 0.55).round().clamp(3.0, 9.0);
     let dock_icon_sz = (dock_size.clamp(20, 36) as f32).min(w - 6.0);
-    let dock_pill_h = (dock_icon_sz + 1.0).max(pill_w);
+    let dock_pill_h = (dock_icon_sz + 2.0).max(pill_w.min((w - 10.0).max(24.0)));
 
     canvas.fill_rect(0.0, 0.0, w, h, theme.bg);
     let mut hits: Vec<HitRect> = Vec::with_capacity(32);
 
     // Center Clock + optional Media controls height
-    let ws_slot = (pill_w - 4.0).max(18.0);
+    let ws_slot = (pill_w - 4.0).max(16.0);
     let clk_h = (32.0 + pad * 0.7).round();
     let media_ctrl_h = 4.0 + 3.0 * ws_slot + 4.0;
     let center_total_h = if status.media.is_some() {

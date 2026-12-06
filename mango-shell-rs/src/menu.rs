@@ -10,8 +10,7 @@ use crate::system::{
     save_shell_config, search_user_files, set_power_profile, set_stream_volume,
     set_wallpaper_theme_enabled, spawn_detached, toggle_dnd, toggle_stream_mute, AppEntry,
     AudioSink, AudioStream, BarEdge, CalendarEvent, ClientInfo, FileHit, K12FanState,
-    LayoutOption, MediaStatus, NotifItem, ShellConfig, ThumbRgba, WallpaperItem, WidgetBgMode,
-    WALLPAPER_SCRIPT,
+    LayoutOption, MediaStatus, NotifItem, ShellConfig, ThumbRgba, WallpaperItem, WALLPAPER_SCRIPT,
 };
 use crate::theme::{hls_to_rgba, Rgba, Theme};
 use calloop::channel::Sender;
@@ -146,7 +145,6 @@ pub enum MenuHitAction {
     SetBorderColorAuto,
     SelectBorderColorPreset(u16, u8),
     SelectColorPreset(u16, u8),
-    SetWidgetBgMode(WidgetBgMode),
     SetFontWeight(u16),
     SetBarEdge(BarEdge),
     SetWallpaperTab(WallpaperTab),
@@ -279,8 +277,12 @@ pub struct MenuState {
     pub dock_size_dragging: bool,
     pub widget_padding_slider: Option<SliderRect>,
     pub widget_padding_dragging: bool,
+    pub widget_padding_v_slider: Option<SliderRect>,
+    pub widget_padding_v_dragging: bool,
     pub widget_opacity_slider: Option<SliderRect>,
     pub widget_opacity_dragging: bool,
+    pub widget_tone_slider: Option<SliderRect>,
+    pub widget_tone_dragging: bool,
     pub icon_scale_slider: Option<SliderRect>,
     pub icon_scale_dragging: bool,
     pub desktop_target_path: Option<PathBuf>,
@@ -355,8 +357,12 @@ impl MenuState {
             dock_size_dragging: false,
             widget_padding_slider: None,
             widget_padding_dragging: false,
+            widget_padding_v_slider: None,
+            widget_padding_v_dragging: false,
             widget_opacity_slider: None,
             widget_opacity_dragging: false,
+            widget_tone_slider: None,
+            widget_tone_dragging: false,
             icon_scale_slider: None,
             icon_scale_dragging: false,
             desktop_target_path: None,
@@ -474,7 +480,9 @@ impl MenuState {
             || self.font_scale_dragging
             || self.dock_size_dragging
             || self.widget_padding_dragging
+            || self.widget_padding_v_dragging
             || self.widget_opacity_dragging
+            || self.widget_tone_dragging
             || self.icon_scale_dragging
     }
 
@@ -490,7 +498,9 @@ impl MenuState {
         self.font_scale_dragging = false;
         self.dock_size_dragging = false;
         self.widget_padding_dragging = false;
+        self.widget_padding_v_dragging = false;
         self.widget_opacity_dragging = false;
+        self.widget_tone_dragging = false;
         self.icon_scale_dragging = false;
     }
 
@@ -642,7 +652,9 @@ impl MenuState {
         self.font_scale_slider = None;
         self.dock_size_slider = None;
         self.widget_padding_slider = None;
+        self.widget_padding_v_slider = None;
         self.widget_opacity_slider = None;
+        self.widget_tone_slider = None;
         self.icon_scale_slider = None;
 
         // First compute exact height + layout before creating the canvas
@@ -2667,42 +2679,24 @@ impl MenuState {
                     theme,
                 ));
 
-                let wt_y = c2_y + 76.0;
-                canvas.draw_text_left(text, "Widget-Ton", in_x + 2.0, wt_y + 13.0, 12.0, theme.fg_soft, None);
-                let wt_x = in_x + 110.0;
-                let wt_gap = 6.0f32;
-                let wt_w = (((in_x + in_w) - wt_x - 2.0 * wt_gap) / 3.0).floor();
-                for (wi, (lbl, mode_val)) in [
-                    ("Tief", WidgetBgMode::Dark),
-                    ("Standard", WidgetBgMode::Default),
-                    ("Klar", WidgetBgMode::Bright),
-                ]
-                .iter()
-                .enumerate()
-                {
-                    let bx = wt_x + (wi as f32) * (wt_w + wt_gap);
-                    let hidx = self.hits.len();
-                    let hov = self.hover_hit == Some(hidx);
-                    let act = self.shell_config.widget_bg_mode == *mode_val;
-                    let cbg = if act {
-                        theme.active_bg
-                    } else if hov {
-                        theme.hover_btn
-                    } else {
-                        theme.popover
-                    };
-                    let cfg = if act { theme.fg_dark } else { theme.fg_soft };
-                    canvas.fill_rounded_rect(bx, wt_y, wt_w, 26.0, 7.0, cbg);
-                    canvas.draw_text_center(text, lbl, bx + wt_w * 0.5, wt_y + 13.0, 11.5, cfg, None);
-                    self.hits.push(MenuHit {
-                        x: bx,
-                        y: wt_y,
-                        w: wt_w,
-                        h: 26.0,
-                        list_idx: None,
-                        action: MenuHitAction::SetWidgetBgMode(*mode_val),
-                    });
-                }
+                let wt = self.shell_config.widget_tone.clamp(-100, 100);
+                let wt_lbl = if wt > 0 { format!("+{wt}%") } else { format!("{wt}%") };
+                let wt_frac = ((wt as f32) + 100.0) / 200.0;
+                // Subtle center 0% tick behind the slider
+                let mid_x = in_x + 4.0 + (in_w - 8.0) * 0.5;
+                canvas.fill_rect(mid_x - 0.5, c2_y + 72.0 + 21.0, 1.0, 8.0, theme.fg_muted);
+                self.widget_tone_slider = Some(Self::draw_design_slider(
+                    &mut canvas,
+                    text,
+                    in_x,
+                    c2_y + 72.0,
+                    in_w,
+                    "Widget-Ton",
+                    &wt_lbl,
+                    wt_frac,
+                    true,
+                    theme,
+                ));
 
                 // Card 3: EFFEKTE & RAHMEN (y = 346, h = 144)
                 let c3_y = c2_y + c2_h + 10.0;
@@ -2997,13 +2991,15 @@ impl MenuState {
                 let c2_h = 124.0f32;
                 Self::draw_section_card(&mut canvas, text, pad_x, c2_y, inner_w, c2_h, "LEISTE & DOCK", theme, card_bd);
 
+                let tri_gap = 10.0f32;
+                let tri_w = ((in_w - 2.0 * tri_gap) / 3.0).floor();
                 let dk_sz = self.shell_config.dock_size.clamp(20, 36);
                 self.dock_size_slider = Some(Self::draw_design_slider(
                     &mut canvas,
                     text,
                     in_x,
                     c2_y + 28.0,
-                    half_w,
+                    tri_w,
                     "Dock-Größe",
                     &format!("{dk_sz} px"),
                     ((dk_sz - 20) as f32) / 16.0,
@@ -3015,12 +3011,26 @@ impl MenuState {
                 self.widget_padding_slider = Some(Self::draw_design_slider(
                     &mut canvas,
                     text,
-                    col2_x,
+                    in_x + tri_w + tri_gap,
                     c2_y + 28.0,
-                    half_w,
-                    "Widget-Padding",
+                    tri_w,
+                    "Padding H",
                     &format!("{wp_px} px"),
                     ((wp_px - 4) as f32) / 12.0,
+                    true,
+                    theme,
+                ));
+
+                let wpv_px = self.shell_config.widget_padding_v.clamp(0, 10);
+                self.widget_padding_v_slider = Some(Self::draw_design_slider(
+                    &mut canvas,
+                    text,
+                    in_x + 2.0 * (tri_w + tri_gap),
+                    c2_y + 28.0,
+                    tri_w,
+                    "Rand V",
+                    &format!("{wpv_px} px"),
+                    (wpv_px as f32) / 10.0,
                     true,
                     theme,
                 ));
@@ -3086,7 +3096,7 @@ impl MenuState {
                     Some(in_w - 54.0),
                 );
 
-                let cap = format!("Schrift {fs_pct}% ({fw_name}) · Symbole {is_pct}% · Dock {dk_sz} · Pad {wp_px} px");
+                let cap = format!("Schrift {fs_pct}% ({fw_name}) · Symbole {is_pct}% · Dock {dk_sz} · Pad {wp_px}×{wpv_px}");
                 canvas.draw_text_center(
                     text,
                     &cap,
@@ -3284,11 +3294,13 @@ impl MenuState {
                 (self.border_hue_slider, &mut self.border_hue_dragging),
                 (self.opacity_slider, &mut self.opacity_dragging),
                 (self.widget_opacity_slider, &mut self.widget_opacity_dragging),
+                (self.widget_tone_slider, &mut self.widget_tone_dragging),
                 (self.blur_slider, &mut self.blur_dragging),
                 (self.font_scale_slider, &mut self.font_scale_dragging),
                 (self.icon_scale_slider, &mut self.icon_scale_dragging),
                 (self.dock_size_slider, &mut self.dock_size_dragging),
                 (self.widget_padding_slider, &mut self.widget_padding_dragging),
+                (self.widget_padding_v_slider, &mut self.widget_padding_v_dragging),
             ] {
                 if let Some(sl) = rect_opt {
                     if x >= sl.x && x <= sl.x + sl.w && y >= sl.y && y <= sl.y + sl.h {
@@ -3420,6 +3432,21 @@ impl MenuState {
             }
             return MenuEventResult::None;
         }
+        if self.widget_tone_dragging {
+            if let Some(wtsl) = self.widget_tone_slider {
+                let real_x = wtsl.x + 6.0;
+                let real_w = (wtsl.w - 12.0).max(1.0);
+                let frac = ((x - real_x) / real_w).clamp(0.0, 1.0);
+                let raw = (-100.0 + frac * 200.0).round() as i8;
+                let wt = if (-2..=2).contains(&raw) { 0 } else { raw.clamp(-100, 100) };
+                if self.shell_config.widget_tone != wt {
+                    self.shell_config.widget_tone = wt;
+                    save_shell_config(&self.shell_config);
+                    return MenuEventResult::ApplyTheme;
+                }
+            }
+            return MenuEventResult::None;
+        }
         if self.icon_scale_dragging {
             if let Some(isl) = self.icon_scale_slider {
                 let real_x = isl.x + 6.0;
@@ -3474,6 +3501,20 @@ impl MenuState {
                 let wp = (4.0 + frac * 12.0).round() as u8;
                 if self.shell_config.widget_padding != wp {
                     self.shell_config.widget_padding = wp;
+                    save_shell_config(&self.shell_config);
+                    return MenuEventResult::ApplyTheme;
+                }
+            }
+            return MenuEventResult::None;
+        }
+        if self.widget_padding_v_dragging {
+            if let Some(wpvsl) = self.widget_padding_v_slider {
+                let real_x = wpvsl.x + 6.0;
+                let real_w = (wpvsl.w - 12.0).max(1.0);
+                let frac = ((x - real_x) / real_w).clamp(0.0, 1.0);
+                let wpv = (frac * 10.0).round() as u8;
+                if self.shell_config.widget_padding_v != wpv {
+                    self.shell_config.widget_padding_v = wpv;
                     save_shell_config(&self.shell_config);
                     return MenuEventResult::ApplyTheme;
                 }
@@ -3722,14 +3763,6 @@ impl MenuState {
                     self.hover_hit = None;
                     self.stop_slider_drag();
                     return MenuEventResult::Redraw;
-                }
-                MenuEventResult::None
-            }
-            MenuHitAction::SetWidgetBgMode(mode) => {
-                if self.shell_config.widget_bg_mode != mode {
-                    self.shell_config.widget_bg_mode = mode;
-                    save_shell_config(&self.shell_config);
-                    return MenuEventResult::ApplyTheme;
                 }
                 MenuEventResult::None
             }

@@ -904,6 +904,10 @@ fn default_widget_padding() -> u8 {
     9
 }
 
+fn default_widget_padding_v() -> u8 {
+    6
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum WidgetBgMode {
@@ -939,7 +943,7 @@ impl BarEdge {
     }
 }
 
-pub fn bar_thickness(edge: BarEdge, dock_size: u8) -> u32 {
+pub fn bar_thickness(edge: BarEdge, dock_size: u8, _widget_padding_v: u8) -> u32 {
     let base = (dock_size.clamp(20, 36) as u32) + 13;
     if edge.is_vertical() {
         base.max(44)
@@ -984,8 +988,10 @@ pub struct ShellConfig {
     pub inner_border: bool,
     #[serde(default = "default_widget_opacity")]
     pub widget_opacity: u8,
-    #[serde(default)]
+    #[serde(default, skip_serializing)]
     pub widget_bg_mode: WidgetBgMode,
+    #[serde(default)]
+    pub widget_tone: i8,
     #[serde(default = "default_icon_scale")]
     pub icon_scale: u8,
     #[serde(default = "default_font_weight")]
@@ -998,6 +1004,8 @@ pub struct ShellConfig {
     pub border_sat: u8,
     #[serde(default = "default_widget_padding")]
     pub widget_padding: u8,
+    #[serde(default = "default_widget_padding_v")]
+    pub widget_padding_v: u8,
 }
 
 impl Default for ShellConfig {
@@ -1021,12 +1029,14 @@ impl Default for ShellConfig {
             inner_border: false,
             widget_opacity: 100,
             widget_bg_mode: WidgetBgMode::Default,
+            widget_tone: 0,
             icon_scale: 100,
             font_weight: 500,
             border_custom_color: false,
             border_hue: 210,
             border_sat: 0,
             widget_padding: 9,
+            widget_padding_v: 6,
         }
     }
 }
@@ -1110,7 +1120,15 @@ pub fn load_shell_config() -> ShellConfig {
     let Ok(raw) = fs::read_to_string(p) else {
         return ShellConfig::default();
     };
-    serde_json::from_str(&raw).unwrap_or_default()
+    let mut cfg: ShellConfig = serde_json::from_str(&raw).unwrap_or_default();
+    if !raw.contains("\"widget_tone\"") {
+        cfg.widget_tone = match cfg.widget_bg_mode {
+            WidgetBgMode::Dark => -35,
+            WidgetBgMode::Default => 0,
+            WidgetBgMode::Bright => 35,
+        };
+    }
+    cfg
 }
 
 pub fn save_shell_config(cfg: &ShellConfig) {
