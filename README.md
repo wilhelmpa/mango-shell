@@ -23,16 +23,16 @@ Das Design-Panel (`Super + W` oder Klick auf die Design-/Wallpaper-Pill) bietet 
 - **`Wallpaper`:** Vorschaubilder-Raster mit direktem Wechsel (`swaybg`) sowie Zufalls-Wallpaper-Auswahl (auch per Rechtsklick auf die Pill).
 - **`Farben & Glas`:**
   - Native Rust-Farbextraktion direkt aus dem aktuellen Wallpaper (`src/theme.rs`, Modus `Aus Wallpaper` oder manueller Farbton & Sättigung).
-  - Schieberegler für `Bar-Deckkraft`, `Widget-Deckkraft`, stufenlosen HSL-`Widget-Ton` (`-100% .. +100%`) und `Blur-Stärke` (`1–15 px`).
+  - Schieberegler für `Hintergrund`-Deckkraft, `Widget-Deckkraft`, stufenlosen HSL-`Widget-Ton` (`-100% .. +100%`), **`Fenster-Deckkraft`** (`0–100 %`, inkl. **`Sync Bar`**-Button für 1:1-Kopplung mit `Hintergrund`) und `Blur-Stärke` (`1–15 px`).
   - **`EFFEKTE & RAHMEN`:** Unabhängige Schalter für **`Bar-Blur`** (`blur_enabled`), **`Fenster`**-Blur (`window_blur_enabled`), **`Außen`**-Rahmen (`overlay_border`) und **`Innen`**-Rahmen (`inner_border`) samt optionaler benutzerdefinierter Rahmenfarbe.
 - **`Layout & Schrift`:**
-  - Leisten-Position (`Unten` / `Oben` / `Links` / `Rechts`), Schriftgröße, Schriftgewicht (`300–700`), Icon-Größe, Dock-Größe, `Padding H` und `Rand V`.
+  - Leisten-Position (`Unten` / `Oben` / `Links` / `Rechts`), Schriftgröße, Schriftgewicht (`300–700`), Icon-Größe, Dock-Größe, `Padding H`, `Rand V` sowie eigene Schriftfarben für **`Schrift Normal`** (`fg_main`) und **`Schrift Grau`** (`fg_muted`) jeweils mit `Auto`, Presets und Regenbogen-Hue-Slider (inkl. GTK4/GTK3- & Ghostty-Sync).
   - **`FENSTERABSTÄNDE`:** Live-Regler für `Innenabstand` (`gappih` / `gappiv`) und `Außenabstand` (`gappoh` / `gappov`) von `0–24 px` mit direkter Aktualisierung von `config.conf` und `mmsg dispatch reload_config`.
 
 ### 3. Native Blur-Architektur & App-Integration (`src/theme.rs`, `src/render.rs`, `src/main.rs`)
 - **Taskleiste (`mango-bar`):** Nativer, edge-clamped 3-Pass-Gaussian-Blur direkt auf dem Wallpaper-Ausschnitt (`0 %` GPU-Overhead, verhindert `libscenefx`-Bildschirmrand-Artefakte; `no_blur:1` auf `^mango-bar$`).
 - **Popup-Overlays (`mango-menu`):** Dynamischer Echtzeit-Hintergrundblur über das Wayland-Protokoll `zwlr_screencopy_manager_v1` — pro geklicktem Monitor erfasst, über die volle Spaltenhöhe bis `760 px` für dynamisch wachsende Menüs (z. B. Audio/Kalender), mit `0,60×`-Gaussian-Blur, SDF-anti-aliasten `12 px`-Ecken (`clip_rounded_rect_aa`) und `no_blur:1` auf `^mango-menu$`.
-- **Fenster-Glas & Farb-Sync:** Reine Hintergrund-Transparenz ohne globale Compositor-Fensteropazität (`focused_opacity=1.0`, `unfocused_opacity=1.0` — Text und Icons bleiben überall 100 % deckend), kombiniert mit MangoWMs dynamischem Live-Fenster-Blur (`blur=1`, `blur_optimized=0`) und dezenten Floating-Schatten. `src/theme.rs` synchronisiert automatisch die abgeleitete Wallpaper-Akzentfarbe nach `~/.config/gtk-4.0/mango-wallpaper-colors.css` (`@wp_win_bg` für GTK4/GTK3-Glas-CSS) sowie `~/.config/ghostty/themes/Neutral Dark` inklusive `background-opacity` und Live-Reload per `SIGUSR2`.
+- **Fenster-Glas & Farb-Sync:** Reine Hintergrund-Transparenz ohne globale Compositor-Fensteropazität (`focused_opacity=1.0`, `unfocused_opacity=1.0` — Text und Icons bleiben überall 100 % deckend), kombiniert mit MangoWMs dynamischem Live-Fenster-Blur (`blur=1`, `blur_optimized=0`) und dezenten Floating-Schatten. `src/theme.rs` synchronisiert automatisch Akzent-, Text- (`@wp_fg_main` / `@wp_fg_muted`) und Fenster-Deckkraftfarbe (`@wp_win_bg`) nach `~/.config/gtk-4.0/mango-wallpaper-colors.css` (für GTK4/GTK3) sowie `~/.config/ghostty/themes/Neutral Dark` (`background`, `foreground`) samt `background-opacity` in `config.ghostty` und Live-Reload per `SIGUSR2`.
 
 ### 4. Multi-Monitor Overlays, Kalender, Audio & Ergonomie (`src/menu.rs`, `src/main.rs`)
 - **Wegklicken überall:** Vollflächige `mango-menu-backdrop`-Overlays auf **allen** Monitoren sowie Klicks auf leere Leistenflächen schließen offene Menüs und Capture-Overlays zuverlässig.
@@ -67,9 +67,9 @@ Das Design-Panel (`Super + W` oder Klick auf die Design-/Wallpaper-Pill) bietet 
 ## Standard-Preset (`shell-config.json`)
 
 Das mitgelieferte `shell-config.json` enthält die aktuellen Standardwerte für Bar, Typografie, Glas-Effekte und Fensterabstände (private Kalender-URLs werden getrennt und lokal in `calendar-urls.local.json` gespeichert und per `.gitignore` ausgeschlossen):
-- **Bar & Layout:** `bar_edge: "bottom"`, `dock_size: 25`, `dock_workspace_isolated: true`, `widget_padding: 10` (`Padding H`), `widget_padding_v: 5` (`Rand V`), `window_gap_inner: 8`, `window_gap_outer: 8`.
-- **Typografie & Icons:** `font_scale: 100`, `icon_scale: 100`, `font_weight: 400`.
-- **Farben & Glas:** `tonal_from_wallpaper: true`, `bar_opacity: 50`, `widget_opacity: 40`, `widget_tone: 10`, `blur_enabled: true`, `window_blur_enabled: true`, `blur_strength: 15`, `overlay_border: false`, `inner_border: false`.
+- **Bar & Layout:** `bar_edge: "bottom"`, `dock_size: 25`, `dock_workspace_isolated: true`, `widget_padding: 7` (`Padding H`), `widget_padding_v: 5` (`Rand V`), `window_gap_inner: 8`, `window_gap_outer: 8`.
+- **Typografie & Icons:** `font_scale: 100`, `icon_scale: 100`, `font_weight: 500`, `fg_main_custom: false`, `fg_muted_custom: false`.
+- **Farben & Glas:** `tonal_from_wallpaper: true`, `bar_opacity: 50`, `widget_opacity: 50`, `widget_tone: 50`, `window_opacity: 50`, `window_sync_bar: false`, `blur_enabled: true`, `window_blur_enabled: true`, `blur_strength: 15`, `overlay_border: false`, `inner_border: false`.
 
 ---
 

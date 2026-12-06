@@ -920,6 +920,18 @@ fn default_window_blur_enabled() -> bool {
     true
 }
 
+fn default_window_opacity() -> u8 {
+    58
+}
+
+fn default_fg_main_light() -> u8 {
+    100
+}
+
+fn default_fg_muted_light() -> u8 {
+    58
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum WidgetBgMode {
@@ -1024,6 +1036,26 @@ pub struct ShellConfig {
     pub window_gap_outer: u8,
     #[serde(default = "default_window_blur_enabled")]
     pub window_blur_enabled: bool,
+    #[serde(default = "default_window_opacity")]
+    pub window_opacity: u8,
+    #[serde(default)]
+    pub window_sync_bar: bool,
+    #[serde(default)]
+    pub fg_main_custom: bool,
+    #[serde(default)]
+    pub fg_main_hue: u16,
+    #[serde(default)]
+    pub fg_main_sat: u8,
+    #[serde(default = "default_fg_main_light")]
+    pub fg_main_light: u8,
+    #[serde(default)]
+    pub fg_muted_custom: bool,
+    #[serde(default)]
+    pub fg_muted_hue: u16,
+    #[serde(default)]
+    pub fg_muted_sat: u8,
+    #[serde(default = "default_fg_muted_light")]
+    pub fg_muted_light: u8,
 }
 
 impl Default for ShellConfig {
@@ -1058,6 +1090,16 @@ impl Default for ShellConfig {
             window_gap_inner: 8,
             window_gap_outer: 8,
             window_blur_enabled: true,
+            window_opacity: 58,
+            window_sync_bar: false,
+            fg_main_custom: false,
+            fg_main_hue: 0,
+            fg_main_sat: 0,
+            fg_main_light: 100,
+            fg_muted_custom: false,
+            fg_muted_hue: 0,
+            fg_muted_sat: 0,
+            fg_muted_light: 58,
         }
     }
 }
@@ -1132,31 +1174,6 @@ pub fn apply_mango_blur_config(enabled: bool, strength: u8) {
     if fs::write(&tmp, out).is_ok() {
         let _ = fs::rename(&tmp, &cfg_path);
         mmsg_dispatch_sync(&["reload_config"]);
-    }
-
-    // Sync Ghostty background-opacity and live-reload running terminals
-    let ghostty_cfg = home_dir().join(".config/ghostty/config.ghostty");
-    if let Ok(graw) = fs::read_to_string(&ghostty_cfg) {
-        let g_op = if enabled { "0.55" } else { "1.0" };
-        let mut gout = String::with_capacity(graw.len() + 32);
-        let mut found = false;
-        for line in graw.lines() {
-            let t = line.trim_start();
-            if t.starts_with("background-opacity") {
-                gout.push_str(&format!("background-opacity = {g_op}\n"));
-                found = true;
-            } else {
-                gout.push_str(line);
-                gout.push('\n');
-            }
-        }
-        if !found {
-            gout.push_str(&format!("background-opacity = {g_op}\n"));
-        }
-        let gtmp = ghostty_cfg.with_extension("ghostty.tmp");
-        if fs::write(&gtmp, gout).is_ok() && fs::rename(&gtmp, &ghostty_cfg).is_ok() {
-            let _ = Command::new("pkill").args(["-USR2", "-x", "ghostty"]).status();
-        }
     }
 }
 

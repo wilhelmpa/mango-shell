@@ -141,10 +141,15 @@ pub enum MenuHitAction {
     ToggleTonalWallpaper,
     ToggleBlur,
     ToggleWindowBlur,
+    ToggleWindowSyncBar,
     ToggleOverlayBorder,
     ToggleInnerBorder,
     SetBorderColorAuto,
     SelectBorderColorPreset(u16, u8),
+    SetFgMainAuto,
+    SelectFgMainPreset(u16, u8, u8),
+    SetFgMutedAuto,
+    SelectFgMutedPreset(u16, u8, u8),
     SelectColorPreset(u16, u8),
     SetFontWeight(u16),
     SetBarEdge(BarEdge),
@@ -286,10 +291,16 @@ pub struct MenuState {
     pub gap_outer_dragging: bool,
     pub widget_opacity_slider: Option<SliderRect>,
     pub widget_opacity_dragging: bool,
+    pub window_opacity_slider: Option<SliderRect>,
+    pub window_opacity_dragging: bool,
     pub widget_tone_slider: Option<SliderRect>,
     pub widget_tone_dragging: bool,
     pub icon_scale_slider: Option<SliderRect>,
     pub icon_scale_dragging: bool,
+    pub fg_main_hue_slider: Option<SliderRect>,
+    pub fg_main_hue_dragging: bool,
+    pub fg_muted_hue_slider: Option<SliderRect>,
+    pub fg_muted_hue_dragging: bool,
     pub desktop_target_path: Option<PathBuf>,
     pub blur_backdrop: Option<MenuBlurBackdrop>,
 
@@ -371,10 +382,16 @@ impl MenuState {
             gap_outer_dragging: false,
             widget_opacity_slider: None,
             widget_opacity_dragging: false,
+            window_opacity_slider: None,
+            window_opacity_dragging: false,
             widget_tone_slider: None,
             widget_tone_dragging: false,
             icon_scale_slider: None,
             icon_scale_dragging: false,
+            fg_main_hue_slider: None,
+            fg_main_hue_dragging: false,
+            fg_muted_hue_slider: None,
+            fg_muted_hue_dragging: false,
             desktop_target_path: None,
             blur_backdrop: None,
             power_profile: "balanced".to_string(),
@@ -495,8 +512,11 @@ impl MenuState {
             || self.gap_inner_dragging
             || self.gap_outer_dragging
             || self.widget_opacity_dragging
+            || self.window_opacity_dragging
             || self.widget_tone_dragging
             || self.icon_scale_dragging
+            || self.fg_main_hue_dragging
+            || self.fg_muted_hue_dragging
     }
 
     pub fn stop_slider_drag(&mut self) {
@@ -515,8 +535,11 @@ impl MenuState {
         self.gap_inner_dragging = false;
         self.gap_outer_dragging = false;
         self.widget_opacity_dragging = false;
+        self.window_opacity_dragging = false;
         self.widget_tone_dragging = false;
         self.icon_scale_dragging = false;
+        self.fg_main_hue_dragging = false;
+        self.fg_muted_hue_dragging = false;
     }
 
     pub fn close(&mut self) {
@@ -672,8 +695,11 @@ impl MenuState {
         self.gap_inner_slider = None;
         self.gap_outer_slider = None;
         self.widget_opacity_slider = None;
+        self.window_opacity_slider = None;
         self.widget_tone_slider = None;
         self.icon_scale_slider = None;
+        self.fg_main_hue_slider = None;
+        self.fg_muted_hue_slider = None;
         if self.shell_config.blur_enabled {
             if let Some(ref mut bd) = self.blur_backdrop {
                 bd.ensure_blurred(self.shell_config.blur_strength);
@@ -2310,7 +2336,7 @@ impl MenuState {
         let pad_x = 14.0f32;
         let pad_y = 12.0f32;
         let inner_w = w - 2.0 * pad_x;
-        let total_h: u32 = 504;
+        let total_h: u32 = 562;
 
         let tab_y = pad_y + 34.0;
         let tab_h = 30.0f32;
@@ -2664,9 +2690,9 @@ impl MenuState {
                     theme,
                 ));
 
-                // Card 2: FLÄCHEN & TRANSPARENZ (y = 222, h = 114)
+                // Card 2: FLÄCHEN & TRANSPARENZ (y = 222, h = 154)
                 let c2_y = c1_y + c1_h + 10.0;
-                let c2_h = 114.0f32;
+                let c2_h = 154.0f32;
                 Self::draw_section_card(&mut canvas, text, pad_x, c2_y, inner_w, c2_h, "FLÄCHEN & TRANSPARENZ", theme, card_bd);
 
                 let op_pct = self.shell_config.bar_opacity.min(100);
@@ -2674,7 +2700,7 @@ impl MenuState {
                     &mut canvas,
                     text,
                     in_x,
-                    c2_y + 28.0,
+                    c2_y + 26.0,
                     half_w,
                     "Hintergrund",
                     &format!("{op_pct}%"),
@@ -2688,7 +2714,7 @@ impl MenuState {
                     &mut canvas,
                     text,
                     col2_x,
-                    c2_y + 28.0,
+                    c2_y + 26.0,
                     half_w,
                     "Widget-Deckkraft",
                     &format!("{wop_pct}%"),
@@ -2702,12 +2728,12 @@ impl MenuState {
                 let wt_frac = ((wt as f32) + 100.0) / 200.0;
                 // Subtle center 0% tick behind the slider
                 let mid_x = in_x + 4.0 + (in_w - 8.0) * 0.5;
-                canvas.fill_rect(mid_x - 0.5, c2_y + 72.0 + 21.0, 1.0, 8.0, theme.fg_muted);
+                canvas.fill_rect(mid_x - 0.5, c2_y + 68.0 + 21.0, 1.0, 8.0, theme.fg_muted);
                 self.widget_tone_slider = Some(Self::draw_design_slider(
                     &mut canvas,
                     text,
                     in_x,
-                    c2_y + 72.0,
+                    c2_y + 68.0,
                     in_w,
                     "Widget-Ton",
                     &wt_lbl,
@@ -2716,7 +2742,65 @@ impl MenuState {
                     theme,
                 ));
 
-                // Card 3: EFFEKTE & RAHMEN (y = 346, h = 144)
+                let win_row_y = c2_y + 110.0;
+                let win_blur_on_c2 = self.shell_config.window_blur_enabled;
+                let sync_on = self.shell_config.window_sync_bar;
+                let win_op_val = if !win_blur_on_c2 {
+                    100
+                } else if sync_on {
+                    op_pct
+                } else {
+                    self.shell_config.window_opacity.min(100)
+                };
+                let win_op_lbl = if !win_blur_on_c2 {
+                    "Aus (100%)".to_string()
+                } else if sync_on {
+                    format!("{win_op_val}% (Sync)")
+                } else {
+                    format!("{win_op_val}%")
+                };
+                self.window_opacity_slider = Some(Self::draw_design_slider(
+                    &mut canvas,
+                    text,
+                    in_x,
+                    win_row_y,
+                    in_w - 94.0,
+                    "Fenster-Deckkraft",
+                    &win_op_lbl,
+                    (win_op_val as f32) / 100.0,
+                    win_blur_on_c2,
+                    theme,
+                ));
+
+                let sync_w = 84.0f32;
+                let sync_h = 26.0f32;
+                let sync_x = in_x + in_w - sync_w;
+                let sync_y = win_row_y + 10.0;
+                let shidx = self.hits.len();
+                let shov = self.hover_hit == Some(shidx);
+                let sync_bg = if sync_on {
+                    theme.active_bg
+                } else if shov {
+                    theme.hover_btn
+                } else {
+                    theme.popover
+                };
+                let sync_fg = if sync_on { theme.fg_dark } else { theme.fg_soft };
+                canvas.fill_rounded_rect(sync_x, sync_y, sync_w, sync_h, 7.0, sync_bg);
+                if self.shell_config.inner_border {
+                    canvas.stroke_rounded_rect(sync_x, sync_y, sync_w, sync_h, 7.0, 1.0, theme.border);
+                }
+                canvas.draw_text_center(text, "Sync Bar", sync_x + sync_w * 0.5, sync_y + sync_h * 0.5, 11.5, sync_fg, None);
+                self.hits.push(MenuHit {
+                    x: sync_x,
+                    y: sync_y,
+                    w: sync_w,
+                    h: sync_h,
+                    list_idx: None,
+                    action: MenuHitAction::ToggleWindowSyncBar,
+                });
+
+                // Card 3: EFFEKTE & RAHMEN (y = 386, h = 146)
                 let c3_y = c2_y + c2_h + 10.0;
                 let c3_h = (total_h as f32) - pad_y - c3_y; // 146.0
                 Self::draw_section_card(&mut canvas, text, pad_x, c3_y, inner_w, c3_h, "EFFEKTE & RAHMEN", theme, card_bd);
@@ -2924,9 +3008,9 @@ impl MenuState {
                 let half_w = ((in_w - 16.0) * 0.5).floor();
                 let col2_x = in_x + half_w + 16.0;
 
-                // Card 1: SCHRIFT & SYMBOLE (y = 86, h = 136)
+                // Card 1: SCHRIFT & SYMBOLE (y = 86, h = 192)
                 let c1_y = body_y;
-                let c1_h = 136.0f32;
+                let c1_h = 192.0f32;
                 Self::draw_section_card(&mut canvas, text, pad_x, c1_y, inner_w, c1_h, "SCHRIFT & SYMBOLE", theme, card_bd);
 
                 let fs_pct = self.shell_config.font_scale.clamp(85, 130);
@@ -2971,11 +3055,11 @@ impl MenuState {
                     600 => "Halbfett · 600",
                     _ => "Fett · 700",
                 };
-                canvas.draw_text_left(text, "Schriftstärke", in_x + 2.0, c1_y + 76.0, 12.0, theme.fg_soft, None);
-                canvas.draw_text_right(text, fw_name, in_x + in_w - 2.0, c1_y + 76.0, 11.5, theme.fg_muted);
+                canvas.draw_text_left(text, "Schriftstärke", in_x + 2.0, c1_y + 72.0, 12.0, theme.fg_soft, None);
+                canvas.draw_text_right(text, fw_name, in_x + in_w - 2.0, c1_y + 72.0, 11.5, theme.fg_muted);
 
-                let fw_y = c1_y + 94.0;
-                let fw_h = 28.0f32;
+                let fw_y = c1_y + 88.0;
+                let fw_h = 26.0f32;
                 let fw_gap = 6.0f32;
                 let fw_w = ((in_w - 4.0 * fw_gap) / 5.0).floor();
                 for (fi, (lbl, wval)) in [
@@ -3012,9 +3096,155 @@ impl MenuState {
                     });
                 }
 
-                // Card 2: LEISTE & DOCK (y = 230, h = 114)
+                // Schrift Normal & Schrift Grau color rows (rendered via shared loop)
+                let main_presets: [(u16, u8, u8); 7] = [
+                    (0, 0, 100),
+                    (0, 0, 84),
+                    (38, 45, 92),
+                    (210, 75, 88),
+                    (272, 70, 88),
+                    (154, 62, 86),
+                    (34, 82, 86),
+                ];
+                let muted_presets: [(u16, u8, u8); 7] = [
+                    (0, 0, 74),
+                    (0, 0, 58),
+                    (0, 0, 44),
+                    (212, 34, 66),
+                    (272, 30, 66),
+                    (156, 30, 64),
+                    (36, 34, 66),
+                ];
+                let mut main_slider_out = None;
+                let mut muted_slider_out = None;
+                let color_rows = [
+                    (
+                        c1_y + 124.0,
+                        "Schrift Normal",
+                        self.shell_config.fg_main_custom,
+                        self.shell_config.fg_main_hue,
+                        self.shell_config.fg_main_sat,
+                        self.shell_config.fg_main_light,
+                        0.86f32,
+                        0.72f32,
+                        theme.fg_main,
+                        MenuHitAction::SetFgMainAuto,
+                        main_presets,
+                        false,
+                    ),
+                    (
+                        c1_y + 156.0,
+                        "Schrift Grau",
+                        self.shell_config.fg_muted_custom,
+                        self.shell_config.fg_muted_hue,
+                        self.shell_config.fg_muted_sat,
+                        self.shell_config.fg_muted_light,
+                        0.64f32,
+                        0.42f32,
+                        theme.fg_muted,
+                        MenuHitAction::SetFgMutedAuto,
+                        muted_presets,
+                        true,
+                    ),
+                ];
+                for (ry, rlabel, rcustom, rhue, rsat, rlight, s_l, s_s, fallback_k, auto_act, rpresets, is_muted) in color_rows {
+                    let rcy = ry + 12.0;
+                    canvas.draw_text_left(text, rlabel, in_x + 2.0, rcy, 11.5, theme.fg_soft, None);
+                    let ax = in_x + 92.0;
+                    let aw = 46.0f32;
+                    let aon = !rcustom;
+                    let aidx = self.hits.len();
+                    let ahov = self.hover_hit == Some(aidx);
+                    canvas.fill_rounded_rect(
+                        ax,
+                        ry + 1.0,
+                        aw,
+                        22.0,
+                        6.0,
+                        if aon { theme.active_bg } else if ahov { theme.hover_btn } else { theme.popover },
+                    );
+                    canvas.draw_text_center(
+                        text,
+                        "Auto",
+                        ax + aw * 0.5,
+                        rcy,
+                        11.0,
+                        if aon { theme.fg_dark } else { theme.fg_soft },
+                        None,
+                    );
+                    self.hits.push(MenuHit {
+                        x: ax,
+                        y: ry + 1.0,
+                        w: aw,
+                        h: 22.0,
+                        list_idx: None,
+                        action: auto_act,
+                    });
+
+                    let mut px = ax + aw + 14.0;
+                    for (ph, ps, pl) in rpresets {
+                        let hidx = self.hits.len();
+                        let hov = self.hover_hit == Some(hidx);
+                        let sel = rcustom && rsat == ps && rlight == pl && (ps == 0 || rhue == ph);
+                        if sel || hov {
+                            let rcol = if sel { theme.active_bg } else { theme.fg_muted };
+                            canvas.fill_circle(px, rcy, 8.6, rcol);
+                            canvas.fill_circle(px, rcy, 7.0, theme.dialog);
+                        }
+                        let dot = hls_to_rgba(ph as f32, (pl as f32) / 100.0, (ps as f32) / 100.0, 255);
+                        canvas.fill_circle(px, rcy, 5.6, dot);
+                        self.hits.push(MenuHit {
+                            x: px - 10.0,
+                            y: ry,
+                            w: 20.0,
+                            h: 24.0,
+                            list_idx: None,
+                            action: if is_muted {
+                                MenuHitAction::SelectFgMutedPreset(ph, ps, pl)
+                            } else {
+                                MenuHitAction::SelectFgMainPreset(ph, ps, pl)
+                            },
+                        });
+                        px += 20.0;
+                    }
+
+                    let hx = px + 4.0;
+                    let hw = ((in_x + in_w) - hx - 4.0).max(60.0);
+                    let seg_w = hw / 40.0;
+                    for si in 0..40usize {
+                        let deg = (si as f32 / 40.0) * 360.0;
+                        let col = hls_to_rgba(deg, s_l, s_s, 255);
+                        canvas.fill_rect(hx + (si as f32) * seg_w, rcy - 3.5, seg_w + 0.6, 7.0, col);
+                    }
+                    if self.shell_config.inner_border {
+                        canvas.stroke_rounded_rect(hx, rcy - 3.5, hw, 7.0, 3.5, 1.0, theme.border_strong);
+                    }
+                    let kx = hx + ((rhue.min(360) as f32) / 360.0) * hw;
+                    let kcol = if !rcustom || rsat <= 2 {
+                        fallback_k
+                    } else {
+                        hls_to_rgba(rhue as f32, s_l, s_s, 255)
+                    };
+                    canvas.fill_circle(kx, rcy, 6.8, theme.fg_main);
+                    canvas.fill_circle(kx, rcy, 4.8, kcol);
+                    let srect = Some(SliderRect {
+                        x: hx - 6.0,
+                        y: ry,
+                        w: hw + 12.0,
+                        h: 24.0,
+                    });
+                    if is_muted {
+                        muted_slider_out = srect;
+                    } else {
+                        main_slider_out = srect;
+                    }
+                }
+                self.fg_main_hue_slider = main_slider_out;
+                self.fg_muted_hue_slider = muted_slider_out;
+
+                // Card 2: LEISTE & DOCK (y = 286, h = 112)
                 let c2_y = c1_y + c1_h + 8.0;
-                let c2_h = 114.0f32;
+                let c2_h = 112.0f32;
                 Self::draw_section_card(&mut canvas, text, pad_x, c2_y, inner_w, c2_h, "LEISTE & DOCK", theme, card_bd);
 
                 let tri_gap = 10.0f32;
@@ -3061,7 +3291,7 @@ impl MenuState {
                     theme,
                 ));
 
-                let pos_y = c2_y + 74.0;
+                let pos_y = c2_y + 72.0;
                 canvas.draw_text_left(text, "Position", in_x + 2.0, pos_y + 14.0, 12.0, theme.fg_soft, None);
                 let chips_x = in_x + 92.0;
                 let chip_gap = 6.0f32;
@@ -3351,10 +3581,13 @@ impl MenuState {
                 (self.border_hue_slider, &mut self.border_hue_dragging),
                 (self.opacity_slider, &mut self.opacity_dragging),
                 (self.widget_opacity_slider, &mut self.widget_opacity_dragging),
+                (self.window_opacity_slider, &mut self.window_opacity_dragging),
                 (self.widget_tone_slider, &mut self.widget_tone_dragging),
                 (self.blur_slider, &mut self.blur_dragging),
                 (self.font_scale_slider, &mut self.font_scale_dragging),
                 (self.icon_scale_slider, &mut self.icon_scale_dragging),
+                (self.fg_main_hue_slider, &mut self.fg_main_hue_dragging),
+                (self.fg_muted_hue_slider, &mut self.fg_muted_hue_dragging),
                 (self.dock_size_slider, &mut self.dock_size_dragging),
                 (self.widget_padding_slider, &mut self.widget_padding_dragging),
                 (self.widget_padding_v_slider, &mut self.widget_padding_v_dragging),
@@ -3491,6 +3724,30 @@ impl MenuState {
             }
             return MenuEventResult::None;
         }
+        if self.window_opacity_dragging {
+            if let Some(win_sl) = self.window_opacity_slider {
+                let real_x = win_sl.x + 6.0;
+                let real_w = (win_sl.w - 12.0).max(1.0);
+                let frac = ((x - real_x) / real_w).clamp(0.0, 1.0);
+                let op = (frac * 100.0).round() as u8;
+                let need_blur_enable = !self.shell_config.window_blur_enabled && op < 100;
+                if self.shell_config.window_sync_bar
+                    || self.shell_config.window_opacity != op
+                    || need_blur_enable
+                {
+                    self.shell_config.window_opacity = op;
+                    self.shell_config.window_sync_bar = false;
+                    if need_blur_enable {
+                        self.shell_config.window_blur_enabled = true;
+                        save_shell_config(&self.shell_config);
+                        return MenuEventResult::ApplyBlur;
+                    }
+                    save_shell_config(&self.shell_config);
+                    return MenuEventResult::ApplyTheme;
+                }
+            }
+            return MenuEventResult::None;
+        }
         if self.widget_tone_dragging {
             if let Some(wtsl) = self.widget_tone_slider {
                 let real_x = wtsl.x + 6.0;
@@ -3516,6 +3773,50 @@ impl MenuState {
                 let is_clamped = stepped.clamp(75, 135);
                 if self.shell_config.icon_scale != is_clamped {
                     self.shell_config.icon_scale = is_clamped;
+                    save_shell_config(&self.shell_config);
+                    return MenuEventResult::ApplyTheme;
+                }
+            }
+            return MenuEventResult::None;
+        }
+        if self.fg_main_hue_dragging || self.fg_muted_hue_dragging {
+            let is_muted = self.fg_muted_hue_dragging;
+            let slider_opt = if is_muted {
+                self.fg_muted_hue_slider
+            } else {
+                self.fg_main_hue_slider
+            };
+            if let Some(sl) = slider_opt {
+                let real_x = sl.x + 6.0;
+                let real_w = (sl.w - 12.0).max(1.0);
+                let frac = ((x - real_x) / real_w).clamp(0.0, 1.0);
+                let h = (frac * 360.0).round() as u16;
+                let (custom, hue, sat, light, min_sat, def_sat, def_light) = if is_muted {
+                    (
+                        &mut self.shell_config.fg_muted_custom,
+                        &mut self.shell_config.fg_muted_hue,
+                        &mut self.shell_config.fg_muted_sat,
+                        &mut self.shell_config.fg_muted_light,
+                        15u8,
+                        42u8,
+                        64u8,
+                    )
+                } else {
+                    (
+                        &mut self.shell_config.fg_main_custom,
+                        &mut self.shell_config.fg_main_hue,
+                        &mut self.shell_config.fg_main_sat,
+                        &mut self.shell_config.fg_main_light,
+                        20u8,
+                        72u8,
+                        88u8,
+                    )
+                };
+                if !*custom || *hue != h || *sat < min_sat {
+                    *custom = true;
+                    *hue = h;
+                    *sat = def_sat;
+                    *light = def_light;
                     save_shell_config(&self.shell_config);
                     return MenuEventResult::ApplyTheme;
                 }
@@ -3814,6 +4115,15 @@ impl MenuState {
                 save_shell_config(&self.shell_config);
                 MenuEventResult::ApplyBlur
             }
+            MenuHitAction::ToggleWindowSyncBar => {
+                let next = !self.shell_config.window_sync_bar;
+                self.shell_config.window_sync_bar = next;
+                if next {
+                    self.shell_config.window_opacity = self.shell_config.bar_opacity;
+                }
+                save_shell_config(&self.shell_config);
+                MenuEventResult::ApplyTheme
+            }
             MenuHitAction::ToggleOverlayBorder => {
                 self.shell_config.overlay_border = !self.shell_config.overlay_border;
                 save_shell_config(&self.shell_config);
@@ -3839,6 +4149,38 @@ impl MenuState {
                 }
                 self.shell_config.border_hue = hue;
                 self.shell_config.border_sat = sat;
+                save_shell_config(&self.shell_config);
+                MenuEventResult::ApplyTheme
+            }
+            MenuHitAction::SetFgMainAuto => {
+                if self.shell_config.fg_main_custom {
+                    self.shell_config.fg_main_custom = false;
+                    save_shell_config(&self.shell_config);
+                    return MenuEventResult::ApplyTheme;
+                }
+                MenuEventResult::None
+            }
+            MenuHitAction::SelectFgMainPreset(hue, sat, light) => {
+                self.shell_config.fg_main_custom = true;
+                self.shell_config.fg_main_hue = hue;
+                self.shell_config.fg_main_sat = sat;
+                self.shell_config.fg_main_light = light;
+                save_shell_config(&self.shell_config);
+                MenuEventResult::ApplyTheme
+            }
+            MenuHitAction::SetFgMutedAuto => {
+                if self.shell_config.fg_muted_custom {
+                    self.shell_config.fg_muted_custom = false;
+                    save_shell_config(&self.shell_config);
+                    return MenuEventResult::ApplyTheme;
+                }
+                MenuEventResult::None
+            }
+            MenuHitAction::SelectFgMutedPreset(hue, sat, light) => {
+                self.shell_config.fg_muted_custom = true;
+                self.shell_config.fg_muted_hue = hue;
+                self.shell_config.fg_muted_sat = sat;
+                self.shell_config.fg_muted_light = light;
                 save_shell_config(&self.shell_config);
                 MenuEventResult::ApplyTheme
             }
