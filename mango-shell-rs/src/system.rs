@@ -1072,12 +1072,14 @@ pub fn apply_mango_blur_config(enabled: bool, strength: u8) {
     let Ok(raw) = fs::read_to_string(&cfg_path) else {
         return;
     };
-    let radius = strength.clamp(1, 15);
-    let passes = match radius {
-        1..=3 => 1,
-        4..=8 => 2,
-        9..=12 => 3,
-        _ => 4,
+    let s = strength.clamp(1, 15);
+    // Keep scenefx Kawase passes/radius bounded to prevent upsample FBO-quadrant black bleed at screen edges
+    let (passes, radius) = match s {
+        1..=3 => (1u8, s),
+        4..=6 => (2, 2),
+        7..=9 => (2, 3),
+        10..=12 => (2, 4),
+        _ => (2, 5),
     };
     let b_val = if enabled { "1" } else { "0" };
     let no_blur = if enabled { "no_blur:0" } else { "no_blur:1" };

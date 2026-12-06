@@ -218,8 +218,8 @@ pub fn build_tonal_theme(hue_deg: f32, sat_pct: u8) -> Theme {
         return Theme::default();
     }
     let scale = (sat_pct as f32 / 100.0).clamp(0.0, 1.0);
-    let s_bg = 0.28 * scale;
-    let s_hi = 0.26 * scale;
+    let s_bg = 0.42 * scale;
+    let s_hi = 0.38 * scale;
     let s_fg = 0.14 * scale;
     let s_act = 0.55 * scale;
     let bg = hls_to_rgba(hue_deg, 0.085, s_bg, 255);
@@ -249,19 +249,57 @@ pub fn build_tonal_theme(hue_deg: f32, sat_pct: u8) -> Theme {
     t
 }
 
-fn adjust_surface_rgb(c: &mut Rgba, tone: i8) {
-    let t = (tone.clamp(-100, 100) as f32) / 100.0;
-    if t < 0.0 {
-        let f = (1.0 + t * 0.92).clamp(0.08, 1.0);
-        c.r = ((c.r as f32) * f).round().clamp(0.0, 255.0) as u8;
-        c.g = ((c.g as f32) * f).round().clamp(0.0, 255.0) as u8;
-        c.b = ((c.b as f32) * f).round().clamp(0.0, 255.0) as u8;
-    } else if t > 0.0 {
-        let lift = t * 0.45;
-        c.r = ((c.r as f32) + (225.0 - c.r as f32) * lift).round().clamp(0.0, 255.0) as u8;
-        c.g = ((c.g as f32) + (225.0 - c.g as f32) * lift).round().clamp(0.0, 255.0) as u8;
-        c.b = ((c.b as f32) + (225.0 - c.b as f32) * lift).round().clamp(0.0, 255.0) as u8;
+fn rgb_to_hls(c: Rgba) -> (f32, f32, f32) {
+    let r = c.r as f32 / 255.0;
+    let g = c.g as f32 / 255.0;
+    let b = c.b as f32 / 255.0;
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let l = 0.5 * (max + min);
+    let d = max - min;
+    if d <= 0.0001 {
+        return (0.0, l, 0.0);
     }
+    let s = if l < 0.5 {
+        d / (max + min)
+    } else {
+        d / (2.0 - max - min)
+    };
+    let mut h = if (max - r).abs() < 0.0001 {
+        (g - b) / d + if g < b { 6.0 } else { 0.0 }
+    } else if (max - g).abs() < 0.0001 {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    };
+    h *= 60.0;
+    (h, l, s.clamp(0.0, 1.0))
+}
+
+fn adjust_surface_rgb(c: &mut Rgba, tone: i8) {
+    if tone == 0 {
+        return;
+    }
+    let t = (tone.clamp(-100, 100) as f32) / 100.0;
+    let (h, l, s) = rgb_to_hls(*c);
+    let (new_l, new_s) = if t < 0.0 {
+        let nl = (l * (1.0 + t * 0.92)).clamp(0.008, 1.0);
+        let ns = if s > 0.015 {
+            (s * (1.0 - t * 0.30)).min(0.85)
+        } else {
+            s
+        };
+        (nl, ns)
+    } else {
+        let nl = (l + t * 0.30).clamp(0.0, 0.52);
+        let ns = if s > 0.015 {
+            (s * (1.0 + t * 1.10)).min(0.82)
+        } else {
+            s
+        };
+        (nl, ns)
+    };
+    *c = hls_to_rgba(h, new_l, new_s, c.a);
 }
 
 impl Theme {
