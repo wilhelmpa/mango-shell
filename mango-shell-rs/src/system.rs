@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -992,7 +992,7 @@ pub struct ShellConfig {
     pub dock_size: u8,
     #[serde(default)]
     pub bar_edge: BarEdge,
-    #[serde(default)]
+    #[serde(default, skip_serializing)]
     pub calendar_ics_urls: Vec<String>,
     #[serde(default)]
     pub overlay_border: bool,
@@ -1195,19 +1195,56 @@ fn shell_config_path() -> PathBuf {
     home_dir().join(".config/mango/shell-config.json")
 }
 
-pub fn load_shell_config() -> ShellConfig {
-    let p = shell_config_path();
-    let Ok(raw) = fs::read_to_string(p) else {
-        return ShellConfig::default();
-    };
-    let mut cfg: ShellConfig = serde_json::from_str(&raw).unwrap_or_default();
-    if !raw.contains("\"widget_tone\"") {
-        cfg.widget_tone = match cfg.widget_bg_mode {
-            WidgetBgMode::Dark => -35,
-            WidgetBgMode::Default => 0,
-            WidgetBgMode::Bright => 35,
-        };
+fn calendar_urls_path() -> PathBuf {
+    home_dir().join(".config/mango/calendar-urls.local.json")
+}
+
+fn save_calendar_urls(urls: &[String]) {
+    let p = calendar_urls_path();
+    if let Some(parent) = p.parent() {
+        let _ = fs::create_dir_all(parent);
     }
+    if let Ok(json) = serde_json::to_string_pretty(urls) {
+        let tmp = p.with_extension("json.tmp");
+        if fs::write(&tmp, &json).is_ok() {
+            let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+            let _ = fs::rename(&tmp, &p);
+        }
+    }
+}
+
+pub fn load_shell_config() -> ShellConfig {
+    let mut cfg = match fs::read_to_string(shell_config_path()) {
+        Ok(raw) => {
+            let mut c: ShellConfig = serde_json::from_str(&raw).unwrap_or_default();
+            if !raw.contains("\"widget_tone\"") {
+                c.widget_tone = match c.widget_bg_mode {
+                    WidgetBgMode::Dark => -35,
+                    WidgetBgMode::Default => 0,
+                    WidgetBgMode::Bright => 35,
+                };
+            }
+            c
+        }
+        Err(_) => ShellConfig::default(),
+    };
+
+    let legacy_urls = std::mem::take(&mut cfg.calendar_ics_urls);
+    if let Ok(raw_urls) = fs::read_to_string(calendar_urls_path()) {
+        if let Ok(urls) = serde_json::from_str::<Vec<String>>(&raw_urls) {
+            cfg.calendar_ics_urls = urls;
+        }
+    }
+
+    if !legacy_urls.is_empty() {
+        for url in legacy_urls {
+            if !cfg.calendar_ics_urls.iter().any(|u| u == &url) {
+                cfg.calendar_ics_urls.push(url);
+            }
+        }
+        save_shell_config(&cfg);
+    }
+
     cfg
 }
 
@@ -1217,8 +1254,12 @@ pub fn save_shell_config(cfg: &ShellConfig) {
         let _ = fs::create_dir_all(parent);
     }
     if let Ok(json) = serde_json::to_string_pretty(cfg) {
-        let _ = fs::write(p, json);
+        let tmp = p.with_extension("json.tmp");
+        if fs::write(&tmp, &json).is_ok() {
+            let _ = fs::rename(&tmp, &p);
+        }
     }
+    save_calendar_urls(&cfg.calendar_ics_urls);
 }
 
 pub fn match_app_for_client<'a>(apps: &'a [AppEntry], appid: &str) -> Option<&'a AppEntry> {

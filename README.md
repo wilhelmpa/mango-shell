@@ -39,7 +39,7 @@ Das Design-Panel (`Super + W` oder Klick auf die Design-/Wallpaper-Pill) bietet 
 - **Einheitliche Cursor-Shapes & kein Cursor-Sprung:** Natives `ThemedPointer`-Cursor-Handling setzt kontextabhängig `Pointer`, `Default`, `Crosshair` (Capture) bzw. `Grabbing` (Drag-and-Drop); `warp_cursor=0` und `drag_warp_cursor=0` in `config.conf` verhindern unerwartete Zeigersprünge.
 - **Maus-Ergonomie:** Fenster lassen sich zusätzlich zu `Super + Maus` direkt über die **Daumentaste (`btn_side`)** ohne `Super` verschieben.
 - **Launcher (`Alt+Space` / `Super+Space`):** Fuzzy-App-Suche, Live-Taschenrechner (Ergebnis mit `Enter` in `wl-copy`), schnelle Dateisuche (`~/Schreibtisch`, `~/Dokumente`, `~/Downloads`) und Rechts-Klick-Pinning.
-- **Kalender & Benachrichtigungen:** Monatskalender + Google-Kalender-`.ics`-1-Klick-Import aus der Zwischenablage + `makoctl`-Benachrichtigungsverlauf + `Do Not Disturb`-Schalter.
+- **Kalender & Benachrichtigungen:** Monatskalender + Google-Kalender-`.ics`-1-Klick-Import aus der Zwischenablage (URLs werden lokal in der gitignorierten `~/.config/mango/calendar-urls.local.json` mit Rechten `0600` gespeichert) + `makoctl`-Benachrichtigungsverlauf + `Do Not Disturb`-Schalter.
 - **Per-App Audio-Mixer:** Globale PipeWire-Ausgabe + individuelle App-Streams über `pw-dump` und `wpctl`.
 
 ### 5. Natives Nachtlicht (`src/gamma.rs`)
@@ -66,7 +66,7 @@ Das Design-Panel (`Super + W` oder Klick auf die Design-/Wallpaper-Pill) bietet 
 
 ## Standard-Preset (`shell-config.json`)
 
-Das mitgelieferte `shell-config.json` enthält die aktuellen Standardwerte für Bar, Typografie, Glas-Effekte und Fensterabstände (ohne private Kalender-URLs):
+Das mitgelieferte `shell-config.json` enthält die aktuellen Standardwerte für Bar, Typografie, Glas-Effekte und Fensterabstände (private Kalender-URLs werden getrennt und lokal in `calendar-urls.local.json` gespeichert und per `.gitignore` ausgeschlossen):
 - **Bar & Layout:** `bar_edge: "bottom"`, `dock_size: 25`, `dock_workspace_isolated: true`, `widget_padding: 10` (`Padding H`), `widget_padding_v: 5` (`Rand V`), `window_gap_inner: 8`, `window_gap_outer: 8`.
 - **Typografie & Icons:** `font_scale: 100`, `icon_scale: 100`, `font_weight: 400`.
 - **Farben & Glas:** `tonal_from_wallpaper: true`, `bar_opacity: 50`, `widget_opacity: 40`, `widget_tone: 10`, `blur_enabled: true`, `window_blur_enabled: true`, `blur_strength: 15`, `overlay_border: false`, `inner_border: false`.
