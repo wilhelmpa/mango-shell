@@ -9,6 +9,7 @@ use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, OnceLock};
 
 pub const FAN_SCRIPT: &str = "/home/wilhelmpa/.config/mango/scripts/fan-status.sh";
 pub const POWER_PROFILE_SCRIPT: &str = "/home/wilhelmpa/.config/mango/scripts/power-profile.sh";
@@ -908,6 +909,10 @@ fn default_widget_padding_v() -> u8 {
     6
 }
 
+fn default_window_gap() -> u8 {
+    8
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum WidgetBgMode {
@@ -1006,6 +1011,10 @@ pub struct ShellConfig {
     pub widget_padding: u8,
     #[serde(default = "default_widget_padding_v")]
     pub widget_padding_v: u8,
+    #[serde(default = "default_window_gap")]
+    pub window_gap_inner: u8,
+    #[serde(default = "default_window_gap")]
+    pub window_gap_outer: u8,
 }
 
 impl Default for ShellConfig {
@@ -1037,6 +1046,8 @@ impl Default for ShellConfig {
             border_sat: 0,
             widget_padding: 9,
             widget_padding_v: 6,
+            window_gap_inner: 8,
+            window_gap_outer: 8,
         }
     }
 }
@@ -1067,19 +1078,22 @@ pub fn set_wallpaper_theme_enabled(enabled: bool, current_wp: &str) {
     }
 }
 
+static MANGO_CONF_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
 pub fn apply_mango_blur_config(enabled: bool, strength: u8) {
+    let _guard = MANGO_CONF_LOCK.get_or_init(|| Mutex::new(())).lock();
     let cfg_path = home_dir().join(".config/mango/config.conf");
     let Ok(raw) = fs::read_to_string(&cfg_path) else {
         return;
     };
     let s = strength.clamp(1, 15);
-    // Keep scenefx Kawase passes/radius bounded to prevent upsample FBO-quadrant black bleed at screen edges
+    // Keep scenefx Kawase passes/radius bounded while delivering silky window blur (bar uses native blur)
     let (passes, radius) = match s {
-        1..=3 => (1u8, s),
-        4..=6 => (2, 2),
-        7..=9 => (2, 3),
-        10..=12 => (2, 4),
-        _ => (2, 5),
+        1..=3 => (1u8, s + 1),
+        4..=6 => (2, 3),
+        7..=9 => (3, 4),
+        10..=12 => (3, 5),
+        _ => (3, 6),
     };
     let b_val = if enabled { "1" } else { "0" };
     let no_blur = if enabled { "no_blur:0" } else { "no_blur:1" };
@@ -1102,6 +1116,37 @@ pub fn apply_mango_blur_config(enabled: bool, strength: u8) {
         } else if t.contains("layer_name:^mango-menu$") && t.contains("no_blur:") {
             out.push_str(&line.replace(other_no_blur, no_blur));
             out.push('\n');
+        } else {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    let tmp = cfg_path.with_extension("conf.tmp");
+    if fs::write(&tmp, out).is_ok() {
+        let _ = fs::rename(&tmp, &cfg_path);
+        mmsg_dispatch_sync(&["reload_config"]);
+    }
+}
+
+pub fn apply_mango_gaps_config(inner: u8, outer: u8) {
+    let _guard = MANGO_CONF_LOCK.get_or_init(|| Mutex::new(())).lock();
+    let cfg_path = home_dir().join(".config/mango/config.conf");
+    let Ok(raw) = fs::read_to_string(&cfg_path) else {
+        return;
+    };
+    let gi = inner.min(24);
+    let go = outer.min(24);
+    let mut out = String::with_capacity(raw.len() + 32);
+    for line in raw.lines() {
+        let t = line.trim();
+        if t.starts_with("gap_inner_horizontal=") {
+            out.push_str(&format!("gap_inner_horizontal={gi}\n"));
+        } else if t.starts_with("gap_inner_vertical=") {
+            out.push_str(&format!("gap_inner_vertical={gi}\n"));
+        } else if t.starts_with("gap_outer_horizontal=") {
+            out.push_str(&format!("gap_outer_horizontal={go}\n"));
+        } else if t.starts_with("gap_outer_vertical=") {
+            out.push_str(&format!("gap_outer_vertical={go}\n"));
         } else {
             out.push_str(line);
             out.push('\n');

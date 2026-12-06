@@ -24,7 +24,8 @@ use crate::menu::{
 };
 use crate::render::{Canvas, TextEngine};
 use crate::system::{
-    apply_mango_blur_config, bar_thickness, control_media, format_de_clock, get_all_clients,
+    apply_mango_blur_config, apply_mango_gaps_config, bar_thickness, control_media, format_de_clock,
+    get_all_clients,
     get_all_monitors, is_dnd_enabled, launch_app, load_desktop_apps, match_app_for_client,
     mmsg_dispatch, mmsg_dispatch_sync, read_audio_label, read_fan_state, read_media_status,
     run_capture, BarEdge, ClientInfo, MonitorState, BRIGHTNESS_SCRIPT, FAN_SCRIPT,
@@ -2856,11 +2857,17 @@ impl PointerHandler for AppState {
                 PointerEventKind::Release { button, .. } => {
                     if button == BTN_LEFT {
                         let was_blur_drag = self.menu.blur_dragging;
+                        let was_gap_drag = self.menu.gap_inner_dragging || self.menu.gap_outer_dragging;
                         self.menu.stop_slider_drag();
                         if was_blur_drag {
                             let en = self.menu.shell_config.blur_enabled;
                             let str_px = self.menu.shell_config.blur_strength;
                             thread::spawn(move || apply_mango_blur_config(en, str_px));
+                        }
+                        if was_gap_drag {
+                            let gi = self.menu.shell_config.window_gap_inner;
+                            let go = self.menu.shell_config.window_gap_outer;
+                            thread::spawn(move || apply_mango_gaps_config(gi, go));
                         }
                         let (px, py) = (ev.position.0 as f32, ev.position.1 as f32);
                         if matches!(self.pointer_target, Some(PointerTarget::Capture)) {

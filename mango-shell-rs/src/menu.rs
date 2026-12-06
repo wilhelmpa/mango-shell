@@ -279,6 +279,10 @@ pub struct MenuState {
     pub widget_padding_dragging: bool,
     pub widget_padding_v_slider: Option<SliderRect>,
     pub widget_padding_v_dragging: bool,
+    pub gap_inner_slider: Option<SliderRect>,
+    pub gap_inner_dragging: bool,
+    pub gap_outer_slider: Option<SliderRect>,
+    pub gap_outer_dragging: bool,
     pub widget_opacity_slider: Option<SliderRect>,
     pub widget_opacity_dragging: bool,
     pub widget_tone_slider: Option<SliderRect>,
@@ -359,6 +363,10 @@ impl MenuState {
             widget_padding_dragging: false,
             widget_padding_v_slider: None,
             widget_padding_v_dragging: false,
+            gap_inner_slider: None,
+            gap_inner_dragging: false,
+            gap_outer_slider: None,
+            gap_outer_dragging: false,
             widget_opacity_slider: None,
             widget_opacity_dragging: false,
             widget_tone_slider: None,
@@ -481,6 +489,8 @@ impl MenuState {
             || self.dock_size_dragging
             || self.widget_padding_dragging
             || self.widget_padding_v_dragging
+            || self.gap_inner_dragging
+            || self.gap_outer_dragging
             || self.widget_opacity_dragging
             || self.widget_tone_dragging
             || self.icon_scale_dragging
@@ -499,6 +509,8 @@ impl MenuState {
         self.dock_size_dragging = false;
         self.widget_padding_dragging = false;
         self.widget_padding_v_dragging = false;
+        self.gap_inner_dragging = false;
+        self.gap_outer_dragging = false;
         self.widget_opacity_dragging = false;
         self.widget_tone_dragging = false;
         self.icon_scale_dragging = false;
@@ -653,6 +665,8 @@ impl MenuState {
         self.dock_size_slider = None;
         self.widget_padding_slider = None;
         self.widget_padding_v_slider = None;
+        self.gap_inner_slider = None;
+        self.gap_outer_slider = None;
         self.widget_opacity_slider = None;
         self.widget_tone_slider = None;
         self.icon_scale_slider = None;
@@ -2898,9 +2912,9 @@ impl MenuState {
                 let half_w = ((in_w - 16.0) * 0.5).floor();
                 let col2_x = in_x + half_w + 16.0;
 
-                // Card 1: SCHRIFT & SYMBOLE (y = 86, h = 148)
+                // Card 1: SCHRIFT & SYMBOLE (y = 86, h = 136)
                 let c1_y = body_y;
-                let c1_h = 148.0f32;
+                let c1_h = 136.0f32;
                 Self::draw_section_card(&mut canvas, text, pad_x, c1_y, inner_w, c1_h, "SCHRIFT & SYMBOLE", theme, card_bd);
 
                 let fs_pct = self.shell_config.font_scale.clamp(85, 130);
@@ -2908,7 +2922,7 @@ impl MenuState {
                     &mut canvas,
                     text,
                     in_x,
-                    c1_y + 28.0,
+                    c1_y + 24.0,
                     half_w,
                     "Schriftgröße",
                     &format!("{fs_pct}%"),
@@ -2922,7 +2936,7 @@ impl MenuState {
                     &mut canvas,
                     text,
                     col2_x,
-                    c1_y + 28.0,
+                    c1_y + 24.0,
                     half_w,
                     "Symbolgröße",
                     &format!("{is_pct}%"),
@@ -2945,11 +2959,11 @@ impl MenuState {
                     600 => "Halbfett · 600",
                     _ => "Fett · 700",
                 };
-                canvas.draw_text_left(text, "Schriftstärke", in_x + 2.0, c1_y + 84.0, 12.0, theme.fg_soft, None);
-                canvas.draw_text_right(text, fw_name, in_x + in_w - 2.0, c1_y + 84.0, 11.5, theme.fg_muted);
+                canvas.draw_text_left(text, "Schriftstärke", in_x + 2.0, c1_y + 76.0, 12.0, theme.fg_soft, None);
+                canvas.draw_text_right(text, fw_name, in_x + in_w - 2.0, c1_y + 76.0, 11.5, theme.fg_muted);
 
-                let fw_y = c1_y + 102.0;
-                let fw_h = 30.0f32;
+                let fw_y = c1_y + 94.0;
+                let fw_h = 28.0f32;
                 let fw_gap = 6.0f32;
                 let fw_w = ((in_w - 4.0 * fw_gap) / 5.0).floor();
                 for (fi, (lbl, wval)) in [
@@ -2986,9 +3000,9 @@ impl MenuState {
                     });
                 }
 
-                // Card 2: LEISTE & DOCK (y = 244, h = 124)
-                let c2_y = c1_y + c1_h + 10.0;
-                let c2_h = 124.0f32;
+                // Card 2: LEISTE & DOCK (y = 230, h = 114)
+                let c2_y = c1_y + c1_h + 8.0;
+                let c2_h = 114.0f32;
                 Self::draw_section_card(&mut canvas, text, pad_x, c2_y, inner_w, c2_h, "LEISTE & DOCK", theme, card_bd);
 
                 let tri_gap = 10.0f32;
@@ -2998,7 +3012,7 @@ impl MenuState {
                     &mut canvas,
                     text,
                     in_x,
-                    c2_y + 28.0,
+                    c2_y + 24.0,
                     tri_w,
                     "Dock-Größe",
                     &format!("{dk_sz} px"),
@@ -3012,7 +3026,7 @@ impl MenuState {
                     &mut canvas,
                     text,
                     in_x + tri_w + tri_gap,
-                    c2_y + 28.0,
+                    c2_y + 24.0,
                     tri_w,
                     "Padding H",
                     &format!("{wp_px} px"),
@@ -3026,7 +3040,7 @@ impl MenuState {
                     &mut canvas,
                     text,
                     in_x + 2.0 * (tri_w + tri_gap),
-                    c2_y + 28.0,
+                    c2_y + 24.0,
                     tri_w,
                     "Rand V",
                     &format!("{wpv_px} px"),
@@ -3035,7 +3049,7 @@ impl MenuState {
                     theme,
                 ));
 
-                let pos_y = c2_y + 78.0;
+                let pos_y = c2_y + 74.0;
                 canvas.draw_text_left(text, "Position", in_x + 2.0, pos_y + 14.0, 12.0, theme.fg_soft, None);
                 let chips_x = in_x + 92.0;
                 let chip_gap = 6.0f32;
@@ -3073,38 +3087,69 @@ impl MenuState {
                     });
                 }
 
-                // Card 3: VORSCHAU (y = 378, h = 114)
-                let c3_y = c2_y + c2_h + 10.0;
-                let c3_h = (total_h as f32) - pad_y - c3_y;
-                Self::draw_section_card(&mut canvas, text, pad_x, c3_y, inner_w, c3_h, "VORSCHAU", theme, card_bd);
+                // Card 3: FENSTERABSTÄNDE (y = 352, h = 74)
+                let c3_y = c2_y + c2_h + 8.0;
+                let c3_h = 74.0f32;
+                Self::draw_section_card(&mut canvas, text, pad_x, c3_y, inner_w, c3_h, "FENSTERABSTÄNDE", theme, card_bd);
 
-                let pv_y = c3_y + 30.0;
-                let pv_h = 44.0f32;
-                canvas.fill_rounded_rect(in_x, pv_y, in_w, pv_h, 9.0, theme.popover);
+                let gi_px = self.shell_config.window_gap_inner.min(24);
+                self.gap_inner_slider = Some(Self::draw_design_slider(
+                    &mut canvas,
+                    text,
+                    in_x,
+                    c3_y + 24.0,
+                    half_w,
+                    "Innenabstand",
+                    &format!("{gi_px} px"),
+                    (gi_px as f32) / 24.0,
+                    true,
+                    theme,
+                ));
+
+                let go_px = self.shell_config.window_gap_outer.min(24);
+                self.gap_outer_slider = Some(Self::draw_design_slider(
+                    &mut canvas,
+                    text,
+                    col2_x,
+                    c3_y + 24.0,
+                    half_w,
+                    "Außenabstand",
+                    &format!("{go_px} px"),
+                    (go_px as f32) / 24.0,
+                    true,
+                    theme,
+                ));
+
+                // Card 4: VORSCHAU (y = 434, h = 58)
+                let c4_y = c3_y + c3_h + 8.0;
+                let c4_h = (total_h as f32) - pad_y - c4_y;
+                Self::draw_section_card(&mut canvas, text, pad_x, c4_y, inner_w, c4_h, "VORSCHAU", theme, card_bd);
+
+                let pv_y = c4_y + 23.0;
+                let pv_h = (c4_h - 29.0).max(24.0);
+                canvas.fill_rounded_rect(in_x, pv_y, in_w, pv_h, 8.0, theme.popover);
                 if self.shell_config.inner_border {
-                    canvas.stroke_rounded_rect(in_x, pv_y, in_w, pv_h, 9.0, 1.0, theme.border);
+                    canvas.stroke_rounded_rect(in_x, pv_y, in_w, pv_h, 8.0, 1.0, theme.border);
                 }
-                draw_icon(&mut canvas, UiIcon::Wallpaper, in_x + 22.0, pv_y + pv_h * 0.5, 15.0, theme.active_bg);
+                draw_icon(&mut canvas, UiIcon::Wallpaper, in_x + 18.0, pv_y + pv_h * 0.5, 13.5, theme.active_bg);
                 let pv_txt = format!("Aa Bb Cc · 12:34 · {} {}", text.ui_family, fw_cur);
                 canvas.draw_text_left(
                     text,
                     &pv_txt,
-                    in_x + 42.0,
+                    in_x + 34.0,
                     pv_y + pv_h * 0.5,
-                    13.0,
+                    12.0,
                     theme.fg_main,
-                    Some(in_w - 54.0),
+                    Some(in_w - 220.0),
                 );
-
-                let cap = format!("Schrift {fs_pct}% ({fw_name}) · Symbole {is_pct}% · Dock {dk_sz} · Pad {wp_px}×{wpv_px}");
-                canvas.draw_text_center(
+                let cap = format!("Pad {wp_px}×{wpv_px} · Gaps {gi_px}×{go_px} px");
+                canvas.draw_text_right(
                     text,
                     &cap,
-                    pad_x + inner_w * 0.5,
-                    c3_y + c3_h - 16.0,
+                    in_x + in_w - 10.0,
+                    pv_y + pv_h * 0.5,
                     11.0,
                     theme.fg_muted,
-                    Some(in_w),
                 );
             }
         }
@@ -3301,6 +3346,8 @@ impl MenuState {
                 (self.dock_size_slider, &mut self.dock_size_dragging),
                 (self.widget_padding_slider, &mut self.widget_padding_dragging),
                 (self.widget_padding_v_slider, &mut self.widget_padding_v_dragging),
+                (self.gap_inner_slider, &mut self.gap_inner_dragging),
+                (self.gap_outer_slider, &mut self.gap_outer_dragging),
             ] {
                 if let Some(sl) = rect_opt {
                     if x >= sl.x && x <= sl.x + sl.w && y >= sl.y && y <= sl.y + sl.h {
@@ -3517,6 +3564,34 @@ impl MenuState {
                     self.shell_config.widget_padding_v = wpv;
                     save_shell_config(&self.shell_config);
                     return MenuEventResult::ApplyTheme;
+                }
+            }
+            return MenuEventResult::None;
+        }
+        if self.gap_inner_dragging {
+            if let Some(gisl) = self.gap_inner_slider {
+                let real_x = gisl.x + 6.0;
+                let real_w = (gisl.w - 12.0).max(1.0);
+                let frac = ((x - real_x) / real_w).clamp(0.0, 1.0);
+                let gi = (frac * 24.0).round() as u8;
+                if self.shell_config.window_gap_inner != gi {
+                    self.shell_config.window_gap_inner = gi;
+                    save_shell_config(&self.shell_config);
+                    return MenuEventResult::Redraw;
+                }
+            }
+            return MenuEventResult::None;
+        }
+        if self.gap_outer_dragging {
+            if let Some(gosl) = self.gap_outer_slider {
+                let real_x = gosl.x + 6.0;
+                let real_w = (gosl.w - 12.0).max(1.0);
+                let frac = ((x - real_x) / real_w).clamp(0.0, 1.0);
+                let go = (frac * 24.0).round() as u8;
+                if self.shell_config.window_gap_outer != go {
+                    self.shell_config.window_gap_outer = go;
+                    save_shell_config(&self.shell_config);
+                    return MenuEventResult::Redraw;
                 }
             }
             return MenuEventResult::None;
