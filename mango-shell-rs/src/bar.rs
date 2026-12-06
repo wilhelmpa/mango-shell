@@ -285,6 +285,7 @@ pub fn render_bar(
     widget_padding: u8,
     widget_padding_v: u8,
     inner_border: bool,
+    blur_backdrop: Option<(u32, u32, &[u8])>,
     scale: i32,
     theme: &Theme,
     text: &mut TextEngine,
@@ -304,6 +305,7 @@ pub fn render_bar(
             widget_padding,
             widget_padding_v,
             inner_border,
+            blur_backdrop,
             scale,
             theme,
             text,
@@ -323,6 +325,7 @@ pub fn render_bar(
         widget_padding,
         widget_padding_v,
         inner_border,
+        blur_backdrop,
         scale,
         theme,
         text,
@@ -344,6 +347,7 @@ fn render_bar_horizontal(
     widget_padding: u8,
     widget_padding_v: u8,
     inner_border: bool,
+    blur_backdrop: Option<(u32, u32, &[u8])>,
     scale: i32,
     theme: &Theme,
     text: &mut TextEngine,
@@ -368,6 +372,9 @@ fn render_bar_horizontal(
     let dock_icon_sz = (dock_size.clamp(20, 36) as f32).min(h - 6.0);
     let dock_pill_w = (dock_icon_sz + 2.0).max(square_w);
 
+    if let Some((bw, bh, rgba)) = blur_backdrop {
+        canvas.blit_rgba(0.0, 0.0, w, h, bw, bh, rgba, true);
+    }
     canvas.fill_rect(0.0, 0.0, w, h, theme.bg);
 
     let mut hits: Vec<HitRect> = Vec::with_capacity(32);
@@ -840,6 +847,7 @@ fn render_bar_vertical(
     widget_padding: u8,
     widget_padding_v: u8,
     inner_border: bool,
+    blur_backdrop: Option<(u32, u32, &[u8])>,
     scale: i32,
     theme: &Theme,
     text: &mut TextEngine,
@@ -862,6 +870,9 @@ fn render_bar_vertical(
     let dock_icon_sz = (dock_size.clamp(20, 36) as f32).min(w - 6.0);
     let dock_pill_h = (dock_icon_sz + 2.0).max(pill_w.min((w - 10.0).max(24.0)));
 
+    if let Some((bw, bh, rgba)) = blur_backdrop {
+        canvas.blit_rgba(0.0, 0.0, w, h, bw, bh, rgba, true);
+    }
     canvas.fill_rect(0.0, 0.0, w, h, theme.bg);
     let mut hits: Vec<HitRect> = Vec::with_capacity(32);
 

@@ -1014,6 +1014,27 @@ impl AppState {
                 .show_desktop_tags
                 .get(&bar.connector)
                 .map(|(_, dt, _, _)| *dt);
+            let blur_strip = if self.menu.shell_config.blur_enabled {
+                let wp = if !self.menu.current_wp.is_empty() {
+                    self.menu.current_wp.clone()
+                } else {
+                    crate::system::get_current_wallpaper()
+                };
+                crate::theme::get_bar_blur_strip(
+                    &wp,
+                    mon_data.width.max(1) as u32,
+                    mon_data.height.max(1) as u32,
+                    bar.width,
+                    bar.height,
+                    edge,
+                    self.menu.shell_config.blur_strength,
+                )
+            } else {
+                None
+            };
+            let blur_ref = blur_strip
+                .as_ref()
+                .map(|s| (s.width, s.height, s.premul_rgba.as_slice()));
             let Some(rendered) = render_bar(
                 bar.width,
                 bar.height,
@@ -1022,6 +1043,7 @@ impl AppState {
                 self.menu.shell_config.widget_padding,
                 self.menu.shell_config.widget_padding_v,
                 self.menu.shell_config.inner_border,
+                blur_ref,
                 bar.scale,
                 &self.theme,
                 &mut self.text,
@@ -1805,6 +1827,7 @@ impl AppState {
                 self.loop_signal.stop();
             }
             "reload-theme" => {
+                self.menu.current_wp = crate::system::get_current_wallpaper();
                 self.theme = load_effective_theme(&self.menu.shell_config);
                 self.mark_all_bars_dirty();
                 self.redraw_dirty_bars();

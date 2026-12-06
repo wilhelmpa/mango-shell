@@ -1,7 +1,9 @@
-use crate::system::ShellConfig;
+use crate::system::{get_current_wallpaper, BarEdge, ShellConfig};
+use image::imageops::FilterType;
 use serde::Deserialize;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Rgba {
@@ -350,11 +352,334 @@ impl Theme {
 
 pub fn load_effective_theme(cfg: &ShellConfig) -> Theme {
     let mut t = if cfg.tonal_from_wallpaper {
-        load_theme()
+        let wp = get_current_wallpaper();
+        if let Some(cw) = load_cached_wallpaper(&wp) {
+            if cw.tonal_sat > 0 {
+                build_tonal_theme(cw.tonal_hue, cw.tonal_sat)
+            } else {
+                Theme::default()
+            }
+        } else {
+            load_theme()
+        }
     } else {
         build_tonal_theme(cfg.custom_hue as f32, cfg.custom_sat)
     };
     t.apply_surface_style(cfg.bar_opacity, cfg.widget_opacity, cfg.widget_tone);
     t.apply_border_color(cfg.border_custom_color, cfg.border_hue, cfg.border_sat);
     t
+}
+
+struct CachedWallpaper {
+    path: String,
+    iw: u32,
+    ih: u32,
+    rgb: Vec<u8>,
+    tonal_hue: f32,
+    tonal_sat: u8,
+}
+
+pub struct BarBlurStrip {
+    pub width: u32,
+    pub height: u32,
+    pub premul_rgba: Vec<u8>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct BarBlurKey {
+    path: String,
+    mon_w: u32,
+    mon_h: u32,
+    bar_w: u32,
+    bar_h: u32,
+    edge: BarEdge,
+    strength: u8,
+}
+
+static WALLPAPER_CACHE: OnceLock<Mutex<Option<Arc<CachedWallpaper>>>> = OnceLock::new();
+static BAR_BLUR_CACHE: OnceLock<Mutex<Option<(BarBlurKey, Arc<BarBlurStrip>)>>> = OnceLock::new();
+
+fn load_cached_wallpaper(path: &str) -> Option<Arc<CachedWallpaper>> {
+    if path.is_empty() {
+        return None;
+    }
+    let cache = WALLPAPER_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache.lock() {
+        if let Some(ref cw) = *guard {
+            if cw.path == path {
+                return Some(Arc::clone(cw));
+            }
+        }
+    }
+    let img = image::open(path).ok()?;
+    let w = img.width().max(1);
+    let h = img.height().max(1);
+    let max_dim = w.max(h);
+    let resized = if max_dim > 1024 {
+        let sc = 1024.0 / (max_dim as f32);
+        let nw = ((w as f32) * sc).round().max(1.0) as u32;
+        let nh = ((h as f32) * sc).round().max(1.0) as u32;
+        img.resize_exact(nw, nh, FilterType::Triangle)
+    } else {
+        img
+    };
+    let rgb_img = resized.to_rgb8();
+    let iw = rgb_img.width();
+    let ih = rgb_img.height();
+    let rgb = rgb_img.into_raw();
+
+    // Extract dominant wallpaper hue + saturation natively in Rust
+    let mut cos_sum = 0.0f64;
+    let mut sin_sum = 0.0f64;
+    let mut sat_sum = 0.0f64;
+    let mut weight_sum = 0.0f64;
+    let mut colorful_cnt = 0usize;
+    let mut total_cnt = 0usize;
+    for chunk in rgb.chunks_exact(3).step_by(4) {
+        total_cnt += 1;
+        let (hue, l, s) = rgb_to_hls(Rgba::new(chunk[0], chunk[1], chunk[2], 255));
+        if !(0.08..=0.92).contains(&l) || s < 0.14 {
+            continue;
+        }
+        colorful_cnt += 1;
+        let mid_w = (1.0 - (2.0 * l - 1.0).abs()).max(0.15) as f64;
+        let wt = (s as f64) * mid_w;
+        let rad = (hue as f64).to_radians();
+        cos_sum += rad.cos() * wt;
+        sin_sum += rad.sin() * wt;
+        sat_sum += (s as f64) * wt;
+        weight_sum += wt;
+    }
+    let (tonal_hue, tonal_sat) =
+        if total_cnt > 0 && colorful_cnt * 33 >= total_cnt && weight_sum > 0.001 {
+            let h_deg = sin_sum.atan2(cos_sum).to_degrees().rem_euclid(360.0) as f32;
+            let avg_s = (sat_sum / weight_sum) as f32;
+            (h_deg, (avg_s * 100.0).clamp(38.0, 92.0).round() as u8)
+        } else {
+            (0.0, 0)
+        };
+
+    let arc = Arc::new(CachedWallpaper {
+        path: path.to_string(),
+        iw,
+        ih,
+        rgb,
+        tonal_hue,
+        tonal_sat,
+    });
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some(Arc::clone(&arc));
+    }
+    Some(arc)
+}
+
+fn sample_rgb_bilinear(rgb: &[u8], iw: u32, ih: u32, fx: f32, fy: f32) -> [f32; 3] {
+    let x = fx.clamp(0.0, (iw - 1) as f32);
+    let y = fy.clamp(0.0, (ih - 1) as f32);
+    let x0 = x.floor() as u32;
+    let y0 = y.floor() as u32;
+    let x1 = (x0 + 1).min(iw - 1);
+    let y1 = (y0 + 1).min(ih - 1);
+    let tx = x - (x0 as f32);
+    let ty = y - (y0 as f32);
+
+    let px = |px_x: u32, px_y: u32| -> [f32; 3] {
+        let idx = ((px_y * iw + px_x) * 3) as usize;
+        [rgb[idx] as f32, rgb[idx + 1] as f32, rgb[idx + 2] as f32]
+    };
+    let c00 = px(x0, y0);
+    let c10 = px(x1, y0);
+    let c01 = px(x0, y1);
+    let c11 = px(x1, y1);
+    let mut out = [0.0f32; 3];
+    for ch in 0..3 {
+        let top = c00[ch] + (c10[ch] - c00[ch]) * tx;
+        let bot = c01[ch] + (c11[ch] - c01[ch]) * tx;
+        out[ch] = top + (bot - top) * ty;
+    }
+    out
+}
+
+fn box_blur_clamp(src: &[f32], tmp: &mut [f32], dst: &mut [f32], w: usize, h: usize, r: usize) {
+    let win = (2 * r + 1) as f32;
+    // Horizontal pass (with exact edge clamping, no dark edge fade)
+    for y in 0..h {
+        let row = y * w * 3;
+        let mut s0 = src[row] * (r as f32);
+        let mut s1 = src[row + 1] * (r as f32);
+        let mut s2 = src[row + 2] * (r as f32);
+        for k in 0..=r {
+            let idx = row + k.min(w - 1) * 3;
+            s0 += src[idx];
+            s1 += src[idx + 1];
+            s2 += src[idx + 2];
+        }
+        for x in 0..w {
+            let o = row + x * 3;
+            tmp[o] = s0 / win;
+            tmp[o + 1] = s1 / win;
+            tmp[o + 2] = s2 / win;
+            let add_x = (x + r + 1).min(w - 1);
+            let rem_x = x.saturating_sub(r);
+            let ia = row + add_x * 3;
+            let ir = row + rem_x * 3;
+            s0 += src[ia] - src[ir];
+            s1 += src[ia + 1] - src[ir + 1];
+            s2 += src[ia + 2] - src[ir + 2];
+        }
+    }
+    // Vertical pass (with exact edge clamping, no dark edge fade)
+    for x in 0..w {
+        let top_idx = x * 3;
+        let mut s0 = tmp[top_idx] * (r as f32);
+        let mut s1 = tmp[top_idx + 1] * (r as f32);
+        let mut s2 = tmp[top_idx + 2] * (r as f32);
+        for k in 0..=r {
+            let idx = (k.min(h - 1) * w + x) * 3;
+            s0 += tmp[idx];
+            s1 += tmp[idx + 1];
+            s2 += tmp[idx + 2];
+        }
+        for y in 0..h {
+            let o = (y * w + x) * 3;
+            dst[o] = s0 / win;
+            dst[o + 1] = s1 / win;
+            dst[o + 2] = s2 / win;
+            let add_y = (y + r + 1).min(h - 1);
+            let rem_y = y.saturating_sub(r);
+            let ia = (add_y * w + x) * 3;
+            let ir = (rem_y * w + x) * 3;
+            s0 += tmp[ia] - tmp[ir];
+            s1 += tmp[ia + 1] - tmp[ir + 1];
+            s2 += tmp[ia + 2] - tmp[ir + 2];
+        }
+    }
+}
+
+pub fn get_bar_blur_strip(
+    wp_path: &str,
+    mon_w: u32,
+    mon_h: u32,
+    bar_w: u32,
+    bar_h: u32,
+    edge: BarEdge,
+    strength: u8,
+) -> Option<Arc<BarBlurStrip>> {
+    if wp_path.is_empty() || mon_w == 0 || mon_h == 0 || bar_w == 0 || bar_h == 0 {
+        return None;
+    }
+    let s_clamped = strength.clamp(1, 15);
+    let key = BarBlurKey {
+        path: wp_path.to_string(),
+        mon_w,
+        mon_h,
+        bar_w,
+        bar_h,
+        edge,
+        strength: s_clamped,
+    };
+    let cache = BAR_BLUR_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache.lock() {
+        if let Some((ref k, ref strip)) = *guard {
+            if *k == key {
+                return Some(Arc::clone(strip));
+            }
+        }
+    }
+
+    let cw = load_cached_wallpaper(wp_path)?;
+    let mw = mon_w as f32;
+    let mh = mon_h as f32;
+    let iw = cw.iw as f32;
+    let ih = cw.ih as f32;
+    let cov = (mw / iw).max(mh / ih);
+    let vis_w = mw / cov;
+    let vis_h = mh / cov;
+    let vis_x0 = (iw - vis_w) * 0.5;
+    let vis_y0 = (ih - vis_h) * 0.5;
+
+    // Half-res strip with inward context padding so Gaussian blur blends seamlessly with the wallpaper
+    let sw = (bar_w / 2).max(16) as usize;
+    let sh = (bar_h / 2).max(12) as usize;
+    let pad = ((s_clamped as f32) * 1.4).ceil() as usize;
+    let (lw, lh, lx0, ly0, buf_w, buf_h, crop_x, crop_y) = match edge {
+        BarEdge::Bottom => {
+            let max_extra = ((mh as usize) / 2).saturating_sub(sh);
+            let ep = pad.min(max_extra);
+            let bh = sh + ep;
+            let logical_h = (bar_h as f32) + (ep as f32) * 2.0;
+            (bar_w as f32, logical_h, 0.0f32, (mh - logical_h).max(0.0), sw, bh, 0usize, ep)
+        }
+        BarEdge::Top => {
+            let max_extra = ((mh as usize) / 2).saturating_sub(sh);
+            let ep = pad.min(max_extra);
+            let bh = sh + ep;
+            let logical_h = (bar_h as f32) + (ep as f32) * 2.0;
+            (bar_w as f32, logical_h, 0.0f32, 0.0f32, sw, bh, 0usize, 0usize)
+        }
+        BarEdge::Left => {
+            let max_extra = ((mw as usize) / 2).saturating_sub(sw);
+            let ep = pad.min(max_extra);
+            let bw = sw + ep;
+            let logical_w = (bar_w as f32) + (ep as f32) * 2.0;
+            (logical_w, bar_h as f32, 0.0f32, 0.0f32, bw, sh, 0usize, 0usize)
+        }
+        BarEdge::Right => {
+            let max_extra = ((mw as usize) / 2).saturating_sub(sw);
+            let ep = pad.min(max_extra);
+            let bw = sw + ep;
+            let logical_w = (bar_w as f32) + (ep as f32) * 2.0;
+            (logical_w, bar_h as f32, (mw - logical_w).max(0.0), 0.0f32, bw, sh, ep, 0usize)
+        }
+    };
+
+    let len = buf_w * buf_h * 3;
+    let mut a = vec![0.0f32; len];
+    let mut b = vec![0.0f32; len];
+    let mut tmp = vec![0.0f32; len];
+    for py in 0..buf_h {
+        let mon_y = ly0 + ((py as f32 + 0.5) / (buf_h as f32)) * lh;
+        let fy = vis_y0 + (mon_y / mh) * vis_h;
+        for px in 0..buf_w {
+            let mon_x = lx0 + ((px as f32 + 0.5) / (buf_w as f32)) * lw;
+            let fx = vis_x0 + (mon_x / mw) * vis_w;
+            let c = sample_rgb_bilinear(&cw.rgb, cw.iw, cw.ih, fx, fy);
+            let idx = (py * buf_w + px) * 3;
+            a[idx] = c[0];
+            a[idx + 1] = c[1];
+            a[idx + 2] = c[2];
+        }
+    }
+
+    let r = ((s_clamped as f32) * 0.85).round().max(1.0) as usize;
+    box_blur_clamp(&a, &mut tmp, &mut b, buf_w, buf_h, r);
+    box_blur_clamp(&b, &mut tmp, &mut a, buf_w, buf_h, r);
+    box_blur_clamp(&a, &mut tmp, &mut b, buf_w, buf_h, r);
+
+    let mut premul_rgba = vec![255u8; sw * sh * 4];
+    for y in 0..sh {
+        let sy = crop_y + y;
+        for x in 0..sw {
+            let sx = crop_x + x;
+            let si = (sy * buf_w + sx) * 3;
+            let di = (y * sw + x) * 4;
+            let avg = (b[si] + b[si + 1] + b[si + 2]) / 3.0;
+            // Subtle glass brightness/saturation matching compositor frosted glass, zero dark edge fade
+            for c_off in 0..3 {
+                let v = (avg + (b[si + c_off] - avg) * 1.08) * 0.96;
+                premul_rgba[di + c_off] = v.round().clamp(0.0, 255.0) as u8;
+            }
+            premul_rgba[di + 3] = 255;
+        }
+    }
+
+    let strip = Arc::new(BarBlurStrip {
+        width: sw as u32,
+        height: sh as u32,
+        premul_rgba,
+    });
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some((key, Arc::clone(&strip)));
+    }
+    Some(strip)
 }

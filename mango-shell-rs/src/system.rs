@@ -1096,9 +1096,10 @@ pub fn apply_mango_blur_config(enabled: bool, strength: u8) {
             out.push_str(&format!("blur_params_radius = {radius}\n"));
         } else if t.starts_with("blur_params_num_passes") {
             out.push_str(&format!("blur_params_num_passes = {passes}\n"));
-        } else if (t.contains("layer_name:^mango-bar$") || t.contains("layer_name:^mango-menu$"))
-            && t.contains("no_blur:")
-        {
+        } else if t.contains("layer_name:^mango-bar$") && t.contains("no_blur:0") {
+            out.push_str(&line.replace("no_blur:0", "no_blur:1"));
+            out.push('\n');
+        } else if t.contains("layer_name:^mango-menu$") && t.contains("no_blur:") {
             out.push_str(&line.replace(other_no_blur, no_blur));
             out.push('\n');
         } else {

@@ -3784,8 +3784,12 @@ impl MenuState {
             }
             MenuHitAction::ApplyWallpaper(path) => {
                 self.current_wp = path.clone();
+                let _ = std::fs::write(
+                    crate::system::home_dir().join(".config/mango/current-wallpaper"),
+                    format!("{path}\n"),
+                );
                 spawn_detached(WALLPAPER_SCRIPT, &["set", &path]);
-                MenuEventResult::Redraw
+                MenuEventResult::ApplyTheme
             }
             MenuHitAction::RandomWallpaper => {
                 let matched = self.filtered_wallpapers();
@@ -3814,8 +3818,12 @@ impl MenuState {
                     self.current_wp = path.clone();
                     self.selected_idx = gi;
                     self.ensure_selected_visible();
+                    let _ = std::fs::write(
+                        crate::system::home_dir().join(".config/mango/current-wallpaper"),
+                        format!("{path}\n"),
+                    );
                     spawn_detached(WALLPAPER_SCRIPT, &["set", &path]);
-                    return MenuEventResult::Redraw;
+                    return MenuEventResult::ApplyTheme;
                 }
                 MenuEventResult::None
             }
