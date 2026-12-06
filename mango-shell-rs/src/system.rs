@@ -913,6 +913,10 @@ fn default_window_gap() -> u8 {
     8
 }
 
+fn default_window_blur_enabled() -> bool {
+    true
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum WidgetBgMode {
@@ -1015,6 +1019,8 @@ pub struct ShellConfig {
     pub window_gap_inner: u8,
     #[serde(default = "default_window_gap")]
     pub window_gap_outer: u8,
+    #[serde(default = "default_window_blur_enabled")]
+    pub window_blur_enabled: bool,
 }
 
 impl Default for ShellConfig {
@@ -1048,6 +1054,7 @@ impl Default for ShellConfig {
             widget_padding_v: 6,
             window_gap_inner: 8,
             window_gap_outer: 8,
+            window_blur_enabled: true,
         }
     }
 }
@@ -1096,8 +1103,6 @@ pub fn apply_mango_blur_config(enabled: bool, strength: u8) {
         _ => (3, 6),
     };
     let b_val = if enabled { "1" } else { "0" };
-    let no_blur = if enabled { "no_blur:0" } else { "no_blur:1" };
-    let other_no_blur = if enabled { "no_blur:1" } else { "no_blur:0" };
 
     let mut out = String::with_capacity(raw.len() + 32);
     for line in raw.lines() {
@@ -1106,15 +1111,16 @@ pub fn apply_mango_blur_config(enabled: bool, strength: u8) {
             out.push_str(&format!("blur={b_val}\n"));
         } else if t.starts_with("blur_layer=") {
             out.push_str(&format!("blur_layer={b_val}\n"));
+        } else if t.starts_with("unfocused_opacity=") {
+            out.push_str("unfocused_opacity=1.0\n");
         } else if t.starts_with("blur_params_radius") {
             out.push_str(&format!("blur_params_radius = {radius}\n"));
         } else if t.starts_with("blur_params_num_passes") {
             out.push_str(&format!("blur_params_num_passes = {passes}\n"));
-        } else if t.contains("layer_name:^mango-bar$") && t.contains("no_blur:0") {
+        } else if (t.contains("layer_name:^mango-bar$") || t.contains("layer_name:^mango-menu$"))
+            && t.contains("no_blur:0")
+        {
             out.push_str(&line.replace("no_blur:0", "no_blur:1"));
-            out.push('\n');
-        } else if t.contains("layer_name:^mango-menu$") && t.contains("no_blur:") {
-            out.push_str(&line.replace(other_no_blur, no_blur));
             out.push('\n');
         } else {
             out.push_str(line);
@@ -1125,6 +1131,31 @@ pub fn apply_mango_blur_config(enabled: bool, strength: u8) {
     if fs::write(&tmp, out).is_ok() {
         let _ = fs::rename(&tmp, &cfg_path);
         mmsg_dispatch_sync(&["reload_config"]);
+    }
+
+    // Sync Ghostty background-opacity and live-reload running terminals
+    let ghostty_cfg = home_dir().join(".config/ghostty/config.ghostty");
+    if let Ok(graw) = fs::read_to_string(&ghostty_cfg) {
+        let g_op = if enabled { "0.55" } else { "1.0" };
+        let mut gout = String::with_capacity(graw.len() + 32);
+        let mut found = false;
+        for line in graw.lines() {
+            let t = line.trim_start();
+            if t.starts_with("background-opacity") {
+                gout.push_str(&format!("background-opacity = {g_op}\n"));
+                found = true;
+            } else {
+                gout.push_str(line);
+                gout.push('\n');
+            }
+        }
+        if !found {
+            gout.push_str(&format!("background-opacity = {g_op}\n"));
+        }
+        let gtmp = ghostty_cfg.with_extension("ghostty.tmp");
+        if fs::write(&gtmp, gout).is_ok() && fs::rename(&gtmp, &ghostty_cfg).is_ok() {
+            let _ = Command::new("pkill").args(["-USR2", "-x", "ghostty"]).status();
+        }
     }
 }
 

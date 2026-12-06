@@ -15,13 +15,16 @@
   "calendar_ics_urls": [],
   "overlay_border": false,
   "inner_border": false,
-  "widget_opacity": 25,
-  "widget_tone": 50,
+  "widget_opacity": 40,
+  "widget_tone": 10,
   "icon_scale": 110,
   "font_weight": 400,
   "border_custom_color": false,
   "border_hue": 360,
   "border_sat": 0,
   "widget_padding": 10,
-  "widget_padding_v": 5
+  "widget_padding_v": 5,
+  "window_gap_inner": 8,
+  "window_gap_outer": 8,
+  "window_blur_enabled": true
 }

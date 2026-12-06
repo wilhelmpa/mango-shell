@@ -39,7 +39,11 @@ use wayland_protocols_wlr::virtual_pointer::v1::client::{
     zwlr_virtual_pointer_manager_v1::{self, ZwlrVirtualPointerManagerV1},
     zwlr_virtual_pointer_v1::{self, ZwlrVirtualPointerV1},
 };
-use crate::theme::{load_effective_theme, Theme};
+use wayland_protocols_wlr::screencopy::v1::client::{
+    zwlr_screencopy_frame_v1::{self, ZwlrScreencopyFrameV1},
+    zwlr_screencopy_manager_v1::{self, ZwlrScreencopyManagerV1},
+};
+use crate::theme::{load_effective_theme, MenuBlurBackdrop, Theme};
 use crate::tracker::MinimizePositionTracker;
 
 use calloop::channel::{self, Sender as CalloopSender};
@@ -51,9 +55,9 @@ use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, Reg
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
 use smithay_client_toolkit::reexports::client::globals::registry_queue_init;
 use smithay_client_toolkit::reexports::client::protocol::{
-    wl_keyboard, wl_output, wl_pointer, wl_seat, wl_shm, wl_surface,
+    wl_buffer, wl_keyboard, wl_output, wl_pointer, wl_seat, wl_shm, wl_surface,
 };
-use smithay_client_toolkit::reexports::client::{Connection, Proxy, QueueHandle};
+use smithay_client_toolkit::reexports::client::{Connection, Proxy, QueueHandle, WEnum};
 use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
 use smithay_client_toolkit::registry_handlers;
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers};
@@ -66,6 +70,7 @@ use smithay_client_toolkit::shell::wlr_layer::{
     LayerSurfaceConfigure,
 };
 use smithay_client_toolkit::shell::WaylandSurface;
+use smithay_client_toolkit::shm::raw::RawPool;
 use smithay_client_toolkit::shm::slot::SlotPool;
 use smithay_client_toolkit::shm::{Shm, ShmHandler};
 use smithay_client_toolkit::{
@@ -207,6 +212,29 @@ struct RecordingProc {
     path: String,
 }
 
+struct ScreencopyBufData;
+
+struct PendingMenuCapture {
+    gen_id: u64,
+    kind: MenuKind,
+    saved_desktop_pos: Option<(i32, i32)>,
+    target_output: wl_output::WlOutput,
+    w: u32,
+    h: u32,
+    cap_w: u32,
+    cap_h: u32,
+    scale: i32,
+    frame: ZwlrScreencopyFrameV1,
+    buf_format: Option<wl_shm::Format>,
+    buf_w: u32,
+    buf_h: u32,
+    buf_stride: u32,
+    y_invert: bool,
+    raw_pool: Option<RawPool>,
+    wl_buf: Option<wl_buffer::WlBuffer>,
+    copied: bool,
+}
+
 enum PointerTarget {
     Bar(u32), // wl_surface protocol id
     BarTrigger(String),
@@ -264,6 +292,9 @@ struct AppState {
     #[allow(dead_code)]
     vpointer_mgr: Option<ZwlrVirtualPointerManagerV1>,
     vpointer: Option<ZwlrVirtualPointerV1>,
+    screencopy_mgr: Option<ZwlrScreencopyManagerV1>,
+    pending_menu_capture: Option<PendingMenuCapture>,
+    capture_gen: u64,
 }
 
 impl AppState {
@@ -1077,7 +1108,7 @@ impl AppState {
         }
     }
 
-    fn open_menu(&mut self, kind: MenuKind) {
+    fn open_menu(&mut self, kind: MenuKind, preferred_connector: Option<&str>) {
         let saved_target = if kind == MenuKind::DockContext {
             self.menu.dock_target.clone()
         } else {
@@ -1103,26 +1134,146 @@ impl AppState {
         self.close_capture();
         self.menu.media = self.status.media.clone();
         self.menu.open(kind, &self.bg_tx);
-        let target_output = if kind == MenuKind::DesktopContext {
-            self.desktop
-                .as_ref()
-                .and_then(|d| self.bars.iter().find(|b| b.connector == d.connector))
-                .map(|b| b.output.clone())
-        } else {
-            None
-        };
 
-        // Backdrop windows across ALL monitors (38px above bottom to keep taskbar clickable)
-        self.spawn_backdrops(None);
+        let target_bar = preferred_connector
+            .and_then(|conn| self.bars.iter().find(|b| b.connector == conn))
+            .or_else(|| {
+                if kind == MenuKind::DesktopContext {
+                    self.desktop
+                        .as_ref()
+                        .and_then(|d| self.bars.iter().find(|b| b.connector == d.connector))
+                } else {
+                    self.monitors_data
+                        .values()
+                        .find(|m| m.active)
+                        .and_then(|m| self.bars.iter().find(|b| b.connector == m.name))
+                }
+            })
+            .or_else(|| self.bars.first());
 
-        // Render menu initially to know exact logical dimensions
-        let scale = self.focused_scale();
+        let target_output = target_bar.map(|b| b.output.clone());
+        let scale = target_bar
+            .map(|b| b.scale.max(1))
+            .unwrap_or_else(|| self.focused_scale());
+        let (mon_w, mon_h) = target_bar
+            .and_then(|b| self.monitors_data.get(&b.connector))
+            .map(|m| (m.width.max(1), m.height.max(1)))
+            .unwrap_or((1920, 1280));
+
+        // Render menu layout pass to know exact logical dimensions
         let w = kind.width();
         let h = if let Some(c) = self.menu.render(scale, &self.theme, &mut self.text) {
             c.pixmap.height() / (scale as u32)
         } else {
             240
         };
+
+        if self.menu.shell_config.blur_enabled {
+            if let (Some(mgr), Some(out)) = (self.screencopy_mgr.clone(), target_output.clone()) {
+                let edge = self.menu.shell_config.bar_edge;
+                let thick = bar_thickness(
+                    edge,
+                    self.menu.shell_config.dock_size,
+                    self.menu.shell_config.widget_padding_v,
+                );
+                let (anc, mt, mr, mb, ml) = if kind == MenuKind::DesktopContext {
+                    if let Some((dx, dy)) = saved_desktop_pos {
+                        let (dw, dh) = self
+                            .desktop
+                            .as_ref()
+                            .map(|d| (d.state.width as i32, d.state.height as i32))
+                            .unwrap_or((mon_w, mon_h));
+                        let left = dx.clamp(8, (dw - w as i32 - 8).max(8));
+                        let top = dy.clamp(8, (dh - h as i32 - 8).max(8));
+                        (Anchor::TOP | Anchor::LEFT, top, 0, 0, left)
+                    } else {
+                        Self::menu_layer_anchor_margin(edge, thick, MenuAnchor::Left)
+                    }
+                } else {
+                    Self::menu_layer_anchor_margin(edge, thick, kind.anchor())
+                };
+                let raw_x = if anc.contains(Anchor::LEFT) {
+                    ml
+                } else if anc.contains(Anchor::RIGHT) {
+                    mon_w - (w as i32) - mr
+                } else {
+                    (mon_w - (w as i32)) / 2
+                };
+                let cap_x = raw_x.clamp(0, (mon_w - 1).max(0));
+                let cap_w = (w as i32).clamp(1, (mon_w - cap_x).max(1));
+                let (cap_y, cap_h) = if kind != MenuKind::DesktopContext && edge == BarEdge::Bottom {
+                    // Capture full column above bottom bar so dynamically growing menus (Audio/Calendar) slice 1:1
+                    let col_h = (mon_h - mb).min(760).max(h as i32).min(mon_h);
+                    let cy = (mon_h - mb - col_h).clamp(0, (mon_h - 1).max(0));
+                    let ch = col_h.clamp(1, (mon_h - cy).max(1));
+                    (cy, ch)
+                } else if kind != MenuKind::DesktopContext && edge == BarEdge::Top {
+                    let cy = mt.clamp(0, (mon_h - 1).max(0));
+                    let ch = (mon_h - cy).min(760).max(h as i32).clamp(1, (mon_h - cy).max(1));
+                    (cy, ch)
+                } else {
+                    let raw_y = if anc.contains(Anchor::TOP) {
+                        mt
+                    } else if anc.contains(Anchor::BOTTOM) {
+                        mon_h - (h as i32) - mb
+                    } else {
+                        (mon_h - (h as i32)) / 2
+                    };
+                    let cy = raw_y.clamp(0, (mon_h - 1).max(0));
+                    let ch = (h as i32).clamp(1, (mon_h - cy).max(1));
+                    (cy, ch)
+                };
+
+                self.capture_gen = self.capture_gen.wrapping_add(1);
+                let gen_id = self.capture_gen;
+                let frame = mgr.capture_output_region(
+                    0,
+                    &out,
+                    cap_x,
+                    cap_y,
+                    cap_w,
+                    cap_h,
+                    &self.qh,
+                    gen_id,
+                );
+                self.pending_menu_capture = Some(PendingMenuCapture {
+                    gen_id,
+                    kind,
+                    saved_desktop_pos,
+                    target_output: out,
+                    w,
+                    h,
+                    cap_w: cap_w as u32,
+                    cap_h: cap_h as u32,
+                    scale,
+                    frame,
+                    buf_format: None,
+                    buf_w: 0,
+                    buf_h: 0,
+                    buf_stride: 0,
+                    y_invert: false,
+                    raw_pool: None,
+                    wl_buf: None,
+                    copied: false,
+                });
+                return;
+            }
+        }
+
+        self.finish_open_menu(kind, saved_desktop_pos, target_output, w, h, scale);
+    }
+
+    fn finish_open_menu(
+        &mut self,
+        kind: MenuKind,
+        saved_desktop_pos: Option<(i32, i32)>,
+        target_output: Option<wl_output::WlOutput>,
+        w: u32,
+        h: u32,
+        scale: i32,
+    ) {
+        // Backdrop windows across ALL monitors (38px above bottom to keep taskbar clickable)
+        self.spawn_backdrops(None);
 
         if let Ok(mpool) = SlotPool::new((w * scale as u32 * h * scale as u32 * 4).max(16_384) as usize, &self.shm_state) {
             let msurf = self.compositor_state.create_surface(&self.qh);
@@ -1135,10 +1286,10 @@ impl AppState {
             );
             let edge = self.menu.shell_config.bar_edge;
             let thick = bar_thickness(
-            edge,
-            self.menu.shell_config.dock_size,
-            self.menu.shell_config.widget_padding_v,
-        );
+                edge,
+                self.menu.shell_config.dock_size,
+                self.menu.shell_config.widget_padding_v,
+            );
             if kind == MenuKind::DesktopContext {
                 if let Some((dx, dy)) = saved_desktop_pos {
                     let (dw, dh) = self
@@ -1219,6 +1370,12 @@ impl AppState {
     }
 
     fn close_menu(&mut self) {
+        if let Some(mut cap) = self.pending_menu_capture.take() {
+            if let Some(wb) = cap.wl_buf.take() {
+                wb.destroy();
+            }
+            cap.frame.destroy();
+        }
         self.menu.close();
         if let Some(mo) = self.menu_overlay.take() {
             drop(mo);
@@ -1700,9 +1857,9 @@ impl AppState {
                     mo.dirty = true;
                 }
                 self.redraw_menu();
-                let en = self.menu.shell_config.blur_enabled;
+                let win_en = self.menu.shell_config.window_blur_enabled;
                 let str_px = self.menu.shell_config.blur_strength;
-                thread::spawn(move || apply_mango_blur_config(en, str_px));
+                thread::spawn(move || apply_mango_blur_config(win_en, str_px));
             }
             MenuEventResult::MediaAction(act) => {
                 self.trigger_media_action(act);
@@ -1854,7 +2011,7 @@ impl AppState {
                 if parts[0] == "toggle" && self.menu.kind == Some(kind) {
                     self.close_menu();
                 } else {
-                    self.open_menu(kind);
+                    self.open_menu(kind, parts.get(2).copied());
                 }
             }
             _ => {}
@@ -2681,7 +2838,7 @@ impl PointerHandler for AppState {
                                         self.request_desktop_redraw();
                                         self.menu.desktop_target_path = path_opt;
                                         self.desktop_menu_pos = Some((px.round() as i32, py.round() as i32));
-                                        self.open_menu(MenuKind::DesktopContext);
+                                        self.open_menu(MenuKind::DesktopContext, None);
                                     }
                                     DesktopClickOutcome::OpenEntry(path) => {
                                         self.prepare_desktop_launch();
@@ -2777,7 +2934,7 @@ impl PointerHandler for AppState {
                                                         }
                                                     } else if right {
                                                         self.menu.dock_target = Some(item);
-                                                        self.open_menu(MenuKind::DockContext);
+                                                        self.open_menu(MenuKind::DockContext, Some(conn.as_str()));
                                                     } else if left {
                                                         if self.menu.kind.is_some() {
                                                             self.close_menu();
@@ -2823,7 +2980,7 @@ impl PointerHandler for AppState {
                                                         if self.menu.kind == Some(k) {
                                                             self.close_menu();
                                                         } else {
-                                                            self.open_menu(k);
+                                                            self.open_menu(k, Some(conn.as_str()));
                                                         }
                                                     }
                                                 } else {
@@ -2860,9 +3017,9 @@ impl PointerHandler for AppState {
                         let was_gap_drag = self.menu.gap_inner_dragging || self.menu.gap_outer_dragging;
                         self.menu.stop_slider_drag();
                         if was_blur_drag {
-                            let en = self.menu.shell_config.blur_enabled;
+                            let win_en = self.menu.shell_config.window_blur_enabled;
                             let str_px = self.menu.shell_config.blur_strength;
-                            thread::spawn(move || apply_mango_blur_config(en, str_px));
+                            thread::spawn(move || apply_mango_blur_config(win_en, str_px));
                         }
                         if was_gap_drag {
                             let gi = self.menu.shell_config.window_gap_inner;
@@ -3098,6 +3255,214 @@ impl wayland_client::Dispatch<ZwlrGammaControlV1, u32> for AppState {
             }
             zwlr_gamma_control_v1::Event::Failed => {
                 state.gamma.on_failed(*oid);
+            }
+            _ => {}
+        }
+    }
+}
+
+impl wayland_client::Dispatch<ZwlrScreencopyManagerV1, ()> for AppState {
+    fn event(
+        _state: &mut Self,
+        _proxy: &ZwlrScreencopyManagerV1,
+        _event: zwlr_screencopy_manager_v1::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl wayland_client::Dispatch<wl_buffer::WlBuffer, ScreencopyBufData> for AppState {
+    fn event(
+        _state: &mut Self,
+        _proxy: &wl_buffer::WlBuffer,
+        _event: wl_buffer::Event,
+        _data: &ScreencopyBufData,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl AppState {
+    fn submit_screencopy_copy(&mut self, gen_id: u64) {
+        let qh = self.qh.clone();
+        let Some(ref mut cap) = self.pending_menu_capture else {
+            return;
+        };
+        if cap.gen_id != gen_id || cap.copied {
+            return;
+        }
+        let Some(fmt) = cap.buf_format else {
+            let cap = self.pending_menu_capture.take().unwrap();
+            cap.frame.destroy();
+            self.menu.blur_backdrop = None;
+            self.finish_open_menu(
+                cap.kind,
+                cap.saved_desktop_pos,
+                Some(cap.target_output),
+                cap.w,
+                cap.h,
+                cap.scale,
+            );
+            return;
+        };
+        let size = (cap.buf_stride as usize).saturating_mul(cap.buf_h as usize);
+        if size == 0 {
+            return;
+        }
+        if let Ok(mut pool) = RawPool::new(size, &self.shm_state) {
+            let wb = pool.create_buffer(
+                0,
+                cap.buf_w as i32,
+                cap.buf_h as i32,
+                cap.buf_stride as i32,
+                fmt,
+                ScreencopyBufData,
+                &qh,
+            );
+            cap.frame.copy(&wb);
+            cap.raw_pool = Some(pool);
+            cap.wl_buf = Some(wb);
+            cap.copied = true;
+        } else {
+            let cap = self.pending_menu_capture.take().unwrap();
+            cap.frame.destroy();
+            self.menu.blur_backdrop = None;
+            self.finish_open_menu(
+                cap.kind,
+                cap.saved_desktop_pos,
+                Some(cap.target_output),
+                cap.w,
+                cap.h,
+                cap.scale,
+            );
+        }
+    }
+}
+
+impl wayland_client::Dispatch<ZwlrScreencopyFrameV1, u64> for AppState {
+    fn event(
+        state: &mut Self,
+        proxy: &ZwlrScreencopyFrameV1,
+        event: zwlr_screencopy_frame_v1::Event,
+        gen_id: &u64,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        if state.pending_menu_capture.as_ref().map(|p| p.gen_id) != Some(*gen_id) {
+            if matches!(
+                event,
+                zwlr_screencopy_frame_v1::Event::Ready { .. }
+                    | zwlr_screencopy_frame_v1::Event::Failed
+            ) {
+                proxy.destroy();
+            }
+            return;
+        }
+        match event {
+            zwlr_screencopy_frame_v1::Event::Buffer {
+                format,
+                width,
+                height,
+                stride,
+            } => {
+                if let WEnum::Value(fmt) = format {
+                    if matches!(
+                        fmt,
+                        wl_shm::Format::Argb8888
+                            | wl_shm::Format::Xrgb8888
+                            | wl_shm::Format::Abgr8888
+                            | wl_shm::Format::Xbgr8888
+                    ) {
+                        if let Some(ref mut cap) = state.pending_menu_capture {
+                            if cap.buf_format.is_none() {
+                                cap.buf_format = Some(fmt);
+                                cap.buf_w = width;
+                                cap.buf_h = height;
+                                cap.buf_stride = stride;
+                            }
+                        }
+                    }
+                }
+                if proxy.version() < 3 {
+                    let has_fmt = state
+                        .pending_menu_capture
+                        .as_ref()
+                        .and_then(|c| c.buf_format)
+                        .is_some();
+                    if has_fmt {
+                        state.submit_screencopy_copy(*gen_id);
+                    }
+                }
+            }
+            zwlr_screencopy_frame_v1::Event::BufferDone => {
+                state.submit_screencopy_copy(*gen_id);
+            }
+            zwlr_screencopy_frame_v1::Event::Flags { flags } => {
+                if let WEnum::Value(fl) = flags {
+                    if fl.contains(zwlr_screencopy_frame_v1::Flags::YInvert) {
+                        if let Some(ref mut cap) = state.pending_menu_capture {
+                            cap.y_invert = true;
+                        }
+                    }
+                }
+            }
+            zwlr_screencopy_frame_v1::Event::Ready { .. } => {
+                let Some(mut cap) = state.pending_menu_capture.take() else {
+                    proxy.destroy();
+                    return;
+                };
+                let backdrop = if let (Some(fmt), Some(pool)) = (cap.buf_format, cap.raw_pool.as_mut()) {
+                    MenuBlurBackdrop::from_shm_capture(
+                        pool.mmap(),
+                        cap.buf_w,
+                        cap.buf_h,
+                        cap.buf_stride,
+                        fmt,
+                        cap.y_invert,
+                        cap.cap_w,
+                        cap.cap_h,
+                        state.menu.shell_config.blur_strength,
+                    )
+                } else {
+                    None
+                };
+                if let Some(wb) = cap.wl_buf.take() {
+                    wb.destroy();
+                }
+                cap.frame.destroy();
+                drop(cap.raw_pool.take());
+                state.menu.blur_backdrop = backdrop;
+                state.finish_open_menu(
+                    cap.kind,
+                    cap.saved_desktop_pos,
+                    Some(cap.target_output),
+                    cap.w,
+                    cap.h,
+                    cap.scale,
+                );
+            }
+            zwlr_screencopy_frame_v1::Event::Failed => {
+                let Some(mut cap) = state.pending_menu_capture.take() else {
+                    proxy.destroy();
+                    return;
+                };
+                if let Some(wb) = cap.wl_buf.take() {
+                    wb.destroy();
+                }
+                cap.frame.destroy();
+                drop(cap.raw_pool.take());
+                state.menu.blur_backdrop = None;
+                state.finish_open_menu(
+                    cap.kind,
+                    cap.saved_desktop_pos,
+                    Some(cap.target_output),
+                    cap.w,
+                    cap.h,
+                    cap.scale,
+                );
             }
             _ => {}
         }
@@ -3340,6 +3705,9 @@ fn main() {
     let vpointer = vpointer_mgr
         .as_ref()
         .map(|mgr| mgr.create_virtual_pointer(None, &qh, ()));
+    let screencopy_mgr = globals
+        .bind::<ZwlrScreencopyManagerV1, _, _>(&qh, 1..=3, ())
+        .ok();
 
     let mut init_status = BarSharedStatus::default();
     init_status.dnd_enabled = is_dnd_enabled();
@@ -3390,6 +3758,9 @@ fn main() {
         pending_trim: false,
         vpointer_mgr,
         vpointer,
+        screencopy_mgr,
+        pending_menu_capture: None,
+        capture_gen: 0,
     };
 
     state.request_status_refresh("all");

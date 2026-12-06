@@ -12,7 +12,7 @@ use crate::system::{
     AudioSink, AudioStream, BarEdge, CalendarEvent, ClientInfo, FileHit, K12FanState,
     LayoutOption, MediaStatus, NotifItem, ShellConfig, ThumbRgba, WallpaperItem, WALLPAPER_SCRIPT,
 };
-use crate::theme::{hls_to_rgba, Rgba, Theme};
+use crate::theme::{hls_to_rgba, MenuBlurBackdrop, Rgba, Theme};
 use calloop::channel::Sender;
 use chrono::{Datelike, Local, NaiveDate};
 use std::collections::{HashMap, VecDeque};
@@ -140,6 +140,7 @@ pub enum MenuHitAction {
     SetNightTempPreset(u32),
     ToggleTonalWallpaper,
     ToggleBlur,
+    ToggleWindowBlur,
     ToggleOverlayBorder,
     ToggleInnerBorder,
     SetBorderColorAuto,
@@ -290,6 +291,7 @@ pub struct MenuState {
     pub icon_scale_slider: Option<SliderRect>,
     pub icon_scale_dragging: bool,
     pub desktop_target_path: Option<PathBuf>,
+    pub blur_backdrop: Option<MenuBlurBackdrop>,
 
     pub power_profile: String,
 
@@ -374,6 +376,7 @@ impl MenuState {
             icon_scale_slider: None,
             icon_scale_dragging: false,
             desktop_target_path: None,
+            blur_backdrop: None,
             power_profile: "balanced".to_string(),
             cal_year: now.year(),
             cal_month: now.month(),
@@ -522,6 +525,7 @@ impl MenuState {
         self.stop_slider_drag();
         self.dock_target = None;
         self.desktop_target_path = None;
+        self.blur_backdrop = None;
         if let Some(cancel) = self.thumb_cancel.take() {
             cancel.store(true, Ordering::Relaxed);
         }
@@ -670,6 +674,11 @@ impl MenuState {
         self.widget_opacity_slider = None;
         self.widget_tone_slider = None;
         self.icon_scale_slider = None;
+        if self.shell_config.blur_enabled {
+            if let Some(ref mut bd) = self.blur_backdrop {
+                bd.ensure_blurred(self.shell_config.blur_strength);
+            }
+        }
 
         // First compute exact height + layout before creating the canvas
         let mut canvas = match kind {
@@ -686,26 +695,28 @@ impl MenuState {
             MenuKind::Display => self.render_display(w, scale, theme, text),
             MenuKind::DesktopContext => self.render_desktop_context(w, scale, theme, text),
         }?;
-        if self.shell_config.blur_enabled && self.shell_config.bar_opacity > 0 {
-            canvas.clip_rounded_rect_hard(12.0);
+        if self.shell_config.blur_enabled && self.blur_backdrop.is_some() {
+            canvas.clip_rounded_rect_aa(12.0);
         }
         Some(canvas)
     }
 
-    fn draw_card_frame(
-        canvas: &mut Canvas,
-        w: f32,
-        h: f32,
-        theme: &Theme,
-        show_border: bool,
-        hard_blur_mask: bool,
-    ) {
-        if hard_blur_mask {
-            canvas.fill_rounded_rect_hard(12.0, theme.bg);
-        } else {
-            canvas.fill_rounded_rect(0.0, 0.0, w, h, 12.0, theme.bg);
+    fn draw_card_frame(&self, canvas: &mut Canvas, w: f32, h: f32, theme: &Theme) {
+        if self.shell_config.blur_enabled {
+            if let Some(ref bd) = self.blur_backdrop {
+                let bottom_aligned = self.shell_config.bar_edge == BarEdge::Bottom
+                    && self.kind != Some(MenuKind::DesktopContext);
+                let (bw, bh, rgba) = bd.slice_for_height(h.round().max(1.0) as u32, bottom_aligned);
+                canvas.blit_rgba(0.0, 0.0, w, h, bw, bh, rgba, true);
+                canvas.fill_rect(0.0, 0.0, w, h, theme.bg);
+                if self.shell_config.overlay_border {
+                    canvas.stroke_rounded_rect(0.5, 0.5, w - 1.0, h - 1.0, 11.5, 1.0, theme.border);
+                }
+                return;
+            }
         }
-        if show_border {
+        canvas.fill_rounded_rect(0.0, 0.0, w, h, 12.0, theme.bg);
+        if self.shell_config.overlay_border {
             canvas.stroke_rounded_rect(0.5, 0.5, w - 1.0, h - 1.0, 11.5, 1.0, theme.border);
         }
     }
@@ -816,7 +827,7 @@ impl MenuState {
         }
 
         let mut canvas = Canvas::new(w as u32, total_h, scale)?;
-        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme, self.shell_config.overlay_border, self.shell_config.blur_enabled);
+        self.draw_card_frame(&mut canvas, w, total_h as f32, theme);
         self.draw_search_box(&mut canvas, text, pad_x, pad_y, w - 2.0 * pad_x, "Apps, Rechnen (=), Dateien…", theme);
 
         let icon_target_px = (20 * scale.max(1)) as u32;
@@ -1012,7 +1023,7 @@ impl MenuState {
         self.scroll_y = self.scroll_y.clamp(0.0, self.max_scroll);
 
         let mut canvas = Canvas::new(w as u32, total_h, scale)?;
-        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme, self.shell_config.overlay_border, self.shell_config.blur_enabled);
+        self.draw_card_frame(&mut canvas, w, total_h as f32, theme);
 
         let item_w = w - 2.0 * pad_x - if self.max_scroll > 0.0 { 8.0 } else { 0.0 };
         let mut view = Canvas::new(w as u32, view_h.ceil() as u32, scale)?;
@@ -1069,7 +1080,7 @@ impl MenuState {
         }
 
         let mut canvas = Canvas::new(w as u32, total_h, scale)?;
-        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme, self.shell_config.overlay_border, self.shell_config.blur_enabled);
+        self.draw_card_frame(&mut canvas, w, total_h as f32, theme);
         if !header.is_empty() {
             canvas.draw_text_left(text, header, pad_x + 8.0, pad_y + 10.0, 11.0, theme.fg_muted, None);
         }
@@ -1187,7 +1198,7 @@ impl MenuState {
         self.max_scroll = 0.0;
 
         let mut canvas = Canvas::new(w as u32, total_h, scale)?;
-        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme, self.shell_config.overlay_border, self.shell_config.blur_enabled);
+        self.draw_card_frame(&mut canvas, w, total_h as f32, theme);
 
         canvas.draw_text_left(text, "Anzeige & Nachtlicht", pad_x + 4.0, pad_y + 10.0, 11.0, theme.fg_muted, None);
 
@@ -1345,7 +1356,7 @@ impl MenuState {
         self.scroll_y = self.scroll_y.clamp(0.0, self.max_scroll);
 
         let mut canvas = Canvas::new(w as u32, total_h, scale)?;
-        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme, self.shell_config.overlay_border, self.shell_config.blur_enabled);
+        self.draw_card_frame(&mut canvas, w, total_h as f32, theme);
 
         let month_name = match self.cal_month {
             1 => "Januar",
@@ -1812,7 +1823,7 @@ impl MenuState {
             self.card_height = total_h;
             self.max_scroll = 0.0;
             let mut canvas = Canvas::new(w as u32, total_h, scale)?;
-            Self::draw_card_frame(&mut canvas, w, total_h as f32, theme, self.shell_config.overlay_border, self.shell_config.blur_enabled);
+            self.draw_card_frame(&mut canvas, w, total_h as f32, theme);
             canvas.draw_text_left(text, &hdr, pad_x + 8.0, pad_y + 10.0, 11.0, theme.fg_muted, None);
             canvas.draw_text_left(text, "Keine minimierten Fenster", pad_x + 8.0, pad_y + hdr_h + 8.0, 11.0, theme.fg_dim, None);
 
@@ -1847,7 +1858,7 @@ impl MenuState {
         self.scroll_y = self.scroll_y.clamp(0.0, self.max_scroll);
 
         let mut canvas = Canvas::new(w as u32, total_h, scale)?;
-        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme, self.shell_config.overlay_border, self.shell_config.blur_enabled);
+        self.draw_card_frame(&mut canvas, w, total_h as f32, theme);
         canvas.draw_text_left(text, &hdr, pad_x + 8.0, pad_y + 10.0, 11.0, theme.fg_muted, None);
 
         let icon_target_px = (18 * scale.max(1)) as u32;
@@ -1958,7 +1969,7 @@ impl MenuState {
         self.scroll_y = self.scroll_y.clamp(0.0, self.max_scroll);
 
         let mut canvas = Canvas::new(w as u32, total_h, scale)?;
-        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme, self.shell_config.overlay_border, self.shell_config.blur_enabled);
+        self.draw_card_frame(&mut canvas, w, total_h as f32, theme);
 
         // Top volume row
         let mute_x = pad_x + 4.0;
@@ -2121,7 +2132,7 @@ impl MenuState {
         self.max_scroll = 0.0;
 
         let mut canvas = Canvas::new(w as u32, total_h, scale)?;
-        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme, self.shell_config.overlay_border, self.shell_config.blur_enabled);
+        self.draw_card_frame(&mut canvas, w, total_h as f32, theme);
 
         // Header
         draw_icon(&mut canvas, UiIcon::Fan, pad_x + 14.0, pad_y + 12.0, 14.0, theme.fg_main);
@@ -2345,14 +2356,7 @@ impl MenuState {
         }
 
         let mut canvas = Canvas::new(w as u32, total_h, scale)?;
-        Self::draw_card_frame(
-            &mut canvas,
-            w,
-            total_h as f32,
-            theme,
-            self.shell_config.overlay_border,
-            self.shell_config.blur_enabled,
-        );
+        self.draw_card_frame(&mut canvas, w, total_h as f32, theme);
 
         // --- Header ---
         canvas.draw_text_left(text, "Design & Wallpaper", pad_x + 2.0, pad_y + 13.0, 13.0, theme.fg_main, None);
@@ -2396,7 +2400,7 @@ impl MenuState {
         } else {
             let status_txt = match self.wp_tab {
                 WallpaperTab::Colors => {
-                    if self.shell_config.blur_enabled {
+                    if self.shell_config.blur_enabled || self.shell_config.window_blur_enabled {
                         format!(
                             "{}% Deckkraft · Blur {} px",
                             self.shell_config.bar_opacity,
@@ -2718,27 +2722,34 @@ impl MenuState {
                 Self::draw_section_card(&mut canvas, text, pad_x, c3_y, inner_w, c3_h, "EFFEKTE & RAHMEN", theme, card_bd);
 
                 let blur_on = self.shell_config.blur_enabled;
+                let win_blur_on = self.shell_config.window_blur_enabled;
                 let border_on = self.shell_config.overlay_border;
                 let inner_on = self.shell_config.inner_border;
                 let tog_y = c3_y + 28.0;
                 let tog_h = 28.0f32;
                 let tog_gap = 6.0f32;
-                let tog_w = ((in_w - 2.0 * tog_gap) / 3.0).floor();
+                let tog_w = ((in_w - 3.0 * tog_gap) / 4.0).floor();
                 for (ti, (label, badge, active, act)) in [
                     (
-                        "Blur",
+                        "Bar-Blur",
                         if blur_on { "Ein" } else { "Aus" },
                         blur_on,
                         MenuHitAction::ToggleBlur,
                     ),
                     (
-                        "Außenrahmen",
+                        "Fenster",
+                        if win_blur_on { "Ein" } else { "Aus" },
+                        win_blur_on,
+                        MenuHitAction::ToggleWindowBlur,
+                    ),
+                    (
+                        "Außen",
                         if border_on { "Ein" } else { "Aus" },
                         border_on,
                         MenuHitAction::ToggleOverlayBorder,
                     ),
                     (
-                        "Innenrahmen",
+                        "Innen",
                         if inner_on { "Ein" } else { "Aus" },
                         inner_on,
                         MenuHitAction::ToggleInnerBorder,
@@ -2788,8 +2799,9 @@ impl MenuState {
                     });
                 }
 
+                let any_blur = blur_on || win_blur_on;
                 let bl_str = self.shell_config.blur_strength.clamp(1, 15);
-                let bl_lbl = if blur_on { format!("{bl_str} px") } else { "Aus".to_string() };
+                let bl_lbl = if any_blur { format!("{bl_str} px") } else { "Aus".to_string() };
                 self.blur_slider = Some(Self::draw_design_slider(
                     &mut canvas,
                     text,
@@ -2799,7 +2811,7 @@ impl MenuState {
                     "Blur-Stärke",
                     &bl_lbl,
                     ((bl_str - 1) as f32) / 14.0,
-                    blur_on,
+                    any_blur,
                     theme,
                 ));
 
@@ -3602,12 +3614,14 @@ impl MenuState {
                 let real_w = (bsl.w - 12.0).max(1.0);
                 let frac = ((x - real_x) / real_w).clamp(0.0, 1.0);
                 let str_px = (1.0 + frac * 14.0).round() as u8;
-                let was_off = !self.shell_config.blur_enabled;
-                if was_off || self.shell_config.blur_strength != str_px {
+                let both_off = !self.shell_config.blur_enabled && !self.shell_config.window_blur_enabled;
+                if both_off || self.shell_config.blur_strength != str_px {
                     self.shell_config.blur_strength = str_px;
-                    self.shell_config.blur_enabled = true;
-                    if was_off && self.shell_config.bar_opacity >= 96 {
-                        self.shell_config.bar_opacity = 82;
+                    if both_off {
+                        self.shell_config.blur_enabled = true;
+                        if self.shell_config.bar_opacity >= 96 {
+                            self.shell_config.bar_opacity = 82;
+                        }
                     }
                     save_shell_config(&self.shell_config);
                     return MenuEventResult::ApplyTheme;
@@ -3792,6 +3806,11 @@ impl MenuState {
                 if next && self.shell_config.bar_opacity >= 96 {
                     self.shell_config.bar_opacity = 82;
                 }
+                save_shell_config(&self.shell_config);
+                MenuEventResult::ApplyBlur
+            }
+            MenuHitAction::ToggleWindowBlur => {
+                self.shell_config.window_blur_enabled = !self.shell_config.window_blur_enabled;
                 save_shell_config(&self.shell_config);
                 MenuEventResult::ApplyBlur
             }

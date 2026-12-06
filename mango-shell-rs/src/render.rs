@@ -121,6 +121,7 @@ impl Canvas {
     /// Exact symmetric rounded-rect fill with hard 1-bit outer alpha edge (no partial-alpha
     /// fringe pixels). Used for surfaces behind scenefx `transparency_mask_source` blur, where
     /// any pixel with `alpha > 0` triggers full-strength 100% blur in the stencil buffer.
+    #[allow(dead_code)]
     pub fn fill_rounded_rect_hard(&mut self, r: f32, color: Rgba) {
         if color.a == 0 {
             return;
@@ -176,6 +177,7 @@ impl Canvas {
 
     /// Zero out any stray outer-corner pixels outside the exact symmetric rounded-rect SDF
     /// (e.g. anti-aliased stroke spillover when `overlay_border` is enabled alongside blur).
+    #[allow(dead_code)]
     pub fn clip_rounded_rect_hard(&mut self, r: f32) {
         let pw = self.pixmap.width() as usize;
         let ph = self.pixmap.height() as usize;
@@ -214,6 +216,54 @@ impl Canvas {
         clear_corner(data, 0..band, (pw - band)..pw, pw_f - r_px, r_px);
         clear_corner(data, (ph - band)..ph, 0..band, r_px, ph_f - r_px);
         clear_corner(data, (ph - band)..ph, (pw - band)..pw, pw_f - r_px, ph_f - r_px);
+    }
+
+    /// Anti-aliased SDF rounded-rect corner clip for natively blurred overlay surfaces.
+    pub fn clip_rounded_rect_aa(&mut self, r: f32) {
+        let pw = self.pixmap.width() as usize;
+        let ph = self.pixmap.height() as usize;
+        let sc = self.scale.max(1) as f32;
+        let r_px = (r * sc).max(0.0).min(pw as f32 * 0.5).min(ph as f32 * 0.5);
+        if r_px <= 0.0 {
+            return;
+        }
+        let pw_f = pw as f32;
+        let ph_f = ph as f32;
+        let band = ((r_px + 1.0).ceil() as usize).min(pw).min(ph);
+        let data = self.pixmap.data_mut();
+        let clip_corner = |data: &mut [u8],
+                           y_range: std::ops::Range<usize>,
+                           x_range: std::ops::Range<usize>,
+                           cx: f32,
+                           cy: f32| {
+            for py in y_range {
+                let dy = (py as f32 + 0.5) - cy;
+                let dy2 = dy * dy;
+                let row_off = py * pw * 4;
+                for px in x_range.clone() {
+                    let dx = (px as f32 + 0.5) - cx;
+                    let dist = (dx * dx + dy2).sqrt() - r_px;
+                    if dist >= 0.5 {
+                        let idx = row_off + px * 4;
+                        data[idx] = 0;
+                        data[idx + 1] = 0;
+                        data[idx + 2] = 0;
+                        data[idx + 3] = 0;
+                    } else if dist > -0.5 {
+                        let cov = (0.5 - dist).clamp(0.0, 1.0);
+                        let idx = row_off + px * 4;
+                        data[idx] = ((data[idx] as f32) * cov).round() as u8;
+                        data[idx + 1] = ((data[idx + 1] as f32) * cov).round() as u8;
+                        data[idx + 2] = ((data[idx + 2] as f32) * cov).round() as u8;
+                        data[idx + 3] = ((data[idx + 3] as f32) * cov).round() as u8;
+                    }
+                }
+            }
+        };
+        clip_corner(data, 0..band, 0..band, r_px, r_px);
+        clip_corner(data, 0..band, (pw - band)..pw, pw_f - r_px, r_px);
+        clip_corner(data, (ph - band)..ph, 0..band, r_px, ph_f - r_px);
+        clip_corner(data, (ph - band)..ph, (pw - band)..pw, pw_f - r_px, ph_f - r_px);
     }
 
     pub fn stroke_rounded_rect(

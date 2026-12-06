@@ -484,7 +484,7 @@ fn render_bar_horizontal(
         } else if hovered || t.client_count > 0 {
             theme.fg_main
         } else {
-            theme.fg_soft
+            theme.fg_main
         };
         if show_desktop_tag == Some(t.index) && t.client_count == 0 {
             draw_icon(&mut canvas, UiIcon::Desktop, wx + ws_slot * 0.5, cy, 14.0, fg);
@@ -509,11 +509,7 @@ fn render_bar_horizontal(
             if lay_hovered {
                 canvas.fill_rounded_rect(lay_x, ws_y, lay_slot_w, ws_slot, 6.0, theme.elevated);
             }
-            let lay_fg = if lay_hovered {
-                theme.fg_main
-            } else {
-                theme.fg_soft
-            };
+            let lay_fg = theme.fg_main;
             canvas.draw_text_center(
                 text,
                 lay_lbl,
@@ -700,14 +696,14 @@ fn render_bar_horizontal(
         aud_lbl.to_string(),
         pill_width(text, Some(aud_ico), aud_lbl, square_w, pad_x),
         theme.dialog,
-        theme.fg_soft,
+        theme.fg_main,
         PillAction::Audio,
     ));
     let bri_lbl = strip_leading_symbol(&status.brightness);
     let (bri_bg, bri_fg) = if status.night_light_enabled {
         (theme.popover, theme.fg_main)
     } else {
-        (theme.dialog, theme.fg_soft)
+        (theme.dialog, theme.fg_main)
     };
     right_specs.push((
         Some(UiIcon::Brightness),
@@ -723,7 +719,7 @@ fn render_bar_horizontal(
         pp_lbl.to_string(),
         pill_width(text, Some(pp_ico), pp_lbl, square_w, pad_x),
         theme.dialog,
-        theme.fg_soft,
+        theme.fg_main,
         PillAction::PowerProfile,
     ));
     let fan_lbl = strip_leading_symbol(&status.fan);
@@ -732,7 +728,7 @@ fn render_bar_horizontal(
         fan_lbl.to_string(),
         pill_width(text, Some(UiIcon::Fan), fan_lbl, square_w, pad_x),
         theme.dialog,
-        theme.fg_soft,
+        theme.fg_main,
         PillAction::Menu("fan".into()),
     ));
     if let Some(secs) = status.recording_secs {
@@ -751,7 +747,7 @@ fn render_bar_horizontal(
             String::new(),
             icon_pill_w,
             theme.dialog,
-            theme.fg_soft,
+            theme.fg_main,
             PillAction::Capture,
         ));
     }
@@ -760,7 +756,7 @@ fn render_bar_horizontal(
         String::new(),
         icon_pill_w,
         theme.dialog,
-        theme.fg_soft,
+        theme.fg_main,
         PillAction::Wallpaper,
     ));
 
@@ -811,17 +807,13 @@ fn render_bar_horizontal(
                 (UiIcon::MediaNext, PillAction::MediaNext, false),
             ];
             let mut bx = mx + m_pad;
-            for (ico, act, active) in btn_specs {
+            for (ico, act, _active) in btn_specs {
                 let hidx = hits.len();
                 let hovered = hover_idx == Some(hidx);
                 if hovered {
                     canvas.fill_rounded_rect(bx, ws_y, ws_slot, ws_slot, 6.0, theme.elevated);
                 }
-                let ifg = if hovered || active {
-                    theme.fg_main
-                } else {
-                    theme.fg_soft
-                };
+                let ifg = theme.fg_main;
                 draw_icon(&mut canvas, ico, bx + ws_slot * 0.5, cy, 13.5, ifg);
                 hits.push(HitRect {
                     x: bx,
@@ -974,7 +966,7 @@ fn render_bar_vertical(
         } else if hovered || t.client_count > 0 {
             theme.fg_main
         } else {
-            theme.fg_soft
+            theme.fg_main
         };
         if show_desktop_tag == Some(t.index) && t.client_count == 0 {
             draw_icon(&mut canvas, UiIcon::Desktop, cx, wy + ws_slot * 0.5, 13.0, fg);
@@ -998,7 +990,7 @@ fn render_bar_vertical(
             if lay_hovered {
                 canvas.fill_rounded_rect(ws_x, lay_y, ws_slot, lay_slot_h, 6.0, theme.elevated);
             }
-            let lay_fg = if lay_hovered { theme.fg_main } else { theme.fg_soft };
+            let lay_fg = theme.fg_main;
             canvas.draw_text_center(text, lay_lbl, cx, lay_y + lay_slot_h * 0.5, FONT_SIZE, lay_fg, None);
             hits.push(HitRect {
                 x: pill_x,
@@ -1112,7 +1104,7 @@ fn render_bar_vertical(
         canvas.stroke_rounded_rect(pill_x, clk_y, pill_w, clk_h, PILL_RADIUS, 1.0, theme.border);
     }
     canvas.draw_text_center(text, &now.format("%H").to_string(), cx, clk_y + 12.0, 12.0, theme.fg_main, None);
-    canvas.draw_text_center(text, &now.format("%M").to_string(), cx, clk_y + 26.0, 12.0, theme.fg_soft, None);
+    canvas.draw_text_center(text, &now.format("%M").to_string(), cx, clk_y + 26.0, 12.0, theme.fg_main, None);
     if status.dnd_enabled {
         canvas.fill_circle(pill_x + pill_w - 5.0, clk_y + 5.0, 2.3, theme.alert_fg);
     }
@@ -1142,14 +1134,14 @@ fn render_bar_vertical(
         aud_lbl.to_string(),
         tall_h,
         theme.dialog,
-        theme.fg_soft,
+        theme.fg_main,
         PillAction::Audio,
     ));
     let bri_lbl = strip_leading_symbol(&status.brightness);
     let (bri_bg, bri_fg) = if status.night_light_enabled {
         (theme.popover, theme.fg_main)
     } else {
-        (theme.dialog, theme.fg_soft)
+        (theme.dialog, theme.fg_main)
     };
     bot_specs.push((
         Some(UiIcon::Brightness),
@@ -1165,7 +1157,7 @@ fn render_bar_vertical(
         String::new(),
         pill_w,
         theme.dialog,
-        theme.fg_soft,
+        theme.fg_main,
         PillAction::PowerProfile,
     ));
     let fan_lbl = strip_leading_symbol(&status.fan);
@@ -1174,7 +1166,7 @@ fn render_bar_vertical(
         fan_lbl.to_string(),
         tall_h,
         theme.dialog,
-        theme.fg_soft,
+        theme.fg_main,
         PillAction::Menu("fan".into()),
     ));
     if let Some(secs) = status.recording_secs {
@@ -1193,7 +1185,7 @@ fn render_bar_vertical(
             String::new(),
             pill_w,
             theme.dialog,
-            theme.fg_soft,
+            theme.fg_main,
             PillAction::Capture,
         ));
     }
@@ -1202,7 +1194,7 @@ fn render_bar_vertical(
         String::new(),
         pill_w,
         theme.dialog,
-        theme.fg_soft,
+        theme.fg_main,
         PillAction::Wallpaper,
     ));
 
@@ -1247,13 +1239,13 @@ fn render_bar_vertical(
                 (UiIcon::MediaNext, PillAction::MediaNext, false),
             ];
             let mut mby = my + m_pad;
-            for (ico, act, active) in btn_specs {
+            for (ico, act, _active) in btn_specs {
                 let hidx = hits.len();
                 let hovered = hover_idx == Some(hidx);
                 if hovered {
                     canvas.fill_rounded_rect(ws_x, mby, ws_slot, ws_slot, 6.0, theme.elevated);
                 }
-                let ifg = if hovered || active { theme.fg_main } else { theme.fg_soft };
+                let ifg = theme.fg_main;
                 draw_icon(&mut canvas, ico, cx, mby + ws_slot * 0.5, 12.5, ifg);
                 hits.push(HitRect {
                     x: pill_x,
