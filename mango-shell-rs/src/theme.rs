@@ -1,3 +1,4 @@
+use crate::system::{ShellConfig, WidgetBgMode};
 use serde::Deserialize;
 use std::fs;
 use std::path::PathBuf;
@@ -169,5 +170,128 @@ pub fn load_theme() -> Theme {
     apply(j.alert_fg, &mut t.alert_fg);
     apply(j.wp_frame_hover, &mut t.wp_frame_hover);
     apply(j.scale_highlight, &mut t.scale_highlight);
+    t
+}
+
+pub fn hls_to_rgba(h_deg: f32, l: f32, s: f32, a: u8) -> Rgba {
+    let h = ((h_deg % 360.0) + 360.0) % 360.0 / 360.0;
+    let l = l.clamp(0.0, 1.0);
+    let s = s.clamp(0.0, 1.0);
+    if s <= 0.0001 {
+        let v = (l * 255.0).round() as u8;
+        return Rgba::new(v, v, v, a);
+    }
+    let q = if l < 0.5 {
+        l * (1.0 + s)
+    } else {
+        l + s - l * s
+    };
+    let p = 2.0 * l - q;
+    let hue2rgb = |mut t: f32| -> f32 {
+        if t < 0.0 {
+            t += 1.0;
+        }
+        if t > 1.0 {
+            t -= 1.0;
+        }
+        if t < 1.0 / 6.0 {
+            return p + (q - p) * 6.0 * t;
+        }
+        if t < 0.5 {
+            return q;
+        }
+        if t < 2.0 / 3.0 {
+            return p + (q - p) * (2.0 / 3.0 - t) * 6.0;
+        }
+        p
+    };
+    Rgba::new(
+        (hue2rgb(h + 1.0 / 3.0) * 255.0).round() as u8,
+        (hue2rgb(h) * 255.0).round() as u8,
+        (hue2rgb(h - 1.0 / 3.0) * 255.0).round() as u8,
+        a,
+    )
+}
+
+pub fn build_tonal_theme(hue_deg: f32, sat_pct: u8) -> Theme {
+    if sat_pct <= 2 {
+        return Theme::default();
+    }
+    let scale = (sat_pct as f32 / 100.0).clamp(0.0, 1.0);
+    let s_bg = 0.28 * scale;
+    let s_hi = 0.26 * scale;
+    let s_fg = 0.14 * scale;
+    let s_act = 0.55 * scale;
+    let bg = hls_to_rgba(hue_deg, 0.085, s_bg, 255);
+    let mut t = Theme::default();
+    t.bg = bg;
+    t.dialog = hls_to_rgba(hue_deg, 0.115, s_bg, 255);
+    t.popover = hls_to_rgba(hue_deg, 0.125, s_bg, 255);
+    t.thumb = hls_to_rgba(hue_deg, 0.132, s_bg, 255);
+    t.elevated = hls_to_rgba(hue_deg, 0.152, s_hi, 255);
+    t.hover_btn = hls_to_rgba(hue_deg, 0.170, s_hi, 255);
+    t.border = hls_to_rgba(hue_deg, 0.195, s_hi, 255);
+    t.border_strong = hls_to_rgba(hue_deg, 0.225, s_hi, 255);
+    t.border_focus = hls_to_rgba(hue_deg, 0.360, s_hi, 255);
+    t.sep = hls_to_rgba(hue_deg, 0.165, s_hi, 255);
+    t.trough = hls_to_rgba(hue_deg, 0.185, s_hi, 255);
+    t.scrollbar = hls_to_rgba(hue_deg, 0.245, s_hi, 255);
+    t.scrollbar_hover = hls_to_rgba(hue_deg, 0.350, s_hi, 255);
+    t.active_bg = hls_to_rgba(hue_deg, 0.900, s_act, 255);
+    t.fg_soft = hls_to_rgba(hue_deg, 0.850, s_fg, 255);
+    t.fg_list = hls_to_rgba(hue_deg, 0.810, s_fg, 255);
+    t.fg_muted = hls_to_rgba(hue_deg, 0.570, s_fg, 255);
+    t.fg_dim = hls_to_rgba(hue_deg, 0.490, s_fg, 255);
+    t.fg_icon = hls_to_rgba(hue_deg, 0.630, s_fg, 255);
+    t.fg_dark = bg;
+    t.wp_frame_hover = hls_to_rgba(hue_deg, 0.500, s_fg, 255);
+    t.scale_highlight = hls_to_rgba(hue_deg, 0.720, (0.75 * scale).min(0.85), 255);
+    t
+}
+
+fn adjust_surface_rgb(c: &mut Rgba, mode: WidgetBgMode) {
+    match mode {
+        WidgetBgMode::Dark => {
+            c.r = ((c.r as f32) * 0.72).round().clamp(0.0, 255.0) as u8;
+            c.g = ((c.g as f32) * 0.72).round().clamp(0.0, 255.0) as u8;
+            c.b = ((c.b as f32) * 0.72).round().clamp(0.0, 255.0) as u8;
+        }
+        WidgetBgMode::Default => {}
+        WidgetBgMode::Bright => {
+            c.r = c.r.saturating_add(22);
+            c.g = c.g.saturating_add(22);
+            c.b = c.b.saturating_add(22);
+        }
+    }
+}
+
+impl Theme {
+    pub fn apply_surface_style(&mut self, bar_opacity: u8, widget_opacity: u8, widget_mode: WidgetBgMode) {
+        adjust_surface_rgb(&mut self.dialog, widget_mode);
+        adjust_surface_rgb(&mut self.popover, widget_mode);
+        adjust_surface_rgb(&mut self.thumb, widget_mode);
+        adjust_surface_rgb(&mut self.elevated, widget_mode);
+        adjust_surface_rgb(&mut self.hover_btn, widget_mode);
+
+        let bfrac = (bar_opacity.min(100) as f32) / 100.0;
+        self.bg.a = (bfrac * 255.0).round() as u8;
+
+        let wfrac = (widget_opacity.min(100) as f32) / 100.0;
+        self.dialog.a = (wfrac * 255.0).round() as u8;
+        self.popover.a = (wfrac * 255.0).round() as u8;
+        self.thumb.a = (wfrac * 255.0).round() as u8;
+        // Keep subtle hover/active feedback visible even when idle widget backgrounds are 0%
+        self.elevated.a = (wfrac.max(0.24) * 255.0).round() as u8;
+        self.hover_btn.a = (wfrac.max(0.30) * 255.0).round() as u8;
+    }
+}
+
+pub fn load_effective_theme(cfg: &ShellConfig) -> Theme {
+    let mut t = if cfg.tonal_from_wallpaper {
+        load_theme()
+    } else {
+        build_tonal_theme(cfg.custom_hue as f32, cfg.custom_sat)
+    };
+    t.apply_surface_style(cfg.bar_opacity, cfg.widget_opacity, cfg.widget_bg_mode);
     t
 }

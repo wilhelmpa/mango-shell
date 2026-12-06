@@ -1,30 +1,48 @@
 use crate::theme::Rgba;
-use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache};
+use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache, Weight};
 use tiny_skia::{
     FillRule, LineCap, Mask, Paint, PathBuilder, Pixmap, Rect, Stroke, Transform,
 };
 
+const UI_FONT_WEIGHT: Weight = Weight::MEDIUM;
+
 pub struct TextEngine {
     pub font_system: FontSystem,
     pub swash_cache: SwashCache,
+    pub ui_family: &'static str,
+    pub font_scale: f32,
 }
 
 impl TextEngine {
     pub fn new() -> Self {
+        let font_system = FontSystem::new();
+        let has_inter = font_system
+            .db()
+            .faces()
+            .any(|f| f.families.iter().any(|(n, _)| n == "Inter"));
         Self {
-            font_system: FontSystem::new(),
+            font_system,
             swash_cache: SwashCache::new(),
+            ui_family: if has_inter { "Inter" } else { "Adwaita Sans" },
+            font_scale: 1.0,
         }
+    }
+
+    pub fn set_font_scale_pct(&mut self, pct: u8) {
+        self.font_scale = (pct.clamp(85, 130) as f32) / 100.0;
     }
 
     pub fn measure_width(&mut self, text: &str, font_px: f32) -> f32 {
         if text.is_empty() {
             return 0.0;
         }
-        let metrics = Metrics::new(font_px, font_px * 1.35);
+        let eff_px = (font_px * self.font_scale).max(6.0);
+        let metrics = Metrics::new(eff_px, eff_px * 1.35);
         let mut buf = Buffer::new(&mut self.font_system, metrics);
-        let attrs = Attrs::new().family(Family::Name("Adwaita Sans"));
-        buf.set_size(&mut self.font_system, Some(10_000.0), Some(font_px * 2.0));
+        let attrs = Attrs::new()
+            .family(Family::Name(self.ui_family))
+            .weight(UI_FONT_WEIGHT);
+        buf.set_size(&mut self.font_system, Some(10_000.0), Some(eff_px * 2.0));
         buf.set_text(&mut self.font_system, text, attrs, Shaping::Advanced);
         buf.shape_until_scroll(&mut self.font_system, false);
         buf.layout_runs()
@@ -327,11 +345,13 @@ impl Canvas {
             return 0.0;
         }
         let sc = self.scale as f32;
-        let scaled_px = font_px * sc;
+        let scaled_px = (font_px * engine.font_scale).max(6.0) * sc;
         let line_h = scaled_px * 1.3;
         let metrics = Metrics::new(scaled_px, line_h);
         let mut buf = Buffer::new(&mut engine.font_system, metrics);
-        let attrs = Attrs::new().family(Family::Name("Adwaita Sans"));
+        let attrs = Attrs::new()
+            .family(Family::Name(engine.ui_family))
+            .weight(UI_FONT_WEIGHT);
         buf.set_size(&mut engine.font_system, Some(10_000.0), Some(line_h * 1.5));
         buf.set_text(&mut engine.font_system, text, attrs, Shaping::Advanced);
         buf.shape_until_scroll(&mut engine.font_system, false);

@@ -1,7 +1,7 @@
 use crate::icons::{draw_icon, IconResolver, UiIcon};
 use crate::menu::BgMessage;
 use crate::render::{Canvas, TextEngine};
-use crate::system::{home_dir, load_or_build_thumb_rgba, spawn_detached, ThumbRgba};
+use crate::system::{home_dir, load_or_build_thumb_rgba, spawn_detached, BarEdge, ThumbRgba};
 use crate::theme::{Rgba, Theme};
 use calloop::channel::Sender as CalloopSender;
 use std::collections::{HashMap, HashSet};
@@ -17,10 +17,9 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-const CELL_W: f32 = 94.0;
-const CELL_H: f32 = 104.0;
-const MARGIN_X: f32 = 18.0;
-const MARGIN_Y: f32 = 12.0;
+const TARGET_CELL_W: f32 = 94.0;
+const TARGET_CELL_H: f32 = 102.0;
+const GRID_MARGIN: f32 = 12.0;
 const ICON_SZ: f32 = 44.0;
 
 #[repr(C)]
@@ -148,6 +147,8 @@ pub struct DesktopState {
     pub last_click: Option<(String, Instant)>,
     pub ctrl_held: bool,
     pub cut_paths: HashSet<PathBuf>,
+    pub bar_edge: BarEdge,
+    pub bar_thickness: u32,
 }
 
 impl DesktopState {
@@ -167,37 +168,70 @@ impl DesktopState {
             last_click: None,
             ctrl_held: false,
             cut_paths: HashSet::new(),
+            bar_edge: BarEdge::Bottom,
+            bar_thickness: crate::bar::BAR_HEIGHT,
         };
         s.reload_entries();
         s
     }
 
+    pub fn set_bar_layout(&mut self, edge: BarEdge, thickness: u32) {
+        self.bar_edge = edge;
+        self.bar_thickness = thickness;
+        self.reload_entries();
+    }
+
+    fn grid_origins(&self) -> (f32, f32, f32, f32) {
+        let bt = self.bar_thickness as f32;
+        let left_res = if self.bar_edge == BarEdge::Left { bt } else { 0.0 };
+        let right_res = if self.bar_edge == BarEdge::Right { bt } else { 0.0 };
+        let top_res = if self.bar_edge == BarEdge::Top { bt } else { 0.0 };
+        let bot_res = if self.bar_edge == BarEdge::Bottom { bt } else { 0.0 };
+        let origin_x = left_res + GRID_MARGIN;
+        let origin_y = top_res + GRID_MARGIN;
+        let avail_w = ((self.width as f32) - left_res - right_res - 2.0 * GRID_MARGIN).max(TARGET_CELL_W);
+        let avail_h = ((self.height as f32) - top_res - bot_res - 2.0 * GRID_MARGIN).max(TARGET_CELL_H);
+        (origin_x, origin_y, avail_w, avail_h)
+    }
+
+    fn grid_metrics(&self) -> (usize, usize, f32, f32) {
+        let (_, _, avail_w, avail_h) = self.grid_origins();
+        let cols = (avail_w / TARGET_CELL_W).round().max(1.0) as usize;
+        let rows = (avail_h / TARGET_CELL_H).round().max(1.0) as usize;
+        (cols, rows, avail_w / (cols as f32), avail_h / (rows as f32))
+    }
+
+    pub fn cell_size(&self) -> (f32, f32) {
+        let (_, _, cw, ch) = self.grid_metrics();
+        (cw, ch)
+    }
+
     fn rows_per_col(&self) -> usize {
-        (((self.height as f32) - MARGIN_Y) / CELL_H)
-            .floor()
-            .max(1.0) as usize
+        self.grid_metrics().1
     }
 
     fn cols_max(&self) -> usize {
-        (((self.width as f32) - 2.0 * MARGIN_X) / CELL_W)
-            .floor()
-            .max(1.0) as usize
+        self.grid_metrics().0
     }
 
     fn cell_rect(&self, col: usize, row: usize) -> (f32, f32, f32, f32) {
+        let (ox, oy, _, _) = self.grid_origins();
+        let (_, _, cw, ch) = self.grid_metrics();
         (
-            MARGIN_X + (col as f32) * CELL_W,
-            MARGIN_Y + (row as f32) * CELL_H,
-            CELL_W,
-            CELL_H,
+            ox + (col as f32) * cw,
+            oy + (row as f32) * ch,
+            cw,
+            ch,
         )
     }
 
     fn point_to_cell(&self, x: f32, y: f32) -> (usize, usize) {
-        let col = (((x - MARGIN_X) / CELL_W).floor().max(0.0) as usize)
-            .min(self.cols_max().saturating_sub(1));
-        let row = (((y - MARGIN_Y) / CELL_H).floor().max(0.0) as usize)
-            .min(self.rows_per_col().saturating_sub(1));
+        let (ox, oy, _, _) = self.grid_origins();
+        let (cols, rows, cw, ch) = self.grid_metrics();
+        let col = (((x - ox) / cw).floor().max(0.0) as usize)
+            .min(cols.saturating_sub(1));
+        let row = (((y - oy) / ch).floor().max(0.0) as usize)
+            .min(rows.saturating_sub(1));
         (col, row)
     }
 
@@ -282,15 +316,17 @@ impl DesktopState {
 
         raw_items.sort_by_key(entry_sort_key);
 
+        let max_cols = self.cols_max();
         let max_rows = self.rows_per_col();
         let mut occupied: HashSet<(usize, usize)> = HashSet::new();
         let mut unplaced = Vec::new();
 
         for (idx, it) in raw_items.iter_mut().enumerate() {
             if let Some(&(c, r)) = self.positions.get(&it.file_name) {
+                let cc = c.min(max_cols.saturating_sub(1));
                 let rr = r.min(max_rows.saturating_sub(1));
-                if occupied.insert((c, rr)) {
-                    it.col = c;
+                if occupied.insert((cc, rr)) {
+                    it.col = cc;
                     it.row = rr;
                     continue;
                 }
@@ -678,9 +714,8 @@ impl DesktopState {
         icon_resolver: &mut IconResolver,
     ) -> Option<Canvas> {
         let e = self.entries.get(idx)?;
-        let mut canvas = Canvas::new(CELL_W as u32, CELL_H as u32, scale)?;
-        let cw = CELL_W;
-        let ch = CELL_H;
+        let (cw, ch) = self.cell_size();
+        let mut canvas = Canvas::new(cw.ceil() as u32, ch.ceil() as u32, scale)?;
         let card_bg = Rgba::new(theme.elevated.r, theme.elevated.g, theme.elevated.b, 170);
         let card_bd = Rgba::new(theme.active_bg.r, theme.active_bg.g, theme.active_bg.b, 220);
         canvas.fill_rounded_rect(3.0, 3.0, cw - 6.0, ch - 6.0, 10.0, card_bg);
@@ -688,7 +723,7 @@ impl DesktopState {
 
         let icon_target_px = (ICON_SZ as u32 * scale.max(1) as u32).max(32);
         let ix = (cw - ICON_SZ) * 0.5;
-        let iy = 12.0;
+        let iy = 10.0;
         let pstr = e.path.to_string_lossy().to_string();
         if e.is_image {
             if let Some(th) = self.thumbs.get(&pstr) {
@@ -706,7 +741,7 @@ impl DesktopState {
         let lines = wrap_two_lines(text, &e.label, 11.5, cw - 10.0);
         let shadow = Rgba::new(0, 0, 0, 195);
         for (li, ltxt) in lines.iter().enumerate() {
-            let ly = iy + ICON_SZ + 14.0 + (li as f32) * 14.5;
+            let ly = iy + ICON_SZ + 13.5 + (li as f32) * 14.0;
             canvas.draw_text_center(text, ltxt, cw * 0.5 + 0.8, ly + 0.8, 11.5, shadow, None);
             canvas.draw_text_center(text, ltxt, cw * 0.5, ly, 11.5, theme.fg_main, None);
         }
@@ -744,7 +779,7 @@ impl DesktopState {
             }
 
             let ix = cx + (cw - ICON_SZ) * 0.5;
-            let iy = cy + 12.0;
+            let iy = cy + 10.0;
             let is_cut = self.cut_paths.contains(&e.path);
             let icon_alpha = if lifted_idx == Some(i) {
                 0.35
@@ -775,7 +810,7 @@ impl DesktopState {
             let lines = wrap_two_lines(text, &e.label, 11.5, cw - 10.0);
             let shadow = Rgba::new(0, 0, 0, 195);
             for (li, ltxt) in lines.iter().enumerate() {
-                let ly = iy + ICON_SZ + 14.0 + (li as f32) * 14.5;
+                let ly = iy + ICON_SZ + 13.5 + (li as f32) * 14.0;
                 canvas.draw_text_center(text, ltxt, cx + cw * 0.5 + 0.8, ly + 0.8, 11.5, shadow, None);
                 canvas.draw_text_center(text, ltxt, cx + cw * 0.5, ly, 11.5, theme.fg_main, None);
             }

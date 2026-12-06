@@ -11,7 +11,7 @@ mod tracker;
 
 use crate::bar::{
     handle_bar_click, handle_bar_scroll, handle_bar_workspace_scroll, render_bar,
-    BarSharedStatus, DockItem, DockState, HitRect, PillAction, BAR_HEIGHT,
+    BarSharedStatus, DockItem, DockState, HitRect, PillAction,
 };
 use crate::capture::{
     run_photo_capture, start_video_recording, stop_video_recording, CaptureEvent, CaptureKind,
@@ -20,14 +20,14 @@ use crate::capture::{
 use crate::desktop::{start_desktop_watcher, DesktopClickOutcome, DesktopState};
 use crate::gamma::GammaManager;
 use crate::menu::{
-    BgMessage, MenuAnchor, MenuEventResult, MenuKind, MenuState, BAR_CLICK_CLEARANCE_BOTTOM,
-    MENU_MARGIN_BOTTOM, MENU_MARGIN_SIDE,
+    BgMessage, MenuAnchor, MenuEventResult, MenuKind, MenuState, MENU_MARGIN_SIDE,
 };
 use crate::render::{Canvas, TextEngine};
 use crate::system::{
-    format_de_clock, get_all_clients, get_all_monitors, is_dnd_enabled, launch_app,
-    load_desktop_apps, match_app_for_client, mmsg_dispatch, mmsg_dispatch_sync, read_audio_label,
-    read_fan_state, run_capture, ClientInfo, MonitorState, BRIGHTNESS_SCRIPT, FAN_SCRIPT,
+    apply_mango_blur_config, bar_thickness, control_media, format_de_clock, get_all_clients,
+    get_all_monitors, is_dnd_enabled, launch_app, load_desktop_apps, match_app_for_client,
+    mmsg_dispatch, mmsg_dispatch_sync, read_audio_label, read_fan_state, read_media_status,
+    run_capture, BarEdge, ClientInfo, MonitorState, BRIGHTNESS_SCRIPT, FAN_SCRIPT,
     POWER_PROFILE_SCRIPT,
 };
 use wayland_protocols_wlr::gamma_control::v1::client::{
@@ -38,7 +38,7 @@ use wayland_protocols_wlr::virtual_pointer::v1::client::{
     zwlr_virtual_pointer_manager_v1::{self, ZwlrVirtualPointerManagerV1},
     zwlr_virtual_pointer_v1::{self, ZwlrVirtualPointerV1},
 };
-use crate::theme::{load_theme, Theme};
+use crate::theme::{load_effective_theme, Theme};
 use crate::tracker::MinimizePositionTracker;
 
 use calloop::channel::{self, Sender as CalloopSender};
@@ -85,6 +85,7 @@ use std::time::{Duration, Instant};
 
 const BTN_LEFT: u32 = 272;
 const BTN_RIGHT: u32 = 273;
+const BTN_MIDDLE: u32 = 274;
 const M_ARENA_MAX: i32 = -8;
 
 extern "C" {
@@ -235,7 +236,7 @@ struct AppState {
     bars: Vec<BarSurface>,
     hot_corners: Vec<HotCornerSurface>,
     last_hot_corner: Instant,
-    show_desktop_tags: HashMap<String, (Vec<i32>, i32, Instant)>,
+    show_desktop_tags: HashMap<String, (Vec<i32>, i32, bool, Instant)>,
     gamma: GammaManager,
 
     desktop: Option<DesktopOverlay>,
@@ -287,12 +288,12 @@ impl AppState {
 
     fn request_status_refresh(&self, target: &str) {
         let list: &[&str] = if target == "all" {
-            &["fan", "powerprofile", "brightness", "audio"]
+            &["fan", "powerprofile", "brightness", "audio", "media"]
         } else {
             &[target]
         };
         for &t in list {
-            if !matches!(t, "fan" | "powerprofile" | "brightness" | "audio") {
+            if !matches!(t, "fan" | "powerprofile" | "brightness" | "audio" | "media") {
                 continue;
             }
             {
@@ -307,6 +308,14 @@ impl AppState {
             let tx = self.bg_tx.clone();
             let inflight = Arc::clone(&self.inflight_status);
             thread::spawn(move || {
+                if key == "media" {
+                    let ms = read_media_status();
+                    if let Ok(mut set) = inflight.lock() {
+                        set.remove(&key);
+                    }
+                    let _ = tx.send(BgMessage::MediaStatus(ms));
+                    return;
+                }
                 let val = match key.as_str() {
                     "fan" => run_capture(FAN_SCRIPT, &[]),
                     "powerprofile" => run_capture(POWER_PROFILE_SCRIPT, &["status"]),
@@ -324,6 +333,19 @@ impl AppState {
                 }
             });
         }
+    }
+
+    fn trigger_media_action(&self, action: &str) {
+        let preferred = self.status.media.as_ref().map(|m| m.bus_name.clone());
+        let act = action.to_string();
+        let tx = self.bg_tx.clone();
+        thread::spawn(move || {
+            control_media(preferred.as_deref(), &act);
+            thread::sleep(Duration::from_millis(120));
+            let _ = tx.send(BgMessage::MediaStatus(read_media_status()));
+            thread::sleep(Duration::from_millis(400));
+            let _ = tx.send(BgMessage::MediaStatus(read_media_status()));
+        });
     }
 
     fn build_dock_items(&self, connector: &str) -> Vec<DockItem> {
@@ -460,6 +482,7 @@ impl AppState {
     }
 
     fn sync_fullscreen_triggers(&mut self) {
+        let edge = self.menu.shell_config.bar_edge;
         for i in 0..self.bars.len() {
             let conn = self.bars[i].connector.clone();
             let active_tag = self
@@ -484,17 +507,23 @@ impl AppState {
                             Some("mango-bar-trigger"),
                             Some(&self.bars[i].output),
                         );
-                        tlayer.set_anchor(Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
-                        tlayer.set_margin(0, 6, 0, 6);
-                        tlayer.set_size(0, 2);
+                        let (anc, m_top, m_right, m_bot, m_left, tw, th) = match edge {
+                            BarEdge::Bottom => (Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT, 0, 6, 0, 6, 0u32, 2u32),
+                            BarEdge::Top => (Anchor::TOP | Anchor::LEFT | Anchor::RIGHT, 0, 6, 0, 6, 0, 2),
+                            BarEdge::Left => (Anchor::LEFT | Anchor::TOP | Anchor::BOTTOM, 6, 0, 6, 0, 2, 0),
+                            BarEdge::Right => (Anchor::RIGHT | Anchor::TOP | Anchor::BOTTOM, 6, 0, 6, 0, 2, 0),
+                        };
+                        tlayer.set_anchor(anc);
+                        tlayer.set_margin(m_top, m_right, m_bot, m_left);
+                        tlayer.set_size(tw, th);
                         tlayer.set_exclusive_zone(-1);
                         tlayer.set_keyboard_interactivity(KeyboardInteractivity::None);
                         tlayer.commit();
                         self.bars[i].trigger = Some(BarTriggerSurface {
                             layer: tlayer,
                             pool: tpool,
-                            width: 0,
-                            height: 2,
+                            width: tw,
+                            height: th,
                             configured: false,
                         });
                     }
@@ -510,6 +539,94 @@ impl AppState {
                 }
             }
         }
+    }
+
+    fn apply_bar_surface_config(layer: &LayerSurface, edge: BarEdge, thick: u32) {
+        match edge {
+            BarEdge::Bottom => {
+                layer.set_anchor(Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
+                layer.set_size(0, thick);
+            }
+            BarEdge::Top => {
+                layer.set_anchor(Anchor::TOP | Anchor::LEFT | Anchor::RIGHT);
+                layer.set_size(0, thick);
+            }
+            BarEdge::Left => {
+                layer.set_anchor(Anchor::LEFT | Anchor::TOP | Anchor::BOTTOM);
+                layer.set_size(thick, 0);
+            }
+            BarEdge::Right => {
+                layer.set_anchor(Anchor::RIGHT | Anchor::TOP | Anchor::BOTTOM);
+                layer.set_size(thick, 0);
+            }
+        }
+        layer.set_margin(0, 0, 0, 0);
+        layer.set_exclusive_zone(thick as i32);
+        layer.commit();
+    }
+
+    fn menu_layer_anchor_margin(
+        edge: BarEdge,
+        thick: u32,
+        m_anchor: MenuAnchor,
+    ) -> (Anchor, i32, i32, i32, i32) {
+        let gap_m = (thick as i32) + 8;
+        match (edge, m_anchor) {
+            (BarEdge::Bottom, MenuAnchor::Left) => (Anchor::BOTTOM | Anchor::LEFT, 0, 0, gap_m, MENU_MARGIN_SIDE),
+            (BarEdge::Bottom, MenuAnchor::Center) => (Anchor::BOTTOM, 0, 0, gap_m, 0),
+            (BarEdge::Bottom, MenuAnchor::Right) => (Anchor::BOTTOM | Anchor::RIGHT, 0, MENU_MARGIN_SIDE, gap_m, 0),
+            (BarEdge::Top, MenuAnchor::Left) => (Anchor::TOP | Anchor::LEFT, gap_m, 0, 0, MENU_MARGIN_SIDE),
+            (BarEdge::Top, MenuAnchor::Center) => (Anchor::TOP, gap_m, 0, 0, 0),
+            (BarEdge::Top, MenuAnchor::Right) => (Anchor::TOP | Anchor::RIGHT, gap_m, MENU_MARGIN_SIDE, 0, 0),
+            (BarEdge::Left, MenuAnchor::Left) => (Anchor::TOP | Anchor::LEFT, MENU_MARGIN_SIDE, 0, 0, gap_m),
+            (BarEdge::Left, MenuAnchor::Center) => (Anchor::LEFT, 0, 0, 0, gap_m),
+            (BarEdge::Left, MenuAnchor::Right) => (Anchor::BOTTOM | Anchor::LEFT, 0, 0, MENU_MARGIN_SIDE, gap_m),
+            (BarEdge::Right, MenuAnchor::Left) => (Anchor::TOP | Anchor::RIGHT, MENU_MARGIN_SIDE, gap_m, 0, 0),
+            (BarEdge::Right, MenuAnchor::Center) => (Anchor::RIGHT, 0, gap_m, 0, 0),
+            (BarEdge::Right, MenuAnchor::Right) => (Anchor::BOTTOM | Anchor::RIGHT, 0, gap_m, MENU_MARGIN_SIDE, 0),
+        }
+    }
+
+    fn backdrop_margins(edge: BarEdge, thick: u32) -> (i32, i32, i32, i32) {
+        let t = thick as i32;
+        match edge {
+            BarEdge::Bottom => (0, 0, t, 0),
+            BarEdge::Top => (t, 0, 0, 0),
+            BarEdge::Left => (0, 0, 0, t),
+            BarEdge::Right => (0, t, 0, 0),
+        }
+    }
+
+    fn reconfigure_all_bars(&mut self) {
+        let edge = self.menu.shell_config.bar_edge;
+        let thick = bar_thickness(edge, self.menu.shell_config.dock_size);
+        for bar in &mut self.bars {
+            Self::apply_bar_surface_config(&bar.layer, edge, thick);
+            bar.trigger = None;
+            bar.fullscreen_active = false;
+            bar.dirty = true;
+        }
+        self.sync_fullscreen_triggers();
+        if let Some(ref mut d) = self.desktop {
+            d.state.set_bar_layout(edge, thick);
+            d.dirty = true;
+        }
+        self.request_desktop_redraw();
+
+        let (bt, br, bb, bl) = Self::backdrop_margins(edge, thick);
+        for bo in &self.backdrop_overlays {
+            bo.layer.set_margin(bt, br, bb, bl);
+            bo.layer.commit();
+        }
+        if let (Some(kind), Some(ref mo)) = (self.menu.kind, self.menu_overlay.as_ref()) {
+            if kind != MenuKind::DesktopContext {
+                let (anc, mt, mr, mb, ml) = Self::menu_layer_anchor_margin(edge, thick, kind.anchor());
+                mo.layer.set_anchor(anc);
+                mo.layer.set_margin(mt, mr, mb, ml);
+                mo.layer.commit();
+            }
+        }
+        self.redraw_dirty_bars();
     }
 
     fn redraw_trigger(tr: &mut BarTriggerSurface) {
@@ -725,7 +842,9 @@ impl AppState {
             .map(|t| t.index)
             .collect();
 
-        if let Some((saved_tags, desktop_tag, _)) = self.show_desktop_tags.remove(connector) {
+        if let Some((saved_tags, desktop_tag, used_carousel_wrap, _)) =
+            self.show_desktop_tags.remove(connector)
+        {
             let still_on_desktop = cur_active.as_slice() == [desktop_tag]
                 && mon
                     .tags
@@ -737,9 +856,13 @@ impl AppState {
                 let prev_mon = prev_active_mon;
                 thread::spawn(move || {
                     mmsg_dispatch_sync(&[&format!("focusmon,{conn}")]);
-                    mmsg_dispatch_sync(&[&format!("view,{}", saved_tags[0])]);
-                    for &extra in saved_tags.iter().skip(1) {
-                        mmsg_dispatch_sync(&[&format!("toggleview,{extra}")]);
+                    if used_carousel_wrap && saved_tags.len() == 1 {
+                        mmsg_dispatch_sync(&["viewtoright,0"]);
+                    } else {
+                        mmsg_dispatch_sync(&[&format!("view,{}", saved_tags[0])]);
+                        for &extra in saved_tags.iter().skip(1) {
+                            mmsg_dispatch_sync(&[&format!("toggleview,{extra}")]);
+                        }
                     }
                     if let Some(pm) = prev_mon {
                         if pm != conn {
@@ -758,23 +881,60 @@ impl AppState {
         if !has_windows {
             return;
         }
-        let Some(empty_tag) = mon
-            .tags
-            .iter()
-            .rev()
-            .find(|t| !t.is_active && t.client_count == 0)
-            .map(|t| t.index)
-        else {
+        let min_mon_x = all_monitors.iter().map(|m| m.x).min().unwrap_or(0);
+        let is_right_mon = all_monitors.len() > 1 && mon.x > min_mon_x;
+        let cur_first = cur_active.first().copied().unwrap_or(1);
+        let max_tag = mon.tags.iter().map(|t| t.index).max().unwrap_or(9);
+
+        let target_opt = if is_right_mon {
+            mon.tags
+                .iter()
+                .find(|t| !t.is_active && t.client_count == 0 && t.index < cur_first)
+                .map(|t| (t.index, false))
+                .or_else(|| {
+                    if cur_active.as_slice() == [1]
+                        && mon
+                            .tags
+                            .iter()
+                            .find(|t| t.index == max_tag)
+                            .map_or(false, |t| !t.is_active && t.client_count == 0)
+                    {
+                        Some((max_tag, true))
+                    } else {
+                        None
+                    }
+                })
+                .or_else(|| {
+                    mon.tags
+                        .iter()
+                        .rev()
+                        .find(|t| !t.is_active && t.client_count == 0)
+                        .map(|t| (t.index, false))
+                })
+        } else {
+            mon.tags
+                .iter()
+                .rev()
+                .find(|t| !t.is_active && t.client_count == 0)
+                .map(|t| (t.index, false))
+        };
+        let Some((empty_tag, use_carousel_wrap)) = target_opt else {
             return;
         };
 
-        self.show_desktop_tags
-            .insert(connector.to_string(), (cur_active, empty_tag, Instant::now()));
+        self.show_desktop_tags.insert(
+            connector.to_string(),
+            (cur_active, empty_tag, use_carousel_wrap, Instant::now()),
+        );
         let conn = connector.to_string();
         let prev_mon = prev_active_mon;
         thread::spawn(move || {
             mmsg_dispatch_sync(&[&format!("focusmon,{conn}")]);
-            mmsg_dispatch_sync(&[&format!("view,{empty_tag}")]);
+            if use_carousel_wrap {
+                mmsg_dispatch_sync(&["viewtoleft,0"]);
+            } else {
+                mmsg_dispatch_sync(&[&format!("view,{empty_tag}")]);
+            }
             if let Some(pm) = prev_mon {
                 if pm != conn {
                     mmsg_dispatch_sync(&[&format!("focusmon,{pm}")]);
@@ -789,8 +949,13 @@ impl AppState {
         let Some(conn) = self.desktop.as_ref().map(|d| d.connector.clone()) else {
             return;
         };
-        if let Some((saved_tags, _dt, _)) = self.show_desktop_tags.remove(&conn) {
-            if let Some(&first) = saved_tags.first() {
+        if let Some((saved_tags, _dt, used_carousel_wrap, _)) =
+            self.show_desktop_tags.remove(&conn)
+        {
+            if used_carousel_wrap && saved_tags.len() == 1 {
+                mmsg_dispatch_sync(&[&format!("focusmon,{conn}")]);
+                mmsg_dispatch_sync(&["viewtoright,0"]);
+            } else if let Some(&first) = saved_tags.first() {
                 mmsg_dispatch_sync(&[&format!("focusmon,{conn}")]);
                 mmsg_dispatch_sync(&[&format!("view,{first}")]);
                 for &extra in saved_tags.iter().skip(1) {
@@ -813,8 +978,16 @@ impl AppState {
     }
 
     fn redraw_dirty_bars(&mut self) {
+        let edge = self.menu.shell_config.bar_edge;
+        let dock_size = self.menu.shell_config.dock_size;
         for bar in &mut self.bars {
-            if !bar.configured || !bar.dirty || bar.width == 0 {
+            if !bar.configured || !bar.dirty || bar.width == 0 || bar.height == 0 {
+                continue;
+            }
+            if edge.is_vertical() && bar.width >= bar.height {
+                continue;
+            }
+            if !edge.is_vertical() && bar.height >= bar.width {
                 continue;
             }
             bar.dirty = false;
@@ -836,9 +1009,12 @@ impl AppState {
             let show_desk_tag = self
                 .show_desktop_tags
                 .get(&bar.connector)
-                .map(|(_, dt, _)| *dt);
+                .map(|(_, dt, _, _)| *dt);
             let Some(rendered) = render_bar(
                 bar.width,
+                bar.height,
+                edge,
+                dock_size,
                 bar.scale,
                 &self.theme,
                 &mut self.text,
@@ -895,6 +1071,7 @@ impl AppState {
             self.menu.desktop_target_path = saved_desktop_path;
         }
         self.close_capture();
+        self.menu.media = self.status.media.clone();
         self.menu.open(kind, &self.bg_tx);
         let target_output = if kind == MenuKind::DesktopContext {
             self.desktop
@@ -926,29 +1103,30 @@ impl AppState {
                 Some("mango-menu"),
                 target_output.as_ref(),
             );
+            let edge = self.menu.shell_config.bar_edge;
+            let thick = bar_thickness(edge, self.menu.shell_config.dock_size);
             if kind == MenuKind::DesktopContext {
                 if let Some((dx, dy)) = saved_desktop_pos {
                     let (dw, dh) = self
                         .desktop
                         .as_ref()
                         .map(|d| (d.state.width as i32, d.state.height as i32))
-                        .unwrap_or((1920, 1242));
+                        .unwrap_or((1920, 1280));
                     let left = dx.clamp(8, (dw - w as i32 - 8).max(8));
                     let top = dy.clamp(8, (dh - h as i32 - 8).max(8));
                     mlayer.set_anchor(Anchor::TOP | Anchor::LEFT);
                     mlayer.set_margin(top, 0, 0, left);
                 } else {
-                    mlayer.set_anchor(Anchor::BOTTOM | Anchor::LEFT);
-                    mlayer.set_margin(0, 0, MENU_MARGIN_BOTTOM, MENU_MARGIN_SIDE);
+                    let (anc, mt, mr, mb, ml) =
+                        Self::menu_layer_anchor_margin(edge, thick, MenuAnchor::Left);
+                    mlayer.set_anchor(anc);
+                    mlayer.set_margin(mt, mr, mb, ml);
                 }
             } else {
-                let (anchor, right_m, left_m) = match kind.anchor() {
-                    MenuAnchor::Left => (Anchor::BOTTOM | Anchor::LEFT, 0, MENU_MARGIN_SIDE),
-                    MenuAnchor::Center => (Anchor::BOTTOM, 0, 0),
-                    MenuAnchor::Right => (Anchor::BOTTOM | Anchor::RIGHT, MENU_MARGIN_SIDE, 0),
-                };
-                mlayer.set_anchor(anchor);
-                mlayer.set_margin(0, right_m, MENU_MARGIN_BOTTOM, left_m);
+                let (anc, mt, mr, mb, ml) =
+                    Self::menu_layer_anchor_margin(edge, thick, kind.anchor());
+                mlayer.set_anchor(anc);
+                mlayer.set_margin(mt, mr, mb, ml);
             }
             mlayer.set_exclusive_zone(-1);
             mlayer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
@@ -968,6 +1146,9 @@ impl AppState {
 
     fn spawn_backdrops(&mut self, exclude_connector: Option<&str>) {
         self.backdrop_overlays.clear();
+        let edge = self.menu.shell_config.bar_edge;
+        let thick = bar_thickness(edge, self.menu.shell_config.dock_size);
+        let (mt, mr, mb, ml) = Self::backdrop_margins(edge, thick);
         for bar in &self.bars {
             if exclude_connector == Some(bar.connector.as_str()) {
                 continue;
@@ -984,7 +1165,7 @@ impl AppState {
                 Some(&bar.output),
             );
             blayer.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
-            blayer.set_margin(0, 0, BAR_CLICK_CLEARANCE_BOTTOM, 0);
+            blayer.set_margin(mt, mr, mb, ml);
             blayer.set_exclusive_zone(-1);
             blayer.set_keyboard_interactivity(KeyboardInteractivity::None);
             blayer.set_size(0, 0);
@@ -1300,8 +1481,13 @@ impl AppState {
             self.close_drag_ghost();
             return;
         };
-        let gx = (mx - 47.0).round().max(0.0) as i32;
-        let gy = (my - 36.0).round().max(0.0) as i32;
+        let (cw, ch) = self
+            .desktop
+            .as_ref()
+            .map(|d| d.state.cell_size())
+            .unwrap_or((94.0, 102.0));
+        let gx = (mx - cw * 0.5).round().max(0.0) as i32;
+        let gy = (my - ch * 0.35).round().max(0.0) as i32;
         if let Some(ref mut g) = self.drag_ghost {
             if g.entry_idx == idx {
                 if g.x != gx || g.y != gy {
@@ -1333,7 +1519,7 @@ impl AppState {
         );
         glayer.set_anchor(Anchor::TOP | Anchor::LEFT);
         glayer.set_margin(gy, 0, 0, gx);
-        glayer.set_size(94, 104);
+        glayer.set_size(cw.ceil() as u32, ch.ceil() as u32);
         glayer.set_exclusive_zone(-1);
         glayer.set_keyboard_interactivity(KeyboardInteractivity::None);
         glayer.commit();
@@ -1445,6 +1631,42 @@ impl AppState {
                     mo.dirty = true;
                 }
                 self.redraw_menu();
+            }
+            MenuEventResult::ApplyTheme => {
+                self.text.set_font_scale_pct(self.menu.shell_config.font_scale);
+                crate::icons::set_icon_scale_pct(self.menu.shell_config.icon_scale);
+                self.theme = load_effective_theme(&self.menu.shell_config);
+                self.mark_all_bars_dirty();
+                self.redraw_dirty_bars();
+                self.request_desktop_redraw();
+                if let Some(ref mut mo) = self.menu_overlay {
+                    mo.dirty = true;
+                }
+                self.redraw_menu();
+            }
+            MenuEventResult::ApplyBarLayout => {
+                self.reconfigure_all_bars();
+                self.request_desktop_redraw();
+                if let Some(ref mut mo) = self.menu_overlay {
+                    mo.dirty = true;
+                }
+                self.redraw_menu();
+            }
+            MenuEventResult::ApplyBlur => {
+                self.theme = load_effective_theme(&self.menu.shell_config);
+                self.mark_all_bars_dirty();
+                self.redraw_dirty_bars();
+                self.request_desktop_redraw();
+                if let Some(ref mut mo) = self.menu_overlay {
+                    mo.dirty = true;
+                }
+                self.redraw_menu();
+                let en = self.menu.shell_config.blur_enabled;
+                let str_px = self.menu.shell_config.blur_strength;
+                thread::spawn(move || apply_mango_blur_config(en, str_px));
+            }
+            MenuEventResult::MediaAction(act) => {
+                self.trigger_media_action(act);
             }
             MenuEventResult::DesktopOpen(p) => {
                 self.close_menu();
@@ -1567,7 +1789,7 @@ impl AppState {
                 self.loop_signal.stop();
             }
             "reload-theme" => {
-                self.theme = load_theme();
+                self.theme = load_effective_theme(&self.menu.shell_config);
                 self.mark_all_bars_dirty();
                 self.redraw_dirty_bars();
                 self.request_desktop_redraw();
@@ -1581,6 +1803,9 @@ impl AppState {
             "refresh" => {
                 let target = parts.get(1).copied().unwrap_or("all");
                 self.request_status_refresh(target);
+            }
+            "media" if parts.len() >= 2 => {
+                self.trigger_media_action(parts[1]);
             }
             "toggle" | "open" if parts.len() >= 2 => {
                 let Some(kind) = MenuKind::from_str(parts[1]) else {
@@ -1722,12 +1947,9 @@ impl OutputHandler for AppState {
             Some("mango-bar"),
             Some(&output),
         );
-        layer.set_anchor(Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
-        layer.set_margin(0, 0, 0, 0);
-        layer.set_size(0, BAR_HEIGHT);
-        layer.set_exclusive_zone(BAR_HEIGHT as i32);
-        layer.set_keyboard_interactivity(KeyboardInteractivity::None);
-        layer.commit();
+        let edge = self.menu.shell_config.bar_edge;
+        let thick = bar_thickness(edge, self.menu.shell_config.dock_size);
+        Self::apply_bar_surface_config(&layer, edge, thick);
 
         self.gamma.add_output(&output, qh);
 
@@ -1749,6 +1971,8 @@ impl OutputHandler for AppState {
                 dlayer.set_keyboard_interactivity(KeyboardInteractivity::OnDemand);
                 dlayer.set_size(0, 0);
                 dlayer.commit();
+                let mut dstate = DesktopState::new();
+                dstate.set_bar_layout(edge, thick);
                 self.desktop = Some(DesktopOverlay {
                     output: output.clone(),
                     connector: connector.clone(),
@@ -1757,7 +1981,7 @@ impl OutputHandler for AppState {
                     scale,
                     configured: false,
                     dirty: true,
-                    state: DesktopState::new(),
+                    state: dstate,
                     cached_canvas: None,
                     frame_pending: false,
                     frame_sent_at: None,
@@ -1771,7 +1995,7 @@ impl OutputHandler for AppState {
             layer,
             pool,
             width: 0,
-            height: BAR_HEIGHT,
+            height: thick,
             scale,
             configured: false,
             hits: Vec::new(),
@@ -1878,13 +2102,23 @@ impl LayerShellHandler for AppState {
         _serial: u32,
     ) {
         let sid = layer.wl_surface().id().protocol_id();
+        let edge = self.menu.shell_config.bar_edge;
+        let thick = bar_thickness(edge, self.menu.shell_config.dock_size);
         for bar in &mut self.bars {
             if bar.layer.wl_surface().id().protocol_id() == sid {
-                bar.width = configure.new_size.0;
+                bar.width = if configure.new_size.0 > 0 {
+                    configure.new_size.0
+                } else if edge.is_vertical() {
+                    thick
+                } else {
+                    bar.width
+                };
                 bar.height = if configure.new_size.1 > 0 {
                     configure.new_size.1
+                } else if !edge.is_vertical() {
+                    thick
                 } else {
-                    BAR_HEIGHT
+                    bar.height
                 };
                 bar.configured = true;
                 bar.dirty = true;
@@ -2324,20 +2558,14 @@ impl PointerHandler for AppState {
                             self.menu.hover_hit = None;
                             self.redraw_menu();
                         }
-                        self.menu.slider_dragging = false;
-                        self.menu.dragging_stream = None;
-                        self.menu.night_dragging = false;
+                        self.menu.stop_slider_drag();
                     }
                     self.pointer_target = None;
                 }
                 PointerEventKind::Motion { .. } => {
                     self.pointer_pos = (ev.position.0 as f32, ev.position.1 as f32);
                     match self.pointer_target {
-                        Some(PointerTarget::Menu)
-                            if self.menu.slider_dragging
-                                || self.menu.dragging_stream.is_some()
-                                || self.menu.night_dragging =>
-                        {
+                        Some(PointerTarget::Menu) if self.menu.is_dragging_slider() => {
                             let res = self.menu.apply_slider_pos(self.pointer_pos.0);
                             self.handle_menu_result(res);
                         }
@@ -2436,23 +2664,73 @@ impl PointerHandler for AppState {
                                     if let Some(hit) = bar.hits.iter().find(|h| px >= h.x && px <= h.x + h.w && py >= h.y && py <= h.y + h.h) {
                                         let act = hit.action.clone();
                                         let conn = bar.connector.clone();
+                                        let left = button == BTN_LEFT;
                                         let right = button == BTN_RIGHT;
+                                        let middle = button == BTN_MIDDLE;
                                         match act {
-                                            PillAction::Capture if !right => {
+                                            PillAction::Capture if left => {
                                                 self.open_capture(Some(&conn));
                                             }
-                                            PillAction::StopRecording if !right => {
+                                            PillAction::StopRecording if left => {
                                                 if self.menu.kind.is_some() {
                                                     self.close_menu();
                                                 }
                                                 self.stop_recording();
                                             }
+                                            PillAction::MediaPrev if left => {
+                                                if self.menu.kind.is_some() {
+                                                    self.close_menu();
+                                                }
+                                                self.trigger_media_action("prev");
+                                            }
+                                            PillAction::MediaPlayPause if left => {
+                                                if self.menu.kind.is_some() {
+                                                    self.close_menu();
+                                                }
+                                                self.trigger_media_action("play-pause");
+                                            }
+                                            PillAction::MediaPlayPause if right => {
+                                                if self.menu.kind.is_some() {
+                                                    self.close_menu();
+                                                }
+                                                self.trigger_media_action("next");
+                                            }
+                                            PillAction::MediaNext if left => {
+                                                if self.menu.kind.is_some() {
+                                                    self.close_menu();
+                                                }
+                                                self.trigger_media_action("next");
+                                            }
                                             PillAction::Dock(di) => {
                                                 if let Some(item) = bar.dock_items.get(di).cloned() {
-                                                    if right {
+                                                    if middle {
+                                                        if self.menu.kind.is_some() {
+                                                            self.close_menu();
+                                                        }
+                                                        if let Some(did) = item.desktop_id {
+                                                            if let Some(app) = self
+                                                                .menu
+                                                                .apps_cache
+                                                                .iter()
+                                                                .find(|a| {
+                                                                    a.desktop_id
+                                                                        .eq_ignore_ascii_case(&did)
+                                                                })
+                                                                .cloned()
+                                                            {
+                                                                let c_name = conn.clone();
+                                                                thread::spawn(move || {
+                                                                    mmsg_dispatch_sync(&[&format!(
+                                                                        "focusmon,{c_name}"
+                                                                    )]);
+                                                                    launch_app(&app);
+                                                                });
+                                                            }
+                                                        }
+                                                    } else if right {
                                                         self.menu.dock_target = Some(item);
                                                         self.open_menu(MenuKind::DockContext);
-                                                    } else {
+                                                    } else if left {
                                                         if self.menu.kind.is_some() {
                                                             self.close_menu();
                                                         }
@@ -2491,7 +2769,7 @@ impl PointerHandler for AppState {
                                                     }
                                                 }
                                             }
-                                            other => {
+                                            other if left || right => {
                                                 if let Some(kind_str) = handle_bar_click(&conn, &other, right) {
                                                     if let Some(k) = MenuKind::from_str(&kind_str) {
                                                         if self.menu.kind == Some(k) {
@@ -2505,16 +2783,17 @@ impl PointerHandler for AppState {
                                                         self.close_menu();
                                                     }
                                                     match other {
-                                                        PillAction::Audio if !right => {
+                                                        PillAction::Audio if left => {
                                                             self.schedule_delayed_refresh("audio");
                                                         }
-                                                        PillAction::PowerProfile if !right => {
+                                                        PillAction::PowerProfile if left => {
                                                             self.schedule_delayed_refresh("powerprofile");
                                                         }
                                                         _ => {}
                                                     }
                                                 }
                                             }
+                                            _ => {}
                                         }
                                     } else if self.menu.kind.is_some() {
                                         self.close_menu();
@@ -2529,9 +2808,13 @@ impl PointerHandler for AppState {
                 }
                 PointerEventKind::Release { button, .. } => {
                     if button == BTN_LEFT {
-                        self.menu.slider_dragging = false;
-                        self.menu.dragging_stream = None;
-                        self.menu.night_dragging = false;
+                        let was_blur_drag = self.menu.blur_dragging;
+                        self.menu.stop_slider_drag();
+                        if was_blur_drag {
+                            let en = self.menu.shell_config.blur_enabled;
+                            let str_px = self.menu.shell_config.blur_strength;
+                            thread::spawn(move || apply_mango_blur_config(en, str_px));
+                        }
                         let (px, py) = (ev.position.0 as f32, ev.position.1 as f32);
                         if matches!(self.pointer_target, Some(PointerTarget::Capture)) {
                             if let Some(ev_out) = self
@@ -2851,7 +3134,7 @@ fn handle_bg_message(msg: BgMessage, state: &mut AppState) {
     match msg {
         BgMessage::MonitorUpdate(mons) => {
             for m in mons {
-                state.show_desktop_tags.retain(|conn, (_, dt, created_at)| {
+                state.show_desktop_tags.retain(|conn, (_, dt, _, created_at)| {
                     if conn != &m.name || created_at.elapsed() < Duration::from_millis(450) {
                         return true;
                     }
@@ -2912,6 +3195,24 @@ fn handle_bg_message(msg: BgMessage, state: &mut AppState) {
             if changed {
                 state.mark_all_bars_dirty();
                 state.redraw_dirty_bars();
+            }
+        }
+        BgMessage::MediaStatus(m) => {
+            if state.status.media != m {
+                state.status.media = m.clone();
+                state.menu.media = m;
+                state.mark_all_bars_dirty();
+                state.redraw_dirty_bars();
+                if state.menu.kind == Some(MenuKind::Calendar) {
+                    state.redraw_menu();
+                }
+            }
+        }
+        BgMessage::CalendarEvents(evs) => {
+            state.menu.cal_events = evs;
+            state.menu.cal_loading = false;
+            if state.menu.kind == Some(MenuKind::Calendar) {
+                state.redraw_menu();
             }
         }
         BgMessage::ThumbLoaded(gen_id, path, thumb) => {
@@ -2990,6 +3291,10 @@ fn main() {
     init_status.dnd_enabled = is_dnd_enabled();
     init_status.night_light_enabled = night_en;
 
+    let mut text_engine = TextEngine::new();
+    text_engine.set_font_scale_pct(menu_state.shell_config.font_scale);
+    crate::icons::set_icon_scale_pct(menu_state.shell_config.icon_scale);
+
     let mut state = AppState {
         registry_state: RegistryState::new(&globals),
         seat_state: SeatState::new(&globals, &qh),
@@ -3000,8 +3305,8 @@ fn main() {
         qh,
         loop_signal: loop_signal.clone(),
         stop: Arc::clone(&stop),
-        theme: load_theme(),
-        text: TextEngine::new(),
+        theme: load_effective_theme(&menu_state.shell_config),
+        text: text_engine,
         status: init_status,
         monitors_data: initial_monitors,
         clients: initial_clients,
@@ -3104,6 +3409,7 @@ fn main() {
         }
         if tick_count % 10 == 0 {
             state.request_status_refresh("audio");
+            state.request_status_refresh("media");
             let dnd_tx = state.bg_tx.clone();
             thread::spawn(move || {
                 let _ = dnd_tx.send(BgMessage::DndStatus(is_dnd_enabled()));

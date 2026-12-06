@@ -2,16 +2,18 @@ use crate::bar::DockItem;
 use crate::icons::{draw_icon, IconResolver, UiIcon};
 use crate::render::{Canvas, TextEngine};
 use crate::system::{
-    apply_fan_mode, copy_to_clipboard, dismiss_all_mako, eval_math_expr, fuzzy_subsequence,
-    get_current_wallpaper, get_default_sink_info, get_power_profile, is_dnd_enabled, launch_app,
-    list_audio_sinks, list_audio_streams, list_mako_history, list_mango_layouts,
-    list_minimized_clients, list_wallpapers, load_desktop_apps, load_shell_config, mmsg_dispatch,
-    read_fan_state, save_shell_config, search_user_files, set_power_profile, set_stream_volume,
-    spawn_detached, toggle_dnd, toggle_stream_mute, AppEntry, AudioSink, AudioStream, ClientInfo,
-    FileHit, K12FanState, LayoutOption, NotifItem, ShellConfig, ThumbRgba, WallpaperItem,
+    apply_fan_mode, copy_to_clipboard, dismiss_all_mako, eval_math_expr,
+    fetch_and_parse_calendars, fuzzy_subsequence, get_current_wallpaper, get_default_sink_info,
+    get_power_profile, is_dnd_enabled, launch_app, list_audio_sinks, list_audio_streams,
+    list_mako_history, list_mango_layouts, list_minimized_clients, list_wallpapers,
+    load_desktop_apps, load_shell_config, mmsg_dispatch, read_clipboard_text, read_fan_state,
+    save_shell_config, search_user_files, set_power_profile, set_stream_volume,
+    set_wallpaper_theme_enabled, spawn_detached, toggle_dnd, toggle_stream_mute, AppEntry,
+    AudioSink, AudioStream, BarEdge, CalendarEvent, ClientInfo, FileHit, K12FanState,
+    LayoutOption, MediaStatus, NotifItem, ShellConfig, ThumbRgba, WallpaperItem, WidgetBgMode,
     WALLPAPER_SCRIPT,
 };
-use crate::theme::{Rgba, Theme};
+use crate::theme::{hls_to_rgba, Rgba, Theme};
 use calloop::channel::Sender;
 use chrono::{Datelike, Local, NaiveDate};
 use std::collections::{HashMap, VecDeque};
@@ -20,8 +22,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-pub const BAR_CLICK_CLEARANCE_BOTTOM: i32 = 38;
-pub const MENU_MARGIN_BOTTOM: i32 = 46;
 pub const MENU_MARGIN_SIDE: i32 = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,7 +90,7 @@ impl MenuKind {
             Self::Wallpaper => 560,
             Self::Minimized => 360,
             Self::Power => 248,
-            Self::Calendar => 348,
+            Self::Calendar => 364,
             Self::DockContext => 256,
             Self::Display => 304,
             Self::DesktopContext => 236,
@@ -127,10 +127,21 @@ pub enum MenuHitAction {
     MinimizeFocused,
     CalPrevMonth,
     CalNextMonth,
+    CalSelectDay(i32, u32, u32),
+    CalRefresh,
+    CalPasteUrl,
+    CalClearUrls,
+    MediaControl(&'static str),
     ToggleDnd,
     DismissAllNotifs,
     ToggleNightLight,
     SetNightTempPreset(u32),
+    ToggleTonalWallpaper,
+    ToggleBlur,
+    ToggleOverlayBorder,
+    SelectColorPreset(u16, u8),
+    SetWidgetBgMode(WidgetBgMode),
+    SetBarEdge(BarEdge),
     DesktopOpen,
     DesktopCopy,
     DesktopCut,
@@ -177,6 +188,10 @@ pub enum MenuEventResult {
     RefreshBar(&'static str),
     RefreshDock,
     ApplyNightLight,
+    ApplyTheme,
+    ApplyBlur,
+    ApplyBarLayout,
+    MediaAction(&'static str),
     DesktopOpen(Option<PathBuf>),
     DesktopCopy(Option<PathBuf>),
     DesktopCut(Option<PathBuf>),
@@ -193,6 +208,8 @@ pub enum BgMessage {
     MonitorUpdate(Vec<crate::system::MonitorState>),
     ClientsUpdate(Vec<ClientInfo>),
     BarStatus(String, String),
+    MediaStatus(Option<MediaStatus>),
+    CalendarEvents(Vec<CalendarEvent>),
     DndStatus(bool),
     DesktopChanged,
     ThumbLoaded(u64, String, ThumbRgba),
@@ -237,12 +254,33 @@ pub struct MenuState {
     pub dragging_stream: Option<i64>,
     pub night_slider: Option<SliderRect>,
     pub night_dragging: bool,
+    pub hue_slider: Option<SliderRect>,
+    pub hue_dragging: bool,
+    pub sat_slider: Option<SliderRect>,
+    pub sat_dragging: bool,
+    pub opacity_slider: Option<SliderRect>,
+    pub opacity_dragging: bool,
+    pub blur_slider: Option<SliderRect>,
+    pub blur_dragging: bool,
+    pub font_scale_slider: Option<SliderRect>,
+    pub font_scale_dragging: bool,
+    pub dock_size_slider: Option<SliderRect>,
+    pub dock_size_dragging: bool,
+    pub widget_opacity_slider: Option<SliderRect>,
+    pub widget_opacity_dragging: bool,
+    pub icon_scale_slider: Option<SliderRect>,
+    pub icon_scale_dragging: bool,
     pub desktop_target_path: Option<PathBuf>,
 
     pub power_profile: String,
 
     pub cal_year: i32,
     pub cal_month: u32,
+    pub cal_selected_date: NaiveDate,
+    pub cal_events: Vec<CalendarEvent>,
+    pub cal_loading: bool,
+    pub cal_status_msg: Option<String>,
+    pub media: Option<MediaStatus>,
     pub notifs: Vec<NotifItem>,
     pub dnd_enabled: bool,
 
@@ -287,10 +325,31 @@ impl MenuState {
             dragging_stream: None,
             night_slider: None,
             night_dragging: false,
+            hue_slider: None,
+            hue_dragging: false,
+            sat_slider: None,
+            sat_dragging: false,
+            opacity_slider: None,
+            opacity_dragging: false,
+            blur_slider: None,
+            blur_dragging: false,
+            font_scale_slider: None,
+            font_scale_dragging: false,
+            dock_size_slider: None,
+            dock_size_dragging: false,
+            widget_opacity_slider: None,
+            widget_opacity_dragging: false,
+            icon_scale_slider: None,
+            icon_scale_dragging: false,
             desktop_target_path: None,
             power_profile: "balanced".to_string(),
             cal_year: now.year(),
             cal_month: now.month(),
+            cal_selected_date: now.date_naive(),
+            cal_events: Vec::new(),
+            cal_loading: false,
+            cal_status_msg: None,
+            media: None,
             notifs: Vec::new(),
             dnd_enabled: false,
             hits: Vec::new(),
@@ -313,7 +372,7 @@ impl MenuState {
         self.stream_sliders.clear();
         self.dragging_stream = None;
         self.night_slider = None;
-        self.night_dragging = false;
+        self.stop_slider_drag();
 
         match kind {
             MenuKind::Apps => {
@@ -328,8 +387,23 @@ impl MenuState {
                 let now = Local::now();
                 self.cal_year = now.year();
                 self.cal_month = now.month();
+                self.cal_selected_date = now.date_naive();
+                self.cal_status_msg = None;
+                self.shell_config = load_shell_config();
                 self.dnd_enabled = is_dnd_enabled();
                 self.notifs = list_mako_history();
+                let urls = self.shell_config.calendar_ics_urls.clone();
+                if !urls.is_empty() {
+                    self.cal_loading = self.cal_events.is_empty();
+                    let tx = bg_tx.clone();
+                    thread::spawn(move || {
+                        let evs = fetch_and_parse_calendars(&urls, false);
+                        let _ = tx.send(BgMessage::CalendarEvents(evs));
+                    });
+                } else {
+                    self.cal_events.clear();
+                    self.cal_loading = false;
+                }
             }
             MenuKind::PowerProfile => {
                 self.power_profile = get_power_profile();
@@ -370,12 +444,38 @@ impl MenuState {
         }
     }
 
-    pub fn close(&mut self) {
-        self.kind = None;
-        self.hover_hit = None;
+    pub fn is_dragging_slider(&self) -> bool {
+        self.slider_dragging
+            || self.dragging_stream.is_some()
+            || self.night_dragging
+            || self.hue_dragging
+            || self.sat_dragging
+            || self.opacity_dragging
+            || self.blur_dragging
+            || self.font_scale_dragging
+            || self.dock_size_dragging
+            || self.widget_opacity_dragging
+            || self.icon_scale_dragging
+    }
+
+    pub fn stop_slider_drag(&mut self) {
         self.slider_dragging = false;
         self.dragging_stream = None;
         self.night_dragging = false;
+        self.hue_dragging = false;
+        self.sat_dragging = false;
+        self.opacity_dragging = false;
+        self.blur_dragging = false;
+        self.font_scale_dragging = false;
+        self.dock_size_dragging = false;
+        self.widget_opacity_dragging = false;
+        self.icon_scale_dragging = false;
+    }
+
+    pub fn close(&mut self) {
+        self.kind = None;
+        self.hover_hit = None;
+        self.stop_slider_drag();
         self.dock_target = None;
         self.desktop_target_path = None;
         if let Some(cancel) = self.thumb_cancel.take() {
@@ -512,6 +612,14 @@ impl MenuState {
         self.slider_rect = None;
         self.stream_sliders.clear();
         self.night_slider = None;
+        self.hue_slider = None;
+        self.sat_slider = None;
+        self.opacity_slider = None;
+        self.blur_slider = None;
+        self.font_scale_slider = None;
+        self.dock_size_slider = None;
+        self.widget_opacity_slider = None;
+        self.icon_scale_slider = None;
 
         // First compute exact height + layout before creating the canvas
         match kind {
@@ -535,9 +643,12 @@ impl MenuState {
         w: f32,
         h: f32,
         theme: &Theme,
+        show_border: bool,
     ) {
         canvas.fill_rounded_rect(0.0, 0.0, w, h, 12.0, theme.bg);
-        canvas.stroke_rounded_rect(0.0, 0.0, w, h, 12.0, 1.0, theme.border);
+        if show_border {
+            canvas.stroke_rounded_rect(0.5, 0.5, w - 1.0, h - 1.0, 11.5, 1.0, theme.border);
+        }
     }
 
     fn draw_search_box(
@@ -644,7 +755,7 @@ impl MenuState {
         }
 
         let mut canvas = Canvas::new(w as u32, total_h, scale)?;
-        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme);
+        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme, self.shell_config.overlay_border);
         self.draw_search_box(&mut canvas, text, pad_x, pad_y, w - 2.0 * pad_x, "Apps, Rechnen (=), Dateien…", theme);
 
         let icon_target_px = (20 * scale.max(1)) as u32;
@@ -838,7 +949,7 @@ impl MenuState {
         self.scroll_y = self.scroll_y.clamp(0.0, self.max_scroll);
 
         let mut canvas = Canvas::new(w as u32, total_h, scale)?;
-        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme);
+        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme, self.shell_config.overlay_border);
 
         let item_w = w - 2.0 * pad_x - if self.max_scroll > 0.0 { 8.0 } else { 0.0 };
         let mut view = Canvas::new(w as u32, view_h.ceil() as u32, scale)?;
@@ -895,7 +1006,7 @@ impl MenuState {
         }
 
         let mut canvas = Canvas::new(w as u32, total_h, scale)?;
-        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme);
+        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme, self.shell_config.overlay_border);
         if !header.is_empty() {
             canvas.draw_text_left(text, header, pad_x + 8.0, pad_y + 10.0, 11.0, theme.fg_muted, None);
         }
@@ -1013,7 +1124,7 @@ impl MenuState {
         self.max_scroll = 0.0;
 
         let mut canvas = Canvas::new(w as u32, total_h, scale)?;
-        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme);
+        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme, self.shell_config.overlay_border);
 
         canvas.draw_text_left(text, "Anzeige & Nachtlicht", pad_x + 4.0, pad_y + 10.0, 11.0, theme.fg_muted, None);
 
@@ -1125,20 +1236,43 @@ impl MenuState {
         let pad_y = 12.0f32;
         let nav_h = 28.0f32;
         let wd_h = 22.0f32;
-        let cell_h = 24.0f32;
+        let cell_h = 28.0f32;
         let grid_h = 6.0 * cell_h;
-        let notif_hdr_h = 30.0f32;
+
+        let today = Local::now().date_naive();
+        let day_events: Vec<CalendarEvent> = self
+            .cal_events
+            .iter()
+            .filter(|ev| ev.date == self.cal_selected_date)
+            .cloned()
+            .collect();
+        let has_ics = !self.shell_config.calendar_ics_urls.is_empty();
+        let shown_events = day_events.len().min(5);
+        let ev_hdr_h = 28.0f32;
+        let ev_row_h = 28.0f32;
+        let ev_gap = 4.0f32;
+        let ev_body_h = if !has_ics {
+            if self.cal_status_msg.is_some() { 52.0 } else { 34.0 }
+        } else if shown_events == 0 {
+            28.0
+        } else {
+            (shown_events as f32) * (ev_row_h + ev_gap) - ev_gap
+        };
+        let ev_block_h = 8.0 + ev_hdr_h + ev_body_h + 6.0;
+
+        let media_block_h = if self.media.is_some() { 46.0 } else { 0.0 };
+
+        let notif_hdr_h = 28.0f32;
         let row_h = 38.0f32;
         let row_gap = 4.0f32;
         let step = row_h + row_gap;
-
         let notif_content_h = if self.notifs.is_empty() {
-            34.0
+            32.0
         } else {
             (self.notifs.len() as f32) * step - row_gap
         };
-        let notif_view_h = notif_content_h.min(4.0 * step - row_gap).max(34.0);
-        let view_top = pad_y + nav_h + 6.0 + wd_h + grid_h + 14.0 + notif_hdr_h;
+        let notif_view_h = notif_content_h.min(3.0 * step - row_gap).max(32.0);
+        let view_top = pad_y + nav_h + 6.0 + wd_h + grid_h + ev_block_h + media_block_h + 8.0 + notif_hdr_h;
         let total_h = (view_top + notif_view_h + pad_y).ceil() as u32;
 
         self.card_height = total_h;
@@ -1148,7 +1282,7 @@ impl MenuState {
         self.scroll_y = self.scroll_y.clamp(0.0, self.max_scroll);
 
         let mut canvas = Canvas::new(w as u32, total_h, scale)?;
-        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme);
+        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme, self.shell_config.overlay_border);
 
         let month_name = match self.cal_month {
             1 => "Januar",
@@ -1216,13 +1350,12 @@ impl MenuState {
                 wd,
                 pad_x + (i as f32 + 0.5) * col_w,
                 wy + wd_h * 0.5,
-                11.0,
+                11.5,
                 theme.fg_muted,
                 None,
             );
         }
 
-        let today = Local::now().date_naive();
         let first_day = NaiveDate::from_ymd_opt(self.cal_year, self.cal_month, 1).unwrap_or(today);
         let offset = first_day.weekday().num_days_from_monday() as i64;
         let start_date = first_day - chrono::Duration::days(offset);
@@ -1231,44 +1364,277 @@ impl MenuState {
             let d = start_date + chrono::Duration::days(idx);
             let row = (idx / 7) as f32;
             let col = (idx % 7) as f32;
-            let cx = pad_x + (col + 0.5) * col_w;
-            let cy = gy + (row + 0.5) * cell_h;
+            let cell_x = pad_x + col * col_w;
+            let cell_y = gy + row * cell_h;
+            let cx = cell_x + col_w * 0.5;
+            let cy = cell_y + cell_h * 0.5 - 1.5;
             let is_today = d == today;
+            let is_sel = d == self.cal_selected_date;
             let in_month = d.month() == self.cal_month && d.year() == self.cal_year;
+            let has_ev = self.cal_events.iter().any(|ev| ev.date == d);
+            let hidx = self.hits.len();
+            let hovered = self.hover_hit == Some(hidx);
+
             if is_today {
-                canvas.fill_rounded_rect(cx - 12.0, cy - 10.0, 24.0, 20.0, 7.0, theme.active_bg);
+                canvas.fill_rounded_rect(cx - 13.0, cy - 10.0, 26.0, 20.0, 7.0, theme.active_bg);
+            } else if is_sel {
+                canvas.fill_rounded_rect(cx - 13.0, cy - 10.0, 26.0, 20.0, 7.0, theme.elevated);
+                canvas.stroke_rounded_rect(cx - 13.0, cy - 10.0, 26.0, 20.0, 7.0, 1.0, theme.border_focus);
+            } else if hovered {
+                canvas.fill_rounded_rect(cx - 13.0, cy - 10.0, 26.0, 20.0, 7.0, theme.hover_btn);
             }
+
             let tcol = if is_today {
                 theme.fg_dark
-            } else if in_month {
+            } else if in_month || is_sel {
                 theme.fg_main
             } else {
                 theme.fg_muted
             };
-            canvas.draw_text_center(text, &d.day().to_string(), cx, cy, 11.5, tcol, None);
+            canvas.draw_text_center(text, &d.day().to_string(), cx, cy, 12.0, tcol, None);
+            if has_ev {
+                let dcol = if is_today {
+                    theme.fg_dark
+                } else {
+                    theme.active_bg
+                };
+                canvas.fill_circle(cx, cell_y + cell_h - 3.5, 1.7, dcol);
+            }
+            self.hits.push(MenuHit {
+                x: cell_x,
+                y: cell_y,
+                w: col_w,
+                h: cell_h,
+                list_idx: None,
+                action: MenuHitAction::CalSelectDay(d.year(), d.month(), d.day()),
+            });
         }
 
-        // Notifications header + DND toggle + Clear
-        let sep_y = gy + grid_h + 6.0;
-        canvas.fill_rect(pad_x, sep_y, grid_w, 1.0, theme.sep);
-        let nh_y = sep_y + 8.0;
-        canvas.draw_text_left(text, "Benachrichtigungen", pad_x + 2.0, nh_y + 13.0, 11.5, theme.fg_muted, None);
+        // --- Events section for selected day (Google Calendar .ics) ---
+        let mut cur_y = gy + grid_h + 4.0;
+        canvas.fill_rect(pad_x, cur_y, grid_w, 1.0, theme.sep);
+        cur_y += 7.0;
+        let date_hdr = if self.cal_selected_date == today {
+            format!("Termine · Heute ({:02}.{:02}.)", today.day(), today.month())
+        } else {
+            format!(
+                "Termine · {:02}.{:02}.{}",
+                self.cal_selected_date.day(),
+                self.cal_selected_date.month(),
+                self.cal_selected_date.year()
+            )
+        };
+        canvas.draw_text_left(text, &date_hdr, pad_x + 2.0, cur_y + 12.0, 12.0, theme.fg_muted, None);
+        if has_ics {
+            let mut bx = w - pad_x;
+            for (lbl, act, ic_opt) in [
+                ("", MenuHitAction::CalClearUrls, Some(UiIcon::Close)),
+                ("", MenuHitAction::CalRefresh, Some(UiIcon::Refresh)),
+                ("+", MenuHitAction::CalPasteUrl, None),
+            ] {
+                let bw = 22.0f32;
+                bx -= bw;
+                let hidx = self.hits.len();
+                let hov = self.hover_hit == Some(hidx);
+                canvas.fill_rounded_rect(
+                    bx,
+                    cur_y + 1.0,
+                    bw,
+                    22.0,
+                    6.0,
+                    if hov { theme.elevated } else { theme.popover },
+                );
+                if let Some(ico) = ic_opt {
+                    draw_icon(&mut canvas, ico, bx + bw * 0.5, cur_y + 12.0, 11.5, theme.fg_soft);
+                } else {
+                    canvas.draw_text_center(text, lbl, bx + bw * 0.5, cur_y + 12.0, 13.0, theme.fg_soft, None);
+                }
+                self.hits.push(MenuHit {
+                    x: bx,
+                    y: cur_y + 1.0,
+                    w: bw,
+                    h: 22.0,
+                    list_idx: None,
+                    action: act,
+                });
+                bx -= 4.0;
+            }
+        }
+        cur_y += ev_hdr_h;
 
-        let clr_w = 54.0f32;
+        if !has_ics {
+            let cfg_idx = self.hits.len();
+            let hov = self.hover_hit == Some(cfg_idx);
+            canvas.fill_rounded_rect(
+                pad_x,
+                cur_y,
+                grid_w,
+                34.0,
+                8.0,
+                if hov { theme.hover_btn } else { theme.popover },
+            );
+            canvas.draw_text_left(
+                text,
+                "Google Kalender (.ics)",
+                pad_x + 10.0,
+                cur_y + 17.0,
+                12.0,
+                theme.fg_soft,
+                Some(grid_w - 145.0),
+            );
+            canvas.draw_text_right(
+                text,
+                "Aus Zwischenablage",
+                w - pad_x - 10.0,
+                cur_y + 17.0,
+                11.5,
+                theme.active_bg,
+            );
+            self.hits.push(MenuHit {
+                x: pad_x,
+                y: cur_y,
+                w: grid_w,
+                h: 34.0,
+                list_idx: None,
+                action: MenuHitAction::CalPasteUrl,
+            });
+            cur_y += 34.0;
+            if let Some(ref msg) = self.cal_status_msg {
+                canvas.draw_text_center(
+                    text,
+                    msg,
+                    w * 0.5,
+                    cur_y + 10.0,
+                    11.5,
+                    theme.alert_fg,
+                    Some(grid_w - 8.0),
+                );
+                cur_y += 18.0;
+            }
+        } else if shown_events == 0 {
+            let empty_txt = if self.cal_loading {
+                "Lade Google Kalender…"
+            } else {
+                "Keine Termine an diesem Tag"
+            };
+            canvas.draw_text_center(text, empty_txt, w * 0.5, cur_y + 14.0, 12.0, theme.fg_muted, None);
+            cur_y += 28.0;
+        } else {
+            for (ei, ev) in day_events.iter().take(shown_events).enumerate() {
+                let ry = cur_y + (ei as f32) * (ev_row_h + ev_gap);
+                canvas.fill_rounded_rect(pad_x, ry, grid_w, ev_row_h, 8.0, theme.popover);
+                let time_lbl = if ev.all_day {
+                    "Ganztägig".to_string()
+                } else {
+                    match (&ev.start_hhmm, &ev.end_hhmm) {
+                        (Some(s), Some(e)) if e != s => format!("{s}–{e}"),
+                        (Some(s), _) => s.clone(),
+                        _ => "—".to_string(),
+                    }
+                };
+                canvas.draw_text_left(
+                    text,
+                    &time_lbl,
+                    pad_x + 10.0,
+                    ry + ev_row_h * 0.5,
+                    11.5,
+                    if ev.all_day { theme.active_bg } else { theme.fg_muted },
+                    None,
+                );
+                let title_x = pad_x + 92.0;
+                canvas.draw_text_left(
+                    text,
+                    &ev.title,
+                    title_x,
+                    ry + ev_row_h * 0.5,
+                    12.5,
+                    theme.fg_main,
+                    Some(w - pad_x - title_x - 10.0),
+                );
+            }
+            cur_y += ev_body_h;
+        }
+        cur_y += 6.0;
+
+        // --- Compact Now-Playing Media Card when active ---
+        if let Some(ref media) = self.media {
+            canvas.fill_rect(pad_x, cur_y, grid_w, 1.0, theme.sep);
+            let my = cur_y + 6.0;
+            let mh = 34.0f32;
+            canvas.fill_rounded_rect(pad_x, my, grid_w, mh, 8.0, theme.dialog);
+            let track_lbl = if !media.artist.is_empty() && !media.title.is_empty() {
+                format!("{} — {}", media.artist, media.title)
+            } else if !media.title.is_empty() {
+                media.title.clone()
+            } else {
+                media.artist.clone()
+            };
+            let btns_w = 3.0 * 24.0 + 4.0;
+            canvas.draw_text_left(
+                text,
+                &track_lbl,
+                pad_x + 10.0,
+                my + mh * 0.5,
+                12.5,
+                if media.playing { theme.fg_main } else { theme.fg_soft },
+                Some(grid_w - btns_w - 22.0),
+            );
+            let mut bx = w - pad_x - 6.0 - btns_w;
+            for (ico, act) in [
+                (UiIcon::MediaPrev, "prev"),
+                (if media.playing { UiIcon::MediaPause } else { UiIcon::MediaPlay }, "play-pause"),
+                (UiIcon::MediaNext, "next"),
+            ] {
+                let hidx = self.hits.len();
+                let hov = self.hover_hit == Some(hidx);
+                if hov {
+                    canvas.fill_rounded_rect(bx, my + 5.0, 24.0, 24.0, 6.0, theme.elevated);
+                }
+                draw_icon(
+                    &mut canvas,
+                    ico,
+                    bx + 12.0,
+                    my + mh * 0.5,
+                    13.0,
+                    if hov || (act == "play-pause" && media.playing) {
+                        theme.fg_main
+                    } else {
+                        theme.fg_soft
+                    },
+                );
+                self.hits.push(MenuHit {
+                    x: bx,
+                    y: my + 5.0,
+                    w: 24.0,
+                    h: 24.0,
+                    list_idx: None,
+                    action: MenuHitAction::MediaControl(act),
+                });
+                bx += 26.0;
+            }
+            cur_y += media_block_h;
+        }
+
+        // --- Notifications header + DND toggle + Clear ---
+        canvas.fill_rect(pad_x, cur_y, grid_w, 1.0, theme.sep);
+        let nh_y = cur_y + 6.0;
+        canvas.draw_text_left(text, "Benachrichtigungen", pad_x + 2.0, nh_y + 12.0, 12.0, theme.fg_muted, None);
+
+        let clr_w = 56.0f32;
         let clr_x = w - pad_x - clr_w;
         let clr_idx = self.hits.len();
         canvas.fill_rounded_rect(
             clr_x,
-            nh_y + 2.0,
+            nh_y + 1.0,
             clr_w,
             22.0,
             6.0,
             if self.hover_hit == Some(clr_idx) { theme.elevated } else { theme.popover },
         );
-        canvas.draw_text_center(text, "Leeren", clr_x + clr_w * 0.5, nh_y + 13.0, 11.0, theme.fg_soft, None);
+        canvas.draw_text_center(text, "Leeren", clr_x + clr_w * 0.5, nh_y + 12.0, 11.5, theme.fg_soft, None);
         self.hits.push(MenuHit {
             x: clr_x,
-            y: nh_y + 2.0,
+            y: nh_y + 1.0,
             w: clr_w,
             h: 22.0,
             list_idx: None,
@@ -1286,19 +1652,19 @@ impl MenuState {
             theme.popover
         };
         let dnd_fg = if self.dnd_enabled { theme.alert_fg } else { theme.fg_soft };
-        canvas.fill_rounded_rect(dnd_x, nh_y + 2.0, dnd_w, 22.0, 6.0, dnd_bg);
+        canvas.fill_rounded_rect(dnd_x, nh_y + 1.0, dnd_w, 22.0, 6.0, dnd_bg);
         draw_icon(
             &mut canvas,
             if self.dnd_enabled { UiIcon::BellOff } else { UiIcon::Bell },
             dnd_x + 12.0,
-            nh_y + 13.0,
+            nh_y + 12.0,
             11.5,
             dnd_fg,
         );
-        canvas.draw_text_left(text, "Ruhe", dnd_x + 23.0, nh_y + 13.0, 11.0, dnd_fg, None);
+        canvas.draw_text_left(text, "Ruhe", dnd_x + 23.0, nh_y + 12.0, 11.5, dnd_fg, None);
         self.hits.push(MenuHit {
             x: dnd_x,
-            y: nh_y + 2.0,
+            y: nh_y + 1.0,
             w: dnd_w,
             h: 22.0,
             list_idx: None,
@@ -1330,8 +1696,8 @@ impl MenuState {
                 }
                 view.fill_rounded_rect(pad_x, ry, item_w, row_h, 8.0, theme.popover);
                 let app_lbl = if n.app_name.is_empty() { "System" } else { &n.app_name };
-                view.draw_text_left(text, app_lbl, pad_x + 10.0, ry + 12.0, 11.0, theme.fg_muted, Some(item_w - 20.0));
-                view.draw_text_left(text, &n.summary, pad_x + 10.0, ry + 26.5, 12.0, theme.fg_soft, Some(item_w - 20.0));
+                view.draw_text_left(text, app_lbl, pad_x + 10.0, ry + 11.5, 11.5, theme.fg_muted, Some(item_w - 20.0));
+                view.draw_text_left(text, &n.summary, pad_x + 10.0, ry + 26.5, 12.5, theme.fg_soft, Some(item_w - 20.0));
             }
         }
         canvas.blit_canvas(0.0, view_top, &view);
@@ -1381,7 +1747,7 @@ impl MenuState {
             self.card_height = total_h;
             self.max_scroll = 0.0;
             let mut canvas = Canvas::new(w as u32, total_h, scale)?;
-            Self::draw_card_frame(&mut canvas, w, total_h as f32, theme);
+            Self::draw_card_frame(&mut canvas, w, total_h as f32, theme, self.shell_config.overlay_border);
             canvas.draw_text_left(text, &hdr, pad_x + 8.0, pad_y + 10.0, 11.0, theme.fg_muted, None);
             canvas.draw_text_left(text, "Keine minimierten Fenster", pad_x + 8.0, pad_y + hdr_h + 8.0, 11.0, theme.fg_dim, None);
 
@@ -1416,7 +1782,7 @@ impl MenuState {
         self.scroll_y = self.scroll_y.clamp(0.0, self.max_scroll);
 
         let mut canvas = Canvas::new(w as u32, total_h, scale)?;
-        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme);
+        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme, self.shell_config.overlay_border);
         canvas.draw_text_left(text, &hdr, pad_x + 8.0, pad_y + 10.0, 11.0, theme.fg_muted, None);
 
         let icon_target_px = (18 * scale.max(1)) as u32;
@@ -1527,7 +1893,7 @@ impl MenuState {
         self.scroll_y = self.scroll_y.clamp(0.0, self.max_scroll);
 
         let mut canvas = Canvas::new(w as u32, total_h, scale)?;
-        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme);
+        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme, self.shell_config.overlay_border);
 
         // Top volume row
         let mute_x = pad_x + 4.0;
@@ -1688,7 +2054,7 @@ impl MenuState {
         self.max_scroll = 0.0;
 
         let mut canvas = Canvas::new(w as u32, total_h, scale)?;
-        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme);
+        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme, self.shell_config.overlay_border);
 
         // Header
         draw_icon(&mut canvas, UiIcon::Fan, pad_x + 14.0, pad_y + 12.0, 14.0, theme.fg_main);
@@ -1796,6 +2162,8 @@ impl MenuState {
         let pad_x = 12.0f32;
         let pad_y = 12.0f32;
         let hdr_h = 32.0f32;
+        let panel_h = 270.0f32;
+        let panel_gap = 8.0f32;
         let search_h = 36.0f32;
         let search_gap = 10.0f32;
 
@@ -1813,8 +2181,8 @@ impl MenuState {
         } else {
             (rows_cnt as f32) * step - row_gap
         };
-        let view_top = pad_y + hdr_h + search_h + search_gap;
-        let view_h = content_h.min(3.0 * cell_h + 2.0 * row_gap).max(80.0);
+        let view_top = pad_y + hdr_h + panel_h + panel_gap + search_h + search_gap;
+        let view_h = content_h.min(2.0 * cell_h + row_gap).max(80.0);
         let total_h = (view_top + view_h + pad_y).ceil() as u32;
 
         self.card_height = total_h;
@@ -1829,13 +2197,13 @@ impl MenuState {
         }
 
         let mut canvas = Canvas::new(w as u32, total_h, scale)?;
-        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme);
+        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme, self.shell_config.overlay_border);
 
-        let hdr_txt = format!("Wallpaper  ·  {}", self.wallpapers.len());
-        canvas.draw_text_left(text, &hdr_txt, pad_x + 4.0, pad_y + 13.0, 11.0, theme.fg_muted, None);
+        let hdr_txt = format!("Wallpaper & Design  ·  {}", self.wallpapers.len());
+        canvas.draw_text_left(text, &hdr_txt, pad_x + 4.0, pad_y + 13.0, 12.0, theme.fg_muted, None);
 
         // Random button
-        let rbtn_w = 94.0f32;
+        let rbtn_w = 96.0f32;
         let rbtn_h = 26.0f32;
         let rbtn_x = w - pad_x - rbtn_w;
         let rbtn_y = pad_y;
@@ -1870,11 +2238,410 @@ impl MenuState {
             action: MenuHitAction::RandomWallpaper,
         });
 
+        // --- Design Controls Panel (consistent typography across all controls) ---
+        let panel_y = pad_y + hdr_h;
+        let panel_w = w - 2.0 * pad_x;
+        canvas.fill_rounded_rect(pad_x, panel_y, panel_w, panel_h, 10.0, theme.dialog);
+        if self.shell_config.overlay_border || self.shell_config.widget_opacity >= 10 {
+            canvas.stroke_rounded_rect(pad_x, panel_y, panel_w, panel_h, 10.0, 1.0, theme.border);
+        }
+
+        let in_x = pad_x + 10.0;
+        let in_w = panel_w - 20.0;
+
+        // Row 1: Three toggles (Tonal from Wallpaper + Blur + Overlay Border)
+        let tog_y = panel_y + 8.0;
+        let tog_h = 28.0f32;
+        let tog_gap = 6.0f32;
+        let tog_w = ((in_w - 2.0 * tog_gap) / 3.0).floor();
+        let tonal_on = self.shell_config.tonal_from_wallpaper;
+        let blur_on = self.shell_config.blur_enabled;
+        let border_on = self.shell_config.overlay_border;
+        for (ti, (label, badge, active, act)) in [
+            (
+                "Tonal",
+                if tonal_on { "Wallp." } else { "Eigene" },
+                tonal_on,
+                MenuHitAction::ToggleTonalWallpaper,
+            ),
+            (
+                "Blur",
+                if blur_on { "Ein" } else { "Aus" },
+                blur_on,
+                MenuHitAction::ToggleBlur,
+            ),
+            (
+                "Rahmen",
+                if border_on { "Ein" } else { "Aus" },
+                border_on,
+                MenuHitAction::ToggleOverlayBorder,
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let bx = in_x + (ti as f32) * (tog_w + tog_gap);
+            let hidx = self.hits.len();
+            let hov = self.hover_hit == Some(hidx);
+            let bg = if active {
+                theme.elevated
+            } else if hov {
+                theme.hover_btn
+            } else {
+                theme.popover
+            };
+            canvas.fill_rounded_rect(bx, tog_y, tog_w, tog_h, 7.0, bg);
+            canvas.stroke_rounded_rect(
+                bx,
+                tog_y,
+                tog_w,
+                tog_h,
+                7.0,
+                1.0,
+                if active { theme.border_focus } else { theme.border_strong },
+            );
+            canvas.draw_text_left(
+                text,
+                label,
+                bx + 8.0,
+                tog_y + tog_h * 0.5,
+                12.0,
+                theme.fg_main,
+                None,
+            );
+            canvas.draw_text_right(
+                text,
+                badge,
+                bx + tog_w - 8.0,
+                tog_y + tog_h * 0.5,
+                11.0,
+                if active { theme.active_bg } else { theme.fg_muted },
+            );
+            self.hits.push(MenuHit {
+                x: bx,
+                y: tog_y,
+                w: tog_w,
+                h: tog_h,
+                list_idx: None,
+                action: act,
+            });
+        }
+
+        // Row 2: 8 Color Swatches + Rainbow Hue Picker
+        let row2_y = panel_y + 44.0;
+        let row2_cy = row2_y + 12.0;
+        let presets: [(u16, u8, Rgba); 8] = [
+            (0, 0, Rgba::new(0x70, 0x70, 0x70, 255)),
+            (212, 70, hls_to_rgba(212.0, 0.56, 0.72, 255)),
+            (238, 68, hls_to_rgba(238.0, 0.58, 0.70, 255)),
+            (275, 65, hls_to_rgba(275.0, 0.58, 0.68, 255)),
+            (338, 65, hls_to_rgba(338.0, 0.58, 0.70, 255)),
+            (32, 75, hls_to_rgba(32.0, 0.56, 0.76, 255)),
+            (152, 62, hls_to_rgba(152.0, 0.50, 0.64, 255)),
+            (184, 68, hls_to_rgba(184.0, 0.50, 0.68, 255)),
+        ];
+        for (si, (ph, ps, col)) in presets.iter().enumerate() {
+            let sx = in_x + 9.0 + (si as f32) * 21.0;
+            let hidx = self.hits.len();
+            let hov = self.hover_hit == Some(hidx);
+            let sel = !tonal_on
+                && self.shell_config.custom_sat == *ps
+                && (*ps == 0 || self.shell_config.custom_hue == *ph);
+            if sel || hov {
+                let rcol = if sel { theme.active_bg } else { theme.fg_muted };
+                canvas.fill_circle(sx, row2_cy, 8.8, rcol);
+                canvas.fill_circle(sx, row2_cy, 7.2, theme.dialog);
+            }
+            canvas.fill_circle(sx, row2_cy, 5.8, *col);
+            self.hits.push(MenuHit {
+                x: sx - 10.0,
+                y: row2_y,
+                w: 20.0,
+                h: 24.0,
+                list_idx: None,
+                action: MenuHitAction::SelectColorPreset(*ph, *ps),
+            });
+        }
+
+        let hue_x = in_x + 8.0 * 21.0 + 10.0;
+        let hue_w = (in_x + in_w) - hue_x - 4.0;
+        let segs = 48usize;
+        let seg_w = hue_w / (segs as f32);
+        for si in 0..segs {
+            let deg = (si as f32 / segs as f32) * 360.0;
+            let col = hls_to_rgba(deg, 0.55, 0.78, 255);
+            canvas.fill_rect(hue_x + (si as f32) * seg_w, row2_cy - 3.5, seg_w + 0.6, 7.0, col);
+        }
+        canvas.stroke_rounded_rect(hue_x, row2_cy - 3.5, hue_w, 7.0, 3.5, 1.0, theme.border_strong);
+        let h_frac = (self.shell_config.custom_hue.min(360) as f32) / 360.0;
+        let h_kx = hue_x + h_frac * hue_w;
+        let h_kcol = hls_to_rgba(
+            self.shell_config.custom_hue as f32,
+            0.58,
+            (self.shell_config.custom_sat as f32 / 100.0).clamp(0.15, 0.90),
+            255,
+        );
+        canvas.fill_circle(h_kx, row2_cy, 7.0, theme.fg_main);
+        canvas.fill_circle(h_kx, row2_cy, 5.0, h_kcol);
+        self.hue_slider = Some(SliderRect {
+            x: hue_x - 6.0,
+            y: row2_y,
+            w: hue_w + 12.0,
+            h: 24.0,
+        });
+
+        let half_w = ((in_w - 14.0) * 0.5).floor();
+        let col2_x = in_x + half_w + 14.0;
+
+        // Row 3: Two side-by-side sliders: Farbintensität (left) + Blur-Stärke (right)
+        let row3_y = panel_y + 74.0;
+        let sat_pct = self.shell_config.custom_sat.min(100);
+        canvas.draw_text_left(
+            text,
+            "Farbintensität",
+            in_x + 2.0,
+            row3_y + 8.0,
+            12.0,
+            if tonal_on { theme.fg_muted } else { theme.fg_soft },
+            None,
+        );
+        canvas.draw_text_right(
+            text,
+            &format!("{sat_pct}%"),
+            in_x + half_w - 2.0,
+            row3_y + 8.0,
+            12.0,
+            theme.fg_soft,
+        );
+        let sat_x = in_x + 4.0;
+        let sat_w = half_w - 8.0;
+        let sat_cy = row3_y + 25.0;
+        canvas.fill_rounded_rect(sat_x, sat_cy - 2.2, sat_w, 4.4, 2.2, theme.trough);
+        let sat_frac = (sat_pct as f32) / 100.0;
+        canvas.fill_rounded_rect(
+            sat_x,
+            sat_cy - 2.2,
+            (sat_w * sat_frac).max(4.4),
+            4.4,
+            2.2,
+            if tonal_on { theme.scrollbar_hover } else { theme.scale_highlight },
+        );
+        canvas.fill_circle(sat_x + sat_w * sat_frac, sat_cy, 6.0, theme.fg_main);
+        self.sat_slider = Some(SliderRect {
+            x: sat_x - 6.0,
+            y: row3_y + 14.0,
+            w: sat_w + 12.0,
+            h: 22.0,
+        });
+
+        let bl_str = self.shell_config.blur_strength.clamp(1, 15);
+        canvas.draw_text_left(
+            text,
+            "Blur-Stärke",
+            col2_x + 2.0,
+            row3_y + 8.0,
+            12.0,
+            if blur_on { theme.fg_soft } else { theme.fg_muted },
+            None,
+        );
+        canvas.draw_text_right(
+            text,
+            &if blur_on { format!("{bl_str} px") } else { "Aus".to_string() },
+            col2_x + half_w - 2.0,
+            row3_y + 8.0,
+            12.0,
+            if blur_on { theme.fg_main } else { theme.fg_muted },
+        );
+        let bl_x = col2_x + 4.0;
+        let bl_w = half_w - 8.0;
+        let bl_cy = row3_y + 25.0;
+        canvas.fill_rounded_rect(bl_x, bl_cy - 2.2, bl_w, 4.4, 2.2, theme.trough);
+        let bl_frac = ((bl_str - 1) as f32 / 14.0).clamp(0.0, 1.0);
+        canvas.fill_rounded_rect(
+            bl_x,
+            bl_cy - 2.2,
+            (bl_w * bl_frac).max(4.4),
+            4.4,
+            2.2,
+            if blur_on { theme.scale_highlight } else { theme.scrollbar_hover },
+        );
+        canvas.fill_circle(bl_x + bl_w * bl_frac, bl_cy, 6.0, theme.fg_main);
+        self.blur_slider = Some(SliderRect {
+            x: bl_x - 6.0,
+            y: row3_y + 14.0,
+            w: bl_w + 12.0,
+            h: 22.0,
+        });
+
+        // Row 4: Two side-by-side sliders: Hintergrund-Deckkraft (left) + Widget-Deckkraft (right)
+        let row4_y = panel_y + 114.0;
+        let op_pct = self.shell_config.bar_opacity.min(100);
+        canvas.draw_text_left(text, "Hintergrund", in_x + 2.0, row4_y + 8.0, 12.0, theme.fg_soft, None);
+        canvas.draw_text_right(text, &format!("{op_pct}%"), in_x + half_w - 2.0, row4_y + 8.0, 12.0, theme.fg_main);
+        let op_x = in_x + 4.0;
+        let op_w = half_w - 8.0;
+        let op_cy = row4_y + 25.0;
+        canvas.fill_rounded_rect(op_x, op_cy - 2.2, op_w, 4.4, 2.2, theme.trough);
+        let op_frac = (op_pct as f32 / 100.0).clamp(0.0, 1.0);
+        canvas.fill_rounded_rect(op_x, op_cy - 2.2, (op_w * op_frac).max(4.4), 4.4, 2.2, theme.scale_highlight);
+        canvas.fill_circle(op_x + op_w * op_frac, op_cy, 6.0, theme.fg_main);
+        self.opacity_slider = Some(SliderRect {
+            x: op_x - 6.0,
+            y: row4_y + 14.0,
+            w: op_w + 12.0,
+            h: 22.0,
+        });
+
+        let wop_pct = self.shell_config.widget_opacity.min(100);
+        canvas.draw_text_left(text, "Widget-Deckkraft", col2_x + 2.0, row4_y + 8.0, 12.0, theme.fg_soft, None);
+        canvas.draw_text_right(text, &format!("{wop_pct}%"), col2_x + half_w - 2.0, row4_y + 8.0, 12.0, theme.fg_main);
+        let wop_x = col2_x + 4.0;
+        let wop_w = half_w - 8.0;
+        let wop_cy = row4_y + 25.0;
+        canvas.fill_rounded_rect(wop_x, wop_cy - 2.2, wop_w, 4.4, 2.2, theme.trough);
+        let wop_frac = (wop_pct as f32 / 100.0).clamp(0.0, 1.0);
+        canvas.fill_rounded_rect(wop_x, wop_cy - 2.2, (wop_w * wop_frac).max(4.4), 4.4, 2.2, theme.scale_highlight);
+        canvas.fill_circle(wop_x + wop_w * wop_frac, wop_cy, 6.0, theme.fg_main);
+        self.widget_opacity_slider = Some(SliderRect {
+            x: wop_x - 6.0,
+            y: row4_y + 14.0,
+            w: wop_w + 12.0,
+            h: 22.0,
+        });
+
+        // Row 5: Two side-by-side sliders: Schriftgröße (left) + Symbolgröße (right)
+        let row5_y = panel_y + 154.0;
+        let fs_pct = self.shell_config.font_scale.clamp(85, 130);
+        canvas.draw_text_left(text, "Schriftgröße", in_x + 2.0, row5_y + 8.0, 12.0, theme.fg_soft, None);
+        canvas.draw_text_right(text, &format!("{fs_pct}%"), in_x + half_w - 2.0, row5_y + 8.0, 12.0, theme.fg_main);
+        let fs_x = in_x + 4.0;
+        let fs_w = half_w - 8.0;
+        let fs_cy = row5_y + 25.0;
+        canvas.fill_rounded_rect(fs_x, fs_cy - 2.2, fs_w, 4.4, 2.2, theme.trough);
+        let fs_frac = ((fs_pct - 85) as f32 / 45.0).clamp(0.0, 1.0);
+        canvas.fill_rounded_rect(fs_x, fs_cy - 2.2, (fs_w * fs_frac).max(4.4), 4.4, 2.2, theme.scale_highlight);
+        canvas.fill_circle(fs_x + fs_w * fs_frac, fs_cy, 6.0, theme.fg_main);
+        self.font_scale_slider = Some(SliderRect {
+            x: fs_x - 6.0,
+            y: row5_y + 14.0,
+            w: fs_w + 12.0,
+            h: 22.0,
+        });
+
+        let is_pct = self.shell_config.icon_scale.clamp(75, 135);
+        canvas.draw_text_left(text, "Symbolgröße", col2_x + 2.0, row5_y + 8.0, 12.0, theme.fg_soft, None);
+        canvas.draw_text_right(text, &format!("{is_pct}%"), col2_x + half_w - 2.0, row5_y + 8.0, 12.0, theme.fg_main);
+        let is_x = col2_x + 4.0;
+        let is_w = half_w - 8.0;
+        let is_cy = row5_y + 25.0;
+        canvas.fill_rounded_rect(is_x, is_cy - 2.2, is_w, 4.4, 2.2, theme.trough);
+        let is_frac = ((is_pct - 75) as f32 / 60.0).clamp(0.0, 1.0);
+        canvas.fill_rounded_rect(is_x, is_cy - 2.2, (is_w * is_frac).max(4.4), 4.4, 2.2, theme.scale_highlight);
+        canvas.fill_circle(is_x + is_w * is_frac, is_cy, 6.0, theme.fg_main);
+        self.icon_scale_slider = Some(SliderRect {
+            x: is_x - 6.0,
+            y: row5_y + 14.0,
+            w: is_w + 12.0,
+            h: 22.0,
+        });
+
+        // Row 6: Dock-Größe (left) + Widget-Ton (right)
+        let row6_y = panel_y + 194.0;
+        let dk_sz = self.shell_config.dock_size.clamp(20, 36);
+        canvas.draw_text_left(text, "Dock-Größe", in_x + 2.0, row6_y + 8.0, 12.0, theme.fg_soft, None);
+        canvas.draw_text_right(text, &format!("{dk_sz} px"), in_x + half_w - 2.0, row6_y + 8.0, 12.0, theme.fg_main);
+        let dk_x = in_x + 4.0;
+        let dk_w = half_w - 8.0;
+        let dk_cy = row6_y + 25.0;
+        canvas.fill_rounded_rect(dk_x, dk_cy - 2.2, dk_w, 4.4, 2.2, theme.trough);
+        let dk_frac = ((dk_sz - 20) as f32 / 16.0).clamp(0.0, 1.0);
+        canvas.fill_rounded_rect(dk_x, dk_cy - 2.2, (dk_w * dk_frac).max(4.4), 4.4, 2.2, theme.scale_highlight);
+        canvas.fill_circle(dk_x + dk_w * dk_frac, dk_cy, 6.0, theme.fg_main);
+        self.dock_size_slider = Some(SliderRect {
+            x: dk_x - 6.0,
+            y: row6_y + 14.0,
+            w: dk_w + 12.0,
+            h: 22.0,
+        });
+
+        canvas.draw_text_left(text, "Widget-Ton", col2_x + 2.0, row6_y + 6.0, 12.0, theme.fg_soft, None);
+        let wmodes = [
+            ("Tief", WidgetBgMode::Dark),
+            ("Std", WidgetBgMode::Default),
+            ("Klar", WidgetBgMode::Bright),
+        ];
+        let wchip_gap = 5.0f32;
+        let wchip_w = ((half_w - 2.0 * wchip_gap) / 3.0).floor();
+        let wchip_h = 22.0f32;
+        let wchip_y = row6_y + 15.0;
+        for (wi, (lbl, mode_val)) in wmodes.iter().enumerate() {
+            let bx = col2_x + (wi as f32) * (wchip_w + wchip_gap);
+            let hidx = self.hits.len();
+            let hov = self.hover_hit == Some(hidx);
+            let act = self.shell_config.widget_bg_mode == *mode_val;
+            let cbg = if act {
+                theme.active_bg
+            } else if hov {
+                theme.hover_btn
+            } else {
+                theme.popover
+            };
+            let cfg = if act { theme.fg_dark } else { theme.fg_soft };
+            canvas.fill_rounded_rect(bx, wchip_y, wchip_w, wchip_h, 6.0, cbg);
+            canvas.draw_text_center(text, lbl, bx + wchip_w * 0.5, wchip_y + wchip_h * 0.5, 11.0, cfg, None);
+            self.hits.push(MenuHit {
+                x: bx,
+                y: wchip_y,
+                w: wchip_w,
+                h: wchip_h,
+                list_idx: None,
+                action: MenuHitAction::SetWidgetBgMode(*mode_val),
+            });
+        }
+
+        // Row 7: Bar / Dock Position (Unten, Oben, Links, Rechts)
+        let row7_y = panel_y + 236.0;
+        canvas.draw_text_left(text, "Position", in_x + 2.0, row7_y + 13.0, 12.0, theme.fg_soft, None);
+        let edges = [
+            ("Unten", BarEdge::Bottom),
+            ("Oben", BarEdge::Top),
+            ("Links", BarEdge::Left),
+            ("Rechts", BarEdge::Right),
+        ];
+        let chips_x = in_x + 76.0;
+        let chip_gap = 6.0f32;
+        let chip_w = (((in_x + in_w) - chips_x - 3.0 * chip_gap) / 4.0).floor();
+        let chip_h = 26.0f32;
+        for (ei, (lbl, edge_val)) in edges.iter().enumerate() {
+            let bx = chips_x + (ei as f32) * (chip_w + chip_gap);
+            let hidx = self.hits.len();
+            let hov = self.hover_hit == Some(hidx);
+            let act = self.shell_config.bar_edge == *edge_val;
+            let cbg = if act {
+                theme.active_bg
+            } else if hov {
+                theme.hover_btn
+            } else {
+                theme.popover
+            };
+            let cfg = if act { theme.fg_dark } else { theme.fg_soft };
+            canvas.fill_rounded_rect(bx, row7_y, chip_w, chip_h, 7.0, cbg);
+            canvas.draw_text_center(text, lbl, bx + chip_w * 0.5, row7_y + chip_h * 0.5, 11.5, cfg, None);
+            self.hits.push(MenuHit {
+                x: bx,
+                y: row7_y,
+                w: chip_w,
+                h: chip_h,
+                list_idx: None,
+                action: MenuHitAction::SetBarEdge(*edge_val),
+            });
+        }
+
         self.draw_search_box(
             &mut canvas,
             text,
             pad_x,
-            pad_y + hdr_h,
+            panel_y + panel_h + panel_gap,
             w - 2.0 * pad_x,
             "Wallpaper suchen…",
             theme,
@@ -2104,6 +2871,28 @@ impl MenuState {
                     return self.apply_slider_pos(x);
                 }
             }
+            let mut slider_hit = false;
+            for (rect_opt, flag) in [
+                (self.hue_slider, &mut self.hue_dragging),
+                (self.sat_slider, &mut self.sat_dragging),
+                (self.opacity_slider, &mut self.opacity_dragging),
+                (self.widget_opacity_slider, &mut self.widget_opacity_dragging),
+                (self.blur_slider, &mut self.blur_dragging),
+                (self.font_scale_slider, &mut self.font_scale_dragging),
+                (self.icon_scale_slider, &mut self.icon_scale_dragging),
+                (self.dock_size_slider, &mut self.dock_size_dragging),
+            ] {
+                if let Some(sl) = rect_opt {
+                    if x >= sl.x && x <= sl.x + sl.w && y >= sl.y && y <= sl.y + sl.h {
+                        *flag = true;
+                        slider_hit = true;
+                        break;
+                    }
+                }
+            }
+            if slider_hit {
+                return self.apply_slider_pos(x);
+            }
             for &(sid, sl) in &self.stream_sliders {
                 if x >= sl.x && x <= sl.x + sl.w && y >= sl.y && y <= sl.y + sl.h {
                     self.dragging_stream = Some(sid);
@@ -2131,6 +2920,140 @@ impl MenuState {
     }
 
     pub fn apply_slider_pos(&mut self, x: f32) -> MenuEventResult {
+        if self.hue_dragging {
+            if let Some(hsl) = self.hue_slider {
+                let real_x = hsl.x + 6.0;
+                let real_w = (hsl.w - 12.0).max(1.0);
+                let frac = ((x - real_x) / real_w).clamp(0.0, 1.0);
+                let h = (frac * 360.0).round() as u16;
+                let was_tonal = self.shell_config.tonal_from_wallpaper;
+                if was_tonal || self.shell_config.custom_hue != h {
+                    self.shell_config.custom_hue = h;
+                    if self.shell_config.custom_sat < 10 {
+                        self.shell_config.custom_sat = 65;
+                    }
+                    if was_tonal {
+                        self.shell_config.tonal_from_wallpaper = false;
+                        set_wallpaper_theme_enabled(false, &self.current_wp);
+                    }
+                    save_shell_config(&self.shell_config);
+                    return MenuEventResult::ApplyTheme;
+                }
+            }
+            return MenuEventResult::None;
+        }
+        if self.sat_dragging {
+            if let Some(ssl) = self.sat_slider {
+                let real_x = ssl.x + 6.0;
+                let real_w = (ssl.w - 12.0).max(1.0);
+                let frac = ((x - real_x) / real_w).clamp(0.0, 1.0);
+                let s = (frac * 100.0).round() as u8;
+                let was_tonal = self.shell_config.tonal_from_wallpaper;
+                if was_tonal || self.shell_config.custom_sat != s {
+                    self.shell_config.custom_sat = s;
+                    if was_tonal {
+                        self.shell_config.tonal_from_wallpaper = false;
+                        set_wallpaper_theme_enabled(false, &self.current_wp);
+                    }
+                    save_shell_config(&self.shell_config);
+                    return MenuEventResult::ApplyTheme;
+                }
+            }
+            return MenuEventResult::None;
+        }
+        if self.opacity_dragging {
+            if let Some(osl) = self.opacity_slider {
+                let real_x = osl.x + 6.0;
+                let real_w = (osl.w - 12.0).max(1.0);
+                let frac = ((x - real_x) / real_w).clamp(0.0, 1.0);
+                let op = (frac * 100.0).round() as u8;
+                if self.shell_config.bar_opacity != op {
+                    self.shell_config.bar_opacity = op;
+                    save_shell_config(&self.shell_config);
+                    return MenuEventResult::ApplyTheme;
+                }
+            }
+            return MenuEventResult::None;
+        }
+        if self.widget_opacity_dragging {
+            if let Some(wosl) = self.widget_opacity_slider {
+                let real_x = wosl.x + 6.0;
+                let real_w = (wosl.w - 12.0).max(1.0);
+                let frac = ((x - real_x) / real_w).clamp(0.0, 1.0);
+                let wop = (frac * 100.0).round() as u8;
+                if self.shell_config.widget_opacity != wop {
+                    self.shell_config.widget_opacity = wop;
+                    save_shell_config(&self.shell_config);
+                    return MenuEventResult::ApplyTheme;
+                }
+            }
+            return MenuEventResult::None;
+        }
+        if self.icon_scale_dragging {
+            if let Some(isl) = self.icon_scale_slider {
+                let real_x = isl.x + 6.0;
+                let real_w = (isl.w - 12.0).max(1.0);
+                let frac = ((x - real_x) / real_w).clamp(0.0, 1.0);
+                let is = (75.0 + frac * 60.0).round() as u8;
+                let stepped = ((is + 2) / 5) * 5;
+                let is_clamped = stepped.clamp(75, 135);
+                if self.shell_config.icon_scale != is_clamped {
+                    self.shell_config.icon_scale = is_clamped;
+                    save_shell_config(&self.shell_config);
+                    return MenuEventResult::ApplyTheme;
+                }
+            }
+            return MenuEventResult::None;
+        }
+        if self.font_scale_dragging {
+            if let Some(fsl) = self.font_scale_slider {
+                let real_x = fsl.x + 6.0;
+                let real_w = (fsl.w - 12.0).max(1.0);
+                let frac = ((x - real_x) / real_w).clamp(0.0, 1.0);
+                let fs = (85.0 + frac * 45.0).round() as u8;
+                let stepped = ((fs + 2) / 5) * 5;
+                let fs_clamped = stepped.clamp(85, 130);
+                if self.shell_config.font_scale != fs_clamped {
+                    self.shell_config.font_scale = fs_clamped;
+                    save_shell_config(&self.shell_config);
+                    return MenuEventResult::ApplyTheme;
+                }
+            }
+            return MenuEventResult::None;
+        }
+        if self.dock_size_dragging {
+            if let Some(dsl) = self.dock_size_slider {
+                let real_x = dsl.x + 6.0;
+                let real_w = (dsl.w - 12.0).max(1.0);
+                let frac = ((x - real_x) / real_w).clamp(0.0, 1.0);
+                let dk = (20.0 + frac * 16.0).round() as u8;
+                if self.shell_config.dock_size != dk {
+                    self.shell_config.dock_size = dk;
+                    save_shell_config(&self.shell_config);
+                    return MenuEventResult::ApplyBarLayout;
+                }
+            }
+            return MenuEventResult::None;
+        }
+        if self.blur_dragging {
+            if let Some(bsl) = self.blur_slider {
+                let real_x = bsl.x + 6.0;
+                let real_w = (bsl.w - 12.0).max(1.0);
+                let frac = ((x - real_x) / real_w).clamp(0.0, 1.0);
+                let str_px = (1.0 + frac * 14.0).round() as u8;
+                let was_off = !self.shell_config.blur_enabled;
+                if was_off || self.shell_config.blur_strength != str_px {
+                    self.shell_config.blur_strength = str_px;
+                    self.shell_config.blur_enabled = true;
+                    if was_off && self.shell_config.bar_opacity >= 96 {
+                        self.shell_config.bar_opacity = 82;
+                    }
+                    save_shell_config(&self.shell_config);
+                    return MenuEventResult::ApplyTheme;
+                }
+            }
+            return MenuEventResult::None;
+        }
         if self.night_dragging {
             if let Some(nsl) = self.night_slider {
                 let real_x = nsl.x + 6.0;
@@ -2295,6 +3218,51 @@ impl MenuState {
                 });
                 MenuEventResult::Redraw
             }
+            MenuHitAction::ToggleTonalWallpaper => {
+                let next = !self.shell_config.tonal_from_wallpaper;
+                self.shell_config.tonal_from_wallpaper = next;
+                save_shell_config(&self.shell_config);
+                set_wallpaper_theme_enabled(next, &self.current_wp);
+                MenuEventResult::ApplyTheme
+            }
+            MenuHitAction::ToggleBlur => {
+                let next = !self.shell_config.blur_enabled;
+                self.shell_config.blur_enabled = next;
+                if next && self.shell_config.bar_opacity >= 96 {
+                    self.shell_config.bar_opacity = 82;
+                }
+                save_shell_config(&self.shell_config);
+                MenuEventResult::ApplyBlur
+            }
+            MenuHitAction::ToggleOverlayBorder => {
+                self.shell_config.overlay_border = !self.shell_config.overlay_border;
+                save_shell_config(&self.shell_config);
+                MenuEventResult::ApplyTheme
+            }
+            MenuHitAction::SetWidgetBgMode(mode) => {
+                if self.shell_config.widget_bg_mode != mode {
+                    self.shell_config.widget_bg_mode = mode;
+                    save_shell_config(&self.shell_config);
+                    return MenuEventResult::ApplyTheme;
+                }
+                MenuEventResult::None
+            }
+            MenuHitAction::SelectColorPreset(hue, sat) => {
+                self.shell_config.tonal_from_wallpaper = false;
+                self.shell_config.custom_hue = hue;
+                self.shell_config.custom_sat = sat;
+                save_shell_config(&self.shell_config);
+                set_wallpaper_theme_enabled(false, &self.current_wp);
+                MenuEventResult::ApplyTheme
+            }
+            MenuHitAction::SetBarEdge(edge) => {
+                if self.shell_config.bar_edge != edge {
+                    self.shell_config.bar_edge = edge;
+                    save_shell_config(&self.shell_config);
+                    return MenuEventResult::ApplyBarLayout;
+                }
+                MenuEventResult::None
+            }
             MenuHitAction::ApplyWallpaper(path) => {
                 self.current_wp = path.clone();
                 spawn_detached(WALLPAPER_SCRIPT, &["set", &path]);
@@ -2390,6 +3358,62 @@ impl MenuState {
                 }
                 MenuEventResult::Redraw
             }
+            MenuHitAction::CalSelectDay(y, m, d) => {
+                if let Some(nd) = NaiveDate::from_ymd_opt(y, m, d) {
+                    self.cal_selected_date = nd;
+                    self.cal_year = y;
+                    self.cal_month = m;
+                }
+                MenuEventResult::Redraw
+            }
+            MenuHitAction::CalRefresh => {
+                self.shell_config = load_shell_config();
+                let urls = self.shell_config.calendar_ics_urls.clone();
+                if !urls.is_empty() {
+                    self.cal_loading = true;
+                    let tx = bg_tx.clone();
+                    thread::spawn(move || {
+                        let evs = fetch_and_parse_calendars(&urls, true);
+                        let _ = tx.send(BgMessage::CalendarEvents(evs));
+                    });
+                }
+                MenuEventResult::Redraw
+            }
+            MenuHitAction::CalPasteUrl => {
+                let Some(clip) = read_clipboard_text() else {
+                    self.cal_status_msg = Some("Zwischenablage ist leer — erst .ics-Link kopieren".into());
+                    return MenuEventResult::Redraw;
+                };
+                let valid = clip.starts_with("https://")
+                    || clip.starts_with("http://")
+                    || clip.ends_with(".ics");
+                if !valid {
+                    self.cal_status_msg = Some("Kein gültiger http(s)://- oder .ics-Link".into());
+                    return MenuEventResult::Redraw;
+                }
+                if !self.shell_config.calendar_ics_urls.iter().any(|u| u == &clip) {
+                    self.shell_config.calendar_ics_urls.push(clip);
+                    save_shell_config(&self.shell_config);
+                }
+                self.cal_status_msg = None;
+                self.cal_loading = true;
+                let urls = self.shell_config.calendar_ics_urls.clone();
+                let tx = bg_tx.clone();
+                thread::spawn(move || {
+                    let evs = fetch_and_parse_calendars(&urls, true);
+                    let _ = tx.send(BgMessage::CalendarEvents(evs));
+                });
+                MenuEventResult::Redraw
+            }
+            MenuHitAction::CalClearUrls => {
+                self.shell_config.calendar_ics_urls.clear();
+                self.cal_events.clear();
+                self.cal_status_msg = None;
+                self.cal_loading = false;
+                save_shell_config(&self.shell_config);
+                MenuEventResult::Redraw
+            }
+            MenuHitAction::MediaControl(act) => MenuEventResult::MediaAction(act),
             MenuHitAction::ToggleDnd => {
                 toggle_dnd();
                 self.dnd_enabled = is_dnd_enabled();

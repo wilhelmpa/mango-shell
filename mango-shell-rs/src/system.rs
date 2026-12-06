@@ -1,4 +1,4 @@
-use chrono::{Datelike, Local};
+use chrono::{Datelike, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc, Weekday};
 use image::imageops::FilterType;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -860,6 +860,82 @@ fn default_night_temp() -> u32 {
     4500
 }
 
+fn default_custom_hue() -> u16 {
+    210
+}
+
+fn default_custom_sat() -> u8 {
+    65
+}
+
+fn default_bar_opacity() -> u8 {
+    100
+}
+
+fn default_blur_strength() -> u8 {
+    6
+}
+
+fn default_font_scale() -> u8 {
+    100
+}
+
+fn default_dock_size() -> u8 {
+    25
+}
+
+fn default_widget_opacity() -> u8 {
+    100
+}
+
+fn default_icon_scale() -> u8 {
+    100
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WidgetBgMode {
+    Dark,
+    Default,
+    Bright,
+}
+
+impl Default for WidgetBgMode {
+    fn default() -> Self {
+        Self::Default
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BarEdge {
+    Bottom,
+    Top,
+    Left,
+    Right,
+}
+
+impl Default for BarEdge {
+    fn default() -> Self {
+        Self::Bottom
+    }
+}
+
+impl BarEdge {
+    pub fn is_vertical(self) -> bool {
+        matches!(self, Self::Left | Self::Right)
+    }
+}
+
+pub fn bar_thickness(edge: BarEdge, dock_size: u8) -> u32 {
+    let base = (dock_size.clamp(20, 36) as u32) + 13;
+    if edge.is_vertical() {
+        base.max(44)
+    } else {
+        base
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ShellConfig {
     #[serde(default)]
@@ -870,6 +946,34 @@ pub struct ShellConfig {
     pub night_light_enabled: bool,
     #[serde(default = "default_night_temp")]
     pub night_light_temp: u32,
+    #[serde(default = "default_true")]
+    pub tonal_from_wallpaper: bool,
+    #[serde(default = "default_custom_hue")]
+    pub custom_hue: u16,
+    #[serde(default = "default_custom_sat")]
+    pub custom_sat: u8,
+    #[serde(default = "default_bar_opacity")]
+    pub bar_opacity: u8,
+    #[serde(default)]
+    pub blur_enabled: bool,
+    #[serde(default = "default_blur_strength")]
+    pub blur_strength: u8,
+    #[serde(default = "default_font_scale")]
+    pub font_scale: u8,
+    #[serde(default = "default_dock_size")]
+    pub dock_size: u8,
+    #[serde(default)]
+    pub bar_edge: BarEdge,
+    #[serde(default)]
+    pub calendar_ics_urls: Vec<String>,
+    #[serde(default)]
+    pub overlay_border: bool,
+    #[serde(default = "default_widget_opacity")]
+    pub widget_opacity: u8,
+    #[serde(default)]
+    pub widget_bg_mode: WidgetBgMode,
+    #[serde(default = "default_icon_scale")]
+    pub icon_scale: u8,
 }
 
 impl Default for ShellConfig {
@@ -879,7 +983,91 @@ impl Default for ShellConfig {
             dock_workspace_isolated: true,
             night_light_enabled: false,
             night_light_temp: 4500,
+            tonal_from_wallpaper: true,
+            custom_hue: 210,
+            custom_sat: 65,
+            bar_opacity: 100,
+            blur_enabled: false,
+            blur_strength: 6,
+            font_scale: 100,
+            dock_size: 25,
+            bar_edge: BarEdge::Bottom,
+            calendar_ics_urls: Vec::new(),
+            overlay_border: false,
+            widget_opacity: 100,
+            widget_bg_mode: WidgetBgMode::Default,
+            icon_scale: 100,
         }
+    }
+}
+
+pub fn read_clipboard_text() -> Option<String> {
+    let raw = run_capture("wl-paste", &["--no-newline"])
+        .or_else(|| run_capture("wl-paste", &[]))?;
+    let t = raw.trim().to_string();
+    if t.is_empty() {
+        None
+    } else {
+        Some(t)
+    }
+}
+
+pub fn set_wallpaper_theme_enabled(enabled: bool, current_wp: &str) {
+    let flag = home_dir().join(".config/mango/disable-wallpaper-theme");
+    if enabled {
+        let _ = fs::remove_file(&flag);
+        if !current_wp.is_empty() && Path::new(current_wp).is_file() {
+            spawn_detached(
+                "/home/wilhelmpa/.config/mango/scripts/wallpaper-theme.py",
+                &["apply", current_wp],
+            );
+        }
+    } else {
+        let _ = fs::write(&flag, "disabled\n");
+    }
+}
+
+pub fn apply_mango_blur_config(enabled: bool, strength: u8) {
+    let cfg_path = home_dir().join(".config/mango/config.conf");
+    let Ok(raw) = fs::read_to_string(&cfg_path) else {
+        return;
+    };
+    let radius = strength.clamp(1, 15);
+    let passes = match radius {
+        1..=3 => 1,
+        4..=8 => 2,
+        9..=12 => 3,
+        _ => 4,
+    };
+    let b_val = if enabled { "1" } else { "0" };
+    let no_blur = if enabled { "no_blur:0" } else { "no_blur:1" };
+    let other_no_blur = if enabled { "no_blur:1" } else { "no_blur:0" };
+
+    let mut out = String::with_capacity(raw.len() + 32);
+    for line in raw.lines() {
+        let t = line.trim();
+        if t.starts_with("blur=") {
+            out.push_str(&format!("blur={b_val}\n"));
+        } else if t.starts_with("blur_layer=") {
+            out.push_str(&format!("blur_layer={b_val}\n"));
+        } else if t.starts_with("blur_params_radius") {
+            out.push_str(&format!("blur_params_radius = {radius}\n"));
+        } else if t.starts_with("blur_params_num_passes") {
+            out.push_str(&format!("blur_params_num_passes = {passes}\n"));
+        } else if (t.contains("layer_name:^mango-bar$") || t.contains("layer_name:^mango-menu$"))
+            && t.contains("no_blur:")
+        {
+            out.push_str(&line.replace(other_no_blur, no_blur));
+            out.push('\n');
+        } else {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    let tmp = cfg_path.with_extension("conf.tmp");
+    if fs::write(&tmp, out).is_ok() {
+        let _ = fs::rename(&tmp, &cfg_path);
+        mmsg_dispatch_sync(&["reload_config"]);
     }
 }
 
@@ -1306,4 +1494,549 @@ fn collect_files_shallow(
             break;
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MediaStatus {
+    pub bus_name: String,
+    pub playing: bool,
+    pub title: String,
+    pub artist: String,
+}
+
+fn list_mpris_players() -> Vec<String> {
+    let Some(raw) = run_capture("busctl", &["--user", "--no-pager", "--no-legend", "list"]) else {
+        return Vec::new();
+    };
+    let mut players = Vec::new();
+    for line in raw.lines() {
+        if let Some(name) = line.split_whitespace().next() {
+            if name.starts_with("org.mpris.MediaPlayer2.") {
+                players.push(name.to_string());
+            }
+        }
+    }
+    players
+}
+
+fn mpris_playback_status(bus: &str) -> String {
+    let Some(raw) = run_capture(
+        "busctl",
+        &[
+            "--user",
+            "--json=short",
+            "get-property",
+            bus,
+            "/org/mpris/MediaPlayer2",
+            "org.mpris.MediaPlayer2.Player",
+            "PlaybackStatus",
+        ],
+    ) else {
+        return String::new();
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return String::new();
+    };
+    val.get("data")
+        .and_then(|d| d.as_str())
+        .unwrap_or("")
+        .to_string()
+}
+
+pub fn read_media_status() -> Option<MediaStatus> {
+    let players = list_mpris_players();
+    if players.is_empty() {
+        return None;
+    }
+
+    let mut paused_bus: Option<String> = None;
+    let mut chosen: Option<(String, bool)> = None;
+    for bus in players {
+        let st = mpris_playback_status(&bus);
+        if st == "Playing" {
+            chosen = Some((bus, true));
+            break;
+        } else if st == "Paused" && paused_bus.is_none() {
+            paused_bus = Some(bus);
+        }
+    }
+    if chosen.is_none() {
+        if let Some(b) = paused_bus {
+            chosen = Some((b, false));
+        }
+    }
+    let (bus_name, playing) = chosen?;
+
+    let mut title = String::new();
+    let mut artist = String::new();
+    if let Some(raw_meta) = run_capture(
+        "busctl",
+        &[
+            "--user",
+            "--json=short",
+            "get-property",
+            &bus_name,
+            "/org/mpris/MediaPlayer2",
+            "org.mpris.MediaPlayer2.Player",
+            "Metadata",
+        ],
+    ) {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw_meta) {
+            if let Some(map) = val.get("data").and_then(|d| d.as_object()) {
+                if let Some(t) = map
+                    .get("xesam:title")
+                    .and_then(|x| x.get("data"))
+                    .and_then(|s| s.as_str())
+                {
+                    title = t.trim().to_string();
+                }
+                if let Some(arr) = map
+                    .get("xesam:artist")
+                    .and_then(|x| x.get("data"))
+                    .and_then(|a| a.as_array())
+                {
+                    if let Some(a0) = arr.first().and_then(|s| s.as_str()) {
+                        artist = a0.trim().to_string();
+                    }
+                }
+            }
+        }
+    }
+
+    if title.is_empty() && artist.is_empty() {
+        if !playing {
+            return None;
+        }
+        let short = bus_name
+            .trim_start_matches("org.mpris.MediaPlayer2.")
+            .split('.')
+            .next()
+            .unwrap_or("Media")
+            .to_string();
+        title = short;
+    }
+
+    Some(MediaStatus {
+        bus_name,
+        playing,
+        title,
+        artist,
+    })
+}
+
+pub fn control_media(preferred_bus: Option<&str>, action: &str) {
+    let method = match action {
+        "play-pause" | "toggle" => "PlayPause",
+        "play" => "Play",
+        "pause" => "Pause",
+        "next" => "Next",
+        "prev" | "previous" => "Previous",
+        "stop" => "Stop",
+        _ => return,
+    };
+
+    let players = list_mpris_players();
+    if players.is_empty() {
+        return;
+    }
+
+    let target = if let Some(pref) = preferred_bus {
+        if players.iter().any(|p| p == pref) {
+            Some(pref.to_string())
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+    .or_else(|| {
+        let mut paused = None;
+        for b in &players {
+            let st = mpris_playback_status(b);
+            if st == "Playing" {
+                return Some(b.clone());
+            } else if st == "Paused" && paused.is_none() {
+                paused = Some(b.clone());
+            }
+        }
+        paused
+    })
+    .or_else(|| {
+        players
+            .iter()
+            .find(|b| {
+                let low = b.to_ascii_lowercase();
+                !low.contains("brave") && !low.contains("chromium") && !low.contains("firefox")
+            })
+            .cloned()
+    })
+    .or_else(|| players.into_iter().next());
+
+    if let Some(bus) = target {
+        let _ = run_capture(
+            "busctl",
+            &[
+                "--user",
+                "call",
+                &bus,
+                "/org/mpris/MediaPlayer2",
+                "org.mpris.MediaPlayer2.Player",
+                method,
+            ],
+        );
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct CalendarEvent {
+    pub date: NaiveDate,
+    pub start_hhmm: Option<String>,
+    pub end_hhmm: Option<String>,
+    pub title: String,
+    pub all_day: bool,
+}
+
+fn unfold_ics_lines(raw: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for line in raw.replace("\r\n", "\n").lines() {
+        if let Some(rest) = line.strip_prefix(' ').or_else(|| line.strip_prefix('\t')) {
+            if let Some(last) = out.last_mut() {
+                last.push_str(rest);
+                continue;
+            }
+        }
+        out.push(line.to_string());
+    }
+    out
+}
+
+fn unescape_ics_text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                Some('n') | Some('N') => out.push(' '),
+                Some(other) => out.push(other),
+                None => {}
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out.trim().to_string()
+}
+
+fn parse_ics_dt(val: &str) -> Option<(NaiveDate, Option<NaiveTime>, bool)> {
+    let v = val.trim();
+    if v.len() == 8 {
+        let y: i32 = v[0..4].parse().ok()?;
+        let m: u32 = v[4..6].parse().ok()?;
+        let d: u32 = v[6..8].parse().ok()?;
+        return Some((NaiveDate::from_ymd_opt(y, m, d)?, None, true));
+    }
+    if v.len() >= 15 && v.as_bytes().get(8) == Some(&b'T') {
+        let y: i32 = v[0..4].parse().ok()?;
+        let m: u32 = v[4..6].parse().ok()?;
+        let d: u32 = v[6..8].parse().ok()?;
+        let hh: u32 = v[9..11].parse().ok()?;
+        let mm: u32 = v[11..13].parse().ok()?;
+        let ss: u32 = v[13..15].parse().ok()?;
+        let nd = NaiveDate::from_ymd_opt(y, m, d)?;
+        let nt = NaiveTime::from_hms_opt(hh, mm, ss)?;
+        if v.ends_with('Z') {
+            let utc_dt = Utc.from_utc_datetime(&NaiveDateTime::new(nd, nt));
+            let loc = utc_dt.with_timezone(&Local);
+            return Some((loc.date_naive(), Some(loc.time()), false));
+        }
+        return Some((nd, Some(nt), false));
+    }
+    None
+}
+
+fn parse_rrule_weekday(tok: &str) -> Option<Weekday> {
+    let clean = tok.trim_start_matches(|c: char| c.is_ascii_digit() || c == '+' || c == '-');
+    match clean {
+        "MO" => Some(Weekday::Mon),
+        "TU" => Some(Weekday::Tue),
+        "WE" => Some(Weekday::Wed),
+        "TH" => Some(Weekday::Thu),
+        "FR" => Some(Weekday::Fri),
+        "SA" => Some(Weekday::Sat),
+        "SU" => Some(Weekday::Sun),
+        _ => None,
+    }
+}
+
+fn parse_ics_events(raw: &str, win_start: NaiveDate, win_end: NaiveDate) -> Vec<CalendarEvent> {
+    let mut events = Vec::new();
+    let lines = unfold_ics_lines(raw);
+
+    let mut in_event = false;
+    let mut summary = String::new();
+    let mut dtstart_raw = String::new();
+    let mut dtend_raw = String::new();
+    let mut rrule_raw = String::new();
+    let mut exdates: HashSet<NaiveDate> = HashSet::new();
+
+    for line in lines {
+        let trimmed = line.trim();
+        if trimmed == "BEGIN:VEVENT" {
+            in_event = true;
+            summary.clear();
+            dtstart_raw.clear();
+            dtend_raw.clear();
+            rrule_raw.clear();
+            exdates.clear();
+            continue;
+        }
+        if trimmed == "END:VEVENT" {
+            if in_event && !summary.is_empty() && !dtstart_raw.is_empty() {
+                if let Some((start_date, start_time, all_day)) = parse_ics_dt(&dtstart_raw) {
+                    let end_parsed = parse_ics_dt(&dtend_raw);
+                    let start_hhmm = start_time.map(|t| t.format("%H:%M").to_string());
+                    let end_hhmm = if !all_day {
+                        end_parsed.and_then(|(_, et, _)| et.map(|t| t.format("%H:%M").to_string()))
+                    } else {
+                        None
+                    };
+                    let span_days = if all_day {
+                        end_parsed
+                            .map(|(ed, _, _)| (ed - start_date).num_days().clamp(1, 14))
+                            .unwrap_or(1)
+                    } else {
+                        1
+                    };
+
+                    let mut occ_starts: Vec<NaiveDate> = Vec::new();
+                    if rrule_raw.is_empty() {
+                        occ_starts.push(start_date);
+                    } else {
+                        let mut freq = "";
+                        let mut interval: u32 = 1;
+                        let mut count_limit: usize = 500;
+                        let mut until_date = win_end;
+                        let mut bydays: Vec<Weekday> = Vec::new();
+                        for part in rrule_raw.split(';') {
+                            if let Some((k, v)) = part.split_once('=') {
+                                match k {
+                                    "FREQ" => freq = v,
+                                    "INTERVAL" => interval = v.parse().unwrap_or(1).max(1),
+                                    "COUNT" => count_limit = v.parse().unwrap_or(500).min(1000),
+                                    "UNTIL" => {
+                                        if let Some((ud, _, _)) = parse_ics_dt(v) {
+                                            if ud < until_date {
+                                                until_date = ud;
+                                            }
+                                        }
+                                    }
+                                    "BYDAY" => {
+                                        for tok in v.split(',') {
+                                            if let Some(wd) = parse_rrule_weekday(tok) {
+                                                bydays.push(wd);
+                                            }
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
+                        if bydays.is_empty() {
+                            bydays.push(start_date.weekday());
+                        }
+                        match freq {
+                            "DAILY" => {
+                                let mut d = start_date;
+                                let mut produced = 0usize;
+                                while d <= until_date && produced < count_limit {
+                                    if d >= win_start {
+                                        occ_starts.push(d);
+                                    }
+                                    produced += 1;
+                                    d += chrono::Duration::days(interval as i64);
+                                }
+                            }
+                            "WEEKLY" => {
+                                let week_anchor = start_date
+                                    - chrono::Duration::days(
+                                        start_date.weekday().num_days_from_monday() as i64,
+                                    );
+                                let mut w_idx = 0i64;
+                                let mut produced = 0usize;
+                                loop {
+                                    let mon = week_anchor
+                                        + chrono::Duration::days(w_idx * 7 * (interval as i64));
+                                    if mon > until_date || produced >= count_limit {
+                                        break;
+                                    }
+                                    for off in 0..7i64 {
+                                        let d = mon + chrono::Duration::days(off);
+                                        if d < start_date || d > until_date {
+                                            continue;
+                                        }
+                                        if bydays.contains(&d.weekday()) {
+                                            if d >= win_start {
+                                                occ_starts.push(d);
+                                            }
+                                            produced += 1;
+                                            if produced >= count_limit {
+                                                break;
+                                            }
+                                        }
+                                    }
+                                    w_idx += 1;
+                                }
+                            }
+                            "MONTHLY" => {
+                                let mut ym = start_date.year() * 12 + (start_date.month0() as i32);
+                                let target_day = start_date.day();
+                                let mut produced = 0usize;
+                                loop {
+                                    let y = ym.div_euclid(12);
+                                    let m = (ym.rem_euclid(12) + 1) as u32;
+                                    if let Some(d) = NaiveDate::from_ymd_opt(y, m, target_day) {
+                                        if d > until_date || produced >= count_limit {
+                                            break;
+                                        }
+                                        if d >= start_date {
+                                            if d >= win_start {
+                                                occ_starts.push(d);
+                                            }
+                                            produced += 1;
+                                        }
+                                    } else if NaiveDate::from_ymd_opt(y, m, 1)
+                                        .map_or(true, |d| d > until_date)
+                                    {
+                                        break;
+                                    }
+                                    ym += interval as i32;
+                                }
+                            }
+                            "YEARLY" => {
+                                let mut y = start_date.year();
+                                let mut produced = 0usize;
+                                loop {
+                                    if let Some(d) =
+                                        NaiveDate::from_ymd_opt(y, start_date.month(), start_date.day())
+                                    {
+                                        if d > until_date || produced >= count_limit {
+                                            break;
+                                        }
+                                        if d >= win_start {
+                                            occ_starts.push(d);
+                                        }
+                                        produced += 1;
+                                    } else if y > until_date.year() {
+                                        break;
+                                    }
+                                    y += interval as i32;
+                                }
+                            }
+                            _ => occ_starts.push(start_date),
+                        }
+                    }
+
+                    for occ in occ_starts {
+                        if exdates.contains(&occ) {
+                            continue;
+                        }
+                        for day_off in 0..span_days {
+                            let d = occ + chrono::Duration::days(day_off);
+                            if d >= win_start && d <= win_end {
+                                events.push(CalendarEvent {
+                                    date: d,
+                                    start_hhmm: if all_day { None } else { start_hhmm.clone() },
+                                    end_hhmm: if all_day { None } else { end_hhmm.clone() },
+                                    title: summary.clone(),
+                                    all_day,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            in_event = false;
+            continue;
+        }
+        if !in_event {
+            continue;
+        }
+        let Some((key_full, val)) = line.split_once(':') else {
+            continue;
+        };
+        let key = key_full.split(';').next().unwrap_or(key_full);
+        match key {
+            "SUMMARY" => summary = unescape_ics_text(val),
+            "DTSTART" => dtstart_raw = val.trim().to_string(),
+            "DTEND" => dtend_raw = val.trim().to_string(),
+            "RRULE" => rrule_raw = val.trim().to_string(),
+            "EXDATE" => {
+                for tok in val.split(',') {
+                    if let Some((ed, _, _)) = parse_ics_dt(tok) {
+                        exdates.insert(ed);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    events
+}
+
+pub fn fetch_and_parse_calendars(urls: &[String], force_refresh: bool) -> Vec<CalendarEvent> {
+    let today = Local::now().date_naive();
+    let win_start = today - chrono::Duration::days(45);
+    let win_end = today + chrono::Duration::days(120);
+    let cache_dir = home_dir().join(".cache/mango/calendar");
+    let _ = fs::create_dir_all(&cache_dir);
+
+    let mut all_events = Vec::new();
+    for (idx, raw_url) in urls.iter().enumerate() {
+        let u = raw_url.trim();
+        if u.is_empty() {
+            continue;
+        }
+        let raw_ics = if u.starts_with('/') || u.starts_with("~/") {
+            let expanded = if let Some(rest) = u.strip_prefix("~/") {
+                home_dir().join(rest)
+            } else {
+                PathBuf::from(u)
+            };
+            fs::read_to_string(expanded).ok()
+        } else {
+            let cache_file = cache_dir.join(format!("cal_{idx}.ics"));
+            let cache_fresh = !force_refresh
+                && fs::metadata(&cache_file)
+                    .and_then(|m| m.modified())
+                    .and_then(|t| t.elapsed().map_err(|_| std::io::Error::other("clock")))
+                    .map(|el| el < std::time::Duration::from_secs(600))
+                    .unwrap_or(false);
+            if cache_fresh {
+                fs::read_to_string(&cache_file).ok()
+            } else if let Some(body) = run_capture("curl", &["-fsSL", "--max-time", "10", u]) {
+                let _ = fs::write(&cache_file, &body);
+                Some(body)
+            } else {
+                fs::read_to_string(&cache_file).ok()
+            }
+        };
+        if let Some(txt) = raw_ics {
+            all_events.extend(parse_ics_events(&txt, win_start, win_end));
+        }
+    }
+
+    all_events.sort_by(|a, b| {
+        a.date
+            .cmp(&b.date)
+            .then_with(|| (!a.all_day).cmp(&(!b.all_day)))
+            .then_with(|| a.start_hhmm.cmp(&b.start_hhmm))
+            .then_with(|| a.title.cmp(&b.title))
+    });
+    all_events.dedup_by(|a, b| {
+        a.date == b.date
+            && a.all_day == b.all_day
+            && a.start_hhmm == b.start_hhmm
+            && a.title == b.title
+    });
+    all_events
 }

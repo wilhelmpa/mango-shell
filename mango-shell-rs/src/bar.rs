@@ -1,20 +1,16 @@
 use crate::icons::{draw_icon, IconResolver, UiIcon};
 use crate::render::{Canvas, TextEngine};
 use crate::system::{
-    format_de_clock, mmsg_dispatch, spawn_detached, MonitorState, BRIGHTNESS_SCRIPT,
-    POWER_PROFILE_SCRIPT, WALLPAPER_SCRIPT,
+    format_de_clock, mmsg_dispatch, spawn_detached, BarEdge, MediaStatus, MonitorState,
+    BRIGHTNESS_SCRIPT, POWER_PROFILE_SCRIPT, WALLPAPER_SCRIPT,
 };
 use crate::theme::{Rgba, Theme};
+use chrono::Local;
 
 pub const BAR_HEIGHT: u32 = 38;
-const PILL_H: f32 = 26.0;
-const PILL_Y: f32 = 6.0;
 const PILL_RADIUS: f32 = 8.0;
 const FONT_SIZE: f32 = 12.5;
 const BAR_ICON_SIZE: f32 = 15.0;
-const SQUARE_PILL_W: f32 = 26.0;
-const DOCK_PILL_W: f32 = SQUARE_PILL_W;
-const DOCK_ICON_SIZE: f32 = 25.0;
 const ICON_TEXT_GAP: f32 = 5.5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +44,9 @@ pub enum PillAction {
     Brightness,
     Wallpaper,
     Audio,
+    MediaPrev,
+    MediaPlayPause,
+    MediaNext,
 }
 
 #[derive(Clone, Debug)]
@@ -69,6 +68,7 @@ pub struct BarSharedStatus {
     pub dnd_enabled: bool,
     pub night_light_enabled: bool,
     pub recording_secs: Option<u64>,
+    pub media: Option<MediaStatus>,
 }
 
 impl Default for BarSharedStatus {
@@ -82,6 +82,7 @@ impl Default for BarSharedStatus {
             dnd_enabled: false,
             night_light_enabled: false,
             recording_secs: None,
+            media: None,
         }
     }
 }
@@ -135,11 +136,12 @@ fn parse_audio_pill(raw: &str) -> (UiIcon, &str) {
 
 fn pill_width(text: &mut TextEngine, icon: Option<UiIcon>, label: &str, min_w: f32) -> f32 {
     if icon.is_some() && label.is_empty() {
-        return SQUARE_PILL_W.max(min_w);
+        return min_w;
     }
+    let ico_sz = BAR_ICON_SIZE * crate::icons::icon_scale_factor();
     let tw = text.measure_width(label, FONT_SIZE);
     let w = if icon.is_some() {
-        BAR_ICON_SIZE + ICON_TEXT_GAP + tw + 18.0
+        ico_sz + ICON_TEXT_GAP + tw + 18.0
     } else {
         tw + 18.0
     };
@@ -154,10 +156,77 @@ fn draw_pill(
     theme: &Theme,
     hover_idx: Option<usize>,
     x: f32,
+    y: f32,
     pw: f32,
-    cy: f32,
+    ph: f32,
     icon: Option<UiIcon>,
     label: &str,
+    bg: Rgba,
+    fg: Rgba,
+    action: PillAction,
+) {
+    let idx = hits.len();
+    let hovered = hover_idx == Some(idx);
+    let cy = y + ph * 0.5;
+    let fill = if hovered && (same_rgb(bg, theme.bg) || same_rgb(bg, theme.dialog)) {
+        theme.elevated
+    } else if hovered && same_rgb(bg, theme.popover) {
+        theme.hover_btn
+    } else {
+        bg
+    };
+    let tcol = if hovered && same_rgb(fg, theme.fg_soft) {
+        theme.fg_main
+    } else {
+        fg
+    };
+    canvas.fill_rounded_rect(x, y, pw, ph, PILL_RADIUS, fill);
+    match (icon, label.is_empty()) {
+        (Some(ic), true) => {
+            draw_icon(canvas, ic, x + pw * 0.5, cy, BAR_ICON_SIZE, tcol);
+        }
+        (Some(ic), false) => {
+            let ico_sz = BAR_ICON_SIZE * crate::icons::icon_scale_factor();
+            let tw = text.measure_width(label, FONT_SIZE);
+            let content_w = ico_sz + ICON_TEXT_GAP + tw;
+            let start_x = x + (pw - content_w) * 0.5;
+            draw_icon(canvas, ic, start_x + ico_sz * 0.5, cy, BAR_ICON_SIZE, tcol);
+            canvas.draw_text_left(
+                text,
+                label,
+                start_x + ico_sz + ICON_TEXT_GAP,
+                cy,
+                FONT_SIZE,
+                tcol,
+                None,
+            );
+        }
+        (None, _) => {
+            canvas.draw_text_center(text, label, x + pw * 0.5, cy, FONT_SIZE, tcol, None);
+        }
+    }
+    hits.push(HitRect {
+        x,
+        y,
+        w: pw,
+        h: ph,
+        action,
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_vertical_pill(
+    canvas: &mut Canvas,
+    text: &mut TextEngine,
+    hits: &mut Vec<HitRect>,
+    theme: &Theme,
+    hover_idx: Option<usize>,
+    x: f32,
+    y: f32,
+    pw: f32,
+    ph: f32,
+    icon: Option<UiIcon>,
+    short_lbl: &str,
     bg: Rgba,
     fg: Rgba,
     action: PillAction,
@@ -176,35 +245,25 @@ fn draw_pill(
     } else {
         fg
     };
-    canvas.fill_rounded_rect(x, PILL_Y, pw, PILL_H, PILL_RADIUS, fill);
-    match (icon, label.is_empty()) {
+    canvas.fill_rounded_rect(x, y, pw, ph, PILL_RADIUS, fill);
+    let cx = x + pw * 0.5;
+    match (icon, short_lbl.is_empty()) {
         (Some(ic), true) => {
-            draw_icon(canvas, ic, x + pw * 0.5, cy, BAR_ICON_SIZE, tcol);
+            draw_icon(canvas, ic, cx, y + ph * 0.5, BAR_ICON_SIZE, tcol);
         }
         (Some(ic), false) => {
-            let tw = text.measure_width(label, FONT_SIZE);
-            let content_w = BAR_ICON_SIZE + ICON_TEXT_GAP + tw;
-            let start_x = x + (pw - content_w) * 0.5;
-            draw_icon(canvas, ic, start_x + BAR_ICON_SIZE * 0.5, cy, BAR_ICON_SIZE, tcol);
-            canvas.draw_text_left(
-                text,
-                label,
-                start_x + BAR_ICON_SIZE + ICON_TEXT_GAP,
-                cy,
-                FONT_SIZE,
-                tcol,
-                None,
-            );
+            draw_icon(canvas, ic, cx, y + ph * 0.35, 13.5, tcol);
+            canvas.draw_text_center(text, short_lbl, cx, y + ph * 0.76, 9.5, tcol, Some(pw - 4.0));
         }
         (None, _) => {
-            canvas.draw_text_center(text, label, x + pw * 0.5, cy, FONT_SIZE, tcol, None);
+            canvas.draw_text_center(text, short_lbl, cx, y + ph * 0.5, 11.0, tcol, Some(pw - 4.0));
         }
     }
     hits.push(HitRect {
         x,
-        y: PILL_Y,
+        y,
         w: pw,
-        h: PILL_H,
+        h: ph,
         action,
     });
 }
@@ -212,6 +271,9 @@ fn draw_pill(
 #[allow(clippy::too_many_arguments)]
 pub fn render_bar(
     width_logical: u32,
+    height_logical: u32,
+    edge: BarEdge,
+    dock_size: u8,
     scale: i32,
     theme: &Theme,
     text: &mut TextEngine,
@@ -222,9 +284,64 @@ pub fn render_bar(
     hover_idx: Option<usize>,
     show_desktop_tag: Option<i32>,
 ) -> Option<RenderedBar> {
-    let mut canvas = Canvas::new(width_logical, BAR_HEIGHT, scale)?;
+    if edge.is_vertical() {
+        return render_bar_vertical(
+            width_logical,
+            height_logical,
+            edge,
+            dock_size,
+            scale,
+            theme,
+            text,
+            icon_resolver,
+            mon,
+            dock_items,
+            status,
+            hover_idx,
+            show_desktop_tag,
+        );
+    }
+    render_bar_horizontal(
+        width_logical,
+        height_logical,
+        edge,
+        dock_size,
+        scale,
+        theme,
+        text,
+        icon_resolver,
+        mon,
+        dock_items,
+        status,
+        hover_idx,
+        show_desktop_tag,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_bar_horizontal(
+    width_logical: u32,
+    height_logical: u32,
+    edge: BarEdge,
+    dock_size: u8,
+    scale: i32,
+    theme: &Theme,
+    text: &mut TextEngine,
+    icon_resolver: &mut IconResolver,
+    mon: &MonitorState,
+    dock_items: &[DockItem],
+    status: &BarSharedStatus,
+    hover_idx: Option<usize>,
+    show_desktop_tag: Option<i32>,
+) -> Option<RenderedBar> {
+    let mut canvas = Canvas::new(width_logical, height_logical, scale)?;
     let w = width_logical as f32;
-    let h = BAR_HEIGHT as f32;
+    let h = height_logical as f32;
+    let pill_h = (h - 12.0).max(22.0);
+    let pill_y = (h - pill_h) * 0.5;
+    let square_w = pill_h;
+    let dock_icon_sz = (dock_size.clamp(20, 36) as f32).min(h - 6.0);
+    let dock_pill_w = (dock_icon_sz + 1.0).max(square_w);
 
     canvas.fill_rect(0.0, 0.0, w, h, theme.bg);
 
@@ -234,9 +351,16 @@ pub fn render_bar(
     let mut lx = 8.0f32;
 
     // --- Center geometry pre-calculated for left dock overflow guard ---
+    let ws_slot = (pill_h - 4.0).max(18.0);
+    let media_ctrl_w = 4.0 + 3.0 * ws_slot + 4.0;
     let dnd_extra = if status.dnd_enabled { 12.0 } else { 0.0 };
     let clk_w = (text.measure_width(&status.clock, FONT_SIZE) + 28.0 + dnd_extra).ceil();
-    let clk_x = (w - clk_w) * 0.5;
+    let center_total_w = if status.media.is_some() {
+        clk_w + gap + media_ctrl_w
+    } else {
+        clk_w
+    };
+    let clk_x = (w - center_total_w) * 0.5;
 
     // Visible workspace tags + layout geometry
     let mut visible_tags: Vec<_> = mon
@@ -258,7 +382,6 @@ pub fn render_bar(
     } else {
         mon.layout_symbol.as_str()
     };
-    let lay_w = pill_width(text, None, lay_lbl, SQUARE_PILL_W);
 
     // --- Left: Apps (icon-only, symmetric with Power) ---
     draw_pill(
@@ -268,28 +391,46 @@ pub fn render_bar(
         theme,
         hover_idx,
         lx,
-        SQUARE_PILL_W,
-        cy,
+        pill_y,
+        square_w,
+        pill_h,
         Some(UiIcon::Apps),
         "",
         theme.popover,
         theme.fg_main,
         PillAction::Menu("apps".into()),
     );
-    lx += SQUARE_PILL_W + gap;
+    lx += square_w + gap;
 
-    // --- Left: Workspaces (seamless segmented pill, 22x22 active tile inside 26px bar pill) ---
+    // --- Left: Workspaces & Layout (seamless segmented pill, layout right next to active workspace) ---
     let ws_pad = 2.0f32;
-    let ws_slot = 22.0f32;
     let ws_gap = 2.0f32;
-    let ws_y = PILL_Y + 2.0;
+    let ws_y = pill_y + 2.0;
+    let n_tags = visible_tags.len();
+    let lay_after_idx = visible_tags
+        .iter()
+        .position(|t| t.is_active)
+        .unwrap_or(n_tags.saturating_sub(1));
+    let has_tag_after_lay = lay_after_idx + 1 < n_tags;
+    let div_w = 5.0f32;
+    let lay_slot_w = (text.measure_width(lay_lbl, FONT_SIZE) + 10.0)
+        .ceil()
+        .max(ws_slot);
+    let gap_count = if has_tag_after_lay {
+        n_tags.saturating_sub(1)
+    } else {
+        n_tags
+    };
     let ws_group_w = 2.0 * ws_pad
-        + (visible_tags.len() as f32) * ws_slot
-        + (visible_tags.len().saturating_sub(1) as f32) * ws_gap;
-    canvas.fill_rounded_rect(lx, PILL_Y, ws_group_w, PILL_H, PILL_RADIUS, theme.dialog);
+        + (n_tags as f32) * ws_slot
+        + (gap_count as f32) * ws_gap
+        + lay_slot_w
+        + if has_tag_after_lay { div_w } else { 0.0 };
+    canvas.fill_rounded_rect(lx, pill_y, ws_group_w, pill_h, PILL_RADIUS, theme.dialog);
 
+    let mut cur_x = lx + ws_pad;
     for (i, t) in visible_tags.iter().enumerate() {
-        let wx = lx + ws_pad + (i as f32) * (ws_slot + ws_gap);
+        let wx = cur_x;
         let hit_idx = hits.len();
         let hovered = hover_idx == Some(hit_idx);
         if t.is_urgent {
@@ -316,39 +457,66 @@ pub fn render_bar(
         }
         hits.push(HitRect {
             x: wx,
-            y: PILL_Y,
+            y: pill_y,
             w: ws_slot,
-            h: PILL_H,
+            h: pill_h,
             action: PillAction::Workspace(t.index),
         });
+        cur_x += ws_slot;
+
+        if i == lay_after_idx {
+            cur_x += ws_gap;
+            let lay_x = cur_x;
+            let lay_hit_idx = hits.len();
+            let lay_hovered = hover_idx == Some(lay_hit_idx);
+            if lay_hovered {
+                canvas.fill_rounded_rect(lay_x, ws_y, lay_slot_w, ws_slot, 6.0, theme.elevated);
+            }
+            let lay_fg = if lay_hovered {
+                theme.fg_main
+            } else {
+                theme.fg_soft
+            };
+            canvas.draw_text_center(
+                text,
+                lay_lbl,
+                lay_x + lay_slot_w * 0.5,
+                cy,
+                FONT_SIZE,
+                lay_fg,
+                None,
+            );
+            hits.push(HitRect {
+                x: lay_x,
+                y: pill_y,
+                w: lay_slot_w,
+                h: pill_h,
+                action: PillAction::Layout,
+            });
+            cur_x += lay_slot_w;
+
+            if i + 1 < n_tags {
+                canvas.fill_rounded_rect(cur_x + 2.0, cy - 6.0, 1.0, 12.0, 0.5, theme.border);
+                cur_x += div_w;
+            }
+        } else if i + 1 < n_tags {
+            cur_x += ws_gap;
+        }
     }
     lx += ws_group_w + gap;
 
-    // --- Left: Layout ---
-    draw_pill(
-        &mut canvas,
-        text,
-        &mut hits,
-        theme,
-        hover_idx,
-        lx,
-        lay_w,
-        cy,
-        None,
-        lay_lbl,
-        theme.dialog,
-        theme.fg_soft,
-        PillAction::Layout,
-    );
-    lx += lay_w + gap;
-
-    // --- Left: Dock (pinned + running + minimized app icons, homogeneous 22x22 visual Colloid icons) ---
-    let icon_target_px = (DOCK_ICON_SIZE as u32 * scale.max(1) as u32).max(24);
-    if !dock_items.is_empty() && lx + DOCK_PILL_W + gap + 3.0 <= clk_x - 12.0 {
+    // --- Left: Dock (pinned + running + minimized app icons) ---
+    let icon_target_px = (dock_icon_sz as u32 * scale.max(1) as u32).max(24);
+    let ind_y = if edge == BarEdge::Top {
+        2.5
+    } else {
+        pill_y + pill_h + 1.5
+    };
+    if !dock_items.is_empty() && lx + dock_pill_w + gap + 3.0 <= clk_x - 12.0 {
         canvas.fill_rounded_rect(lx + 1.0, cy - 7.0, 1.0, 14.0, 0.5, theme.border);
         lx += gap + 3.0;
         for (di, item) in dock_items.iter().enumerate() {
-            if lx + DOCK_PILL_W > clk_x - 12.0 {
+            if lx + dock_pill_w > clk_x - 12.0 {
                 break;
             }
             let hit_idx = hits.len();
@@ -360,10 +528,10 @@ pub fn render_bar(
                 (_, false) => None,
             };
             if let Some(bg) = bg_opt {
-                canvas.fill_rounded_rect(lx, PILL_Y, DOCK_PILL_W, PILL_H, PILL_RADIUS, bg);
+                canvas.fill_rounded_rect(lx, pill_y, dock_pill_w, pill_h, PILL_RADIUS, bg);
             }
             if item.state == DockState::Minimized {
-                canvas.stroke_rounded_rect(lx, PILL_Y, DOCK_PILL_W, PILL_H, PILL_RADIUS, 1.0, theme.border);
+                canvas.stroke_rounded_rect(lx, pill_y, dock_pill_w, pill_h, PILL_RADIUS, 1.0, theme.border);
             }
 
             let alpha = if item.state == DockState::Minimized {
@@ -371,14 +539,14 @@ pub fn render_bar(
             } else {
                 1.0
             };
-            let ix = lx + (DOCK_PILL_W - DOCK_ICON_SIZE) * 0.5;
-            let iy = cy - DOCK_ICON_SIZE * 0.5;
+            let ix = lx + (dock_pill_w - dock_icon_sz) * 0.5;
+            let iy = cy - dock_icon_sz * 0.5;
             if let Some(cached) = icon_resolver.get_icon(&item.icon_name, icon_target_px) {
                 canvas.blit_rgba_alpha(
                     ix,
                     iy,
-                    DOCK_ICON_SIZE,
-                    DOCK_ICON_SIZE,
+                    dock_icon_sz,
+                    dock_icon_sz,
                     cached.width,
                     cached.height,
                     &cached.premul_rgba,
@@ -391,16 +559,14 @@ pub fn render_bar(
                     DockState::Minimized => theme.fg_muted,
                     _ => theme.fg_soft,
                 };
-                draw_icon(&mut canvas, UiIcon::AppFallback, lx + DOCK_PILL_W * 0.5, cy, BAR_ICON_SIZE, ico_col);
+                draw_icon(&mut canvas, UiIcon::AppFallback, lx + dock_pill_w * 0.5, cy, BAR_ICON_SIZE, ico_col);
             }
 
-            // Bottom state indicator bar cleanly in the lower margin below the 26px pill
-            let ind_y = PILL_Y + PILL_H + 1.5;
             match item.state {
                 DockState::Focused => {
                     let bw = 12.0;
                     canvas.fill_rounded_rect(
-                        lx + (DOCK_PILL_W - bw) * 0.5,
+                        lx + (dock_pill_w - bw) * 0.5,
                         ind_y,
                         bw,
                         2.0,
@@ -411,7 +577,7 @@ pub fn render_bar(
                 DockState::Running => {
                     let bw = 6.0;
                     canvas.fill_rounded_rect(
-                        lx + (DOCK_PILL_W - bw) * 0.5,
+                        lx + (dock_pill_w - bw) * 0.5,
                         ind_y,
                         bw,
                         2.0,
@@ -422,7 +588,7 @@ pub fn render_bar(
                 DockState::Minimized => {
                     let bw = 4.0;
                     canvas.fill_rounded_rect(
-                        lx + (DOCK_PILL_W - bw) * 0.5,
+                        lx + (dock_pill_w - bw) * 0.5,
                         ind_y,
                         bw,
                         2.0,
@@ -435,12 +601,12 @@ pub fn render_bar(
 
             hits.push(HitRect {
                 x: lx,
-                y: PILL_Y,
-                w: DOCK_PILL_W,
-                h: PILL_H,
+                y: pill_y,
+                w: dock_pill_w,
+                h: pill_h,
                 action: PillAction::Dock(di),
             });
-            lx += DOCK_PILL_W + 4.0;
+            lx += dock_pill_w + 4.0;
         }
     }
 
@@ -448,7 +614,7 @@ pub fn render_bar(
     let clk_hit_idx = hits.len();
     let clk_hov = hover_idx == Some(clk_hit_idx);
     let clk_bg = if clk_hov { theme.elevated } else { theme.dialog };
-    canvas.fill_rounded_rect(clk_x, PILL_Y, clk_w, PILL_H, PILL_RADIUS, clk_bg);
+    canvas.fill_rounded_rect(clk_x, pill_y, clk_w, pill_h, PILL_RADIUS, clk_bg);
     let text_cx = if status.dnd_enabled {
         clk_x + (clk_w - 10.0) * 0.5
     } else {
@@ -468,9 +634,9 @@ pub fn render_bar(
     }
     hits.push(HitRect {
         x: clk_x,
-        y: PILL_Y,
+        y: pill_y,
         w: clk_w,
-        h: PILL_H,
+        h: pill_h,
         action: PillAction::Calendar,
     });
 
@@ -481,7 +647,7 @@ pub fn render_bar(
     right_specs.push((
         Some(UiIcon::Power),
         String::new(),
-        SQUARE_PILL_W,
+        square_w,
         theme.popover,
         theme.fg_main,
         PillAction::Menu("power".into()),
@@ -490,7 +656,7 @@ pub fn render_bar(
     right_specs.push((
         Some(aud_ico),
         aud_lbl.to_string(),
-        pill_width(text, Some(aud_ico), aud_lbl, 0.0),
+        pill_width(text, Some(aud_ico), aud_lbl, square_w),
         theme.dialog,
         theme.fg_soft,
         PillAction::Audio,
@@ -504,7 +670,7 @@ pub fn render_bar(
     right_specs.push((
         Some(UiIcon::Brightness),
         bri_lbl.to_string(),
-        pill_width(text, Some(UiIcon::Brightness), bri_lbl, 0.0),
+        pill_width(text, Some(UiIcon::Brightness), bri_lbl, square_w),
         bri_bg,
         bri_fg,
         PillAction::Brightness,
@@ -513,7 +679,7 @@ pub fn render_bar(
     right_specs.push((
         Some(pp_ico),
         pp_lbl.to_string(),
-        pill_width(text, Some(pp_ico), pp_lbl, 0.0),
+        pill_width(text, Some(pp_ico), pp_lbl, square_w),
         theme.dialog,
         theme.fg_soft,
         PillAction::PowerProfile,
@@ -522,7 +688,7 @@ pub fn render_bar(
     right_specs.push((
         Some(UiIcon::Fan),
         fan_lbl.to_string(),
-        pill_width(text, Some(UiIcon::Fan), fan_lbl, 0.0),
+        pill_width(text, Some(UiIcon::Fan), fan_lbl, square_w),
         theme.dialog,
         theme.fg_soft,
         PillAction::Menu("fan".into()),
@@ -532,7 +698,7 @@ pub fn render_bar(
         right_specs.push((
             Some(UiIcon::Stop),
             rec_lbl.clone(),
-            pill_width(text, Some(UiIcon::Stop), &rec_lbl, 0.0),
+            pill_width(text, Some(UiIcon::Stop), &rec_lbl, square_w),
             theme.alert_bg,
             theme.alert_fg,
             PillAction::StopRecording,
@@ -541,7 +707,7 @@ pub fn render_bar(
         right_specs.push((
             Some(UiIcon::Camera),
             String::new(),
-            SQUARE_PILL_W,
+            square_w,
             theme.dialog,
             theme.fg_soft,
             PillAction::Capture,
@@ -550,7 +716,7 @@ pub fn render_bar(
     right_specs.push((
         Some(UiIcon::Wallpaper),
         String::new(),
-        SQUARE_PILL_W,
+        square_w,
         theme.dialog,
         theme.fg_soft,
         PillAction::Wallpaper,
@@ -565,8 +731,9 @@ pub fn render_bar(
             theme,
             hover_idx,
             rx,
+            pill_y,
             pw,
-            cy,
+            pill_h,
             ico,
             &lbl,
             bg,
@@ -574,6 +741,464 @@ pub fn render_bar(
             act,
         );
         rx -= gap;
+    }
+
+    // --- Center-right: Centered compact MPRIS2 Media Controls next to Clock (no track text) ---
+    if let Some(ref media) = status.media {
+        let mx = clk_x + clk_w + gap;
+        if mx + media_ctrl_w <= rx - 2.0 {
+            let m_pad = 2.0f32;
+            let btn_gap = 2.0f32;
+            canvas.fill_rounded_rect(mx, pill_y, media_ctrl_w, pill_h, PILL_RADIUS, theme.dialog);
+
+            let btn_specs = [
+                (UiIcon::MediaPrev, PillAction::MediaPrev, false),
+                (
+                    if media.playing {
+                        UiIcon::MediaPause
+                    } else {
+                        UiIcon::MediaPlay
+                    },
+                    PillAction::MediaPlayPause,
+                    media.playing,
+                ),
+                (UiIcon::MediaNext, PillAction::MediaNext, false),
+            ];
+            let mut bx = mx + m_pad;
+            for (ico, act, active) in btn_specs {
+                let hidx = hits.len();
+                let hovered = hover_idx == Some(hidx);
+                if hovered {
+                    canvas.fill_rounded_rect(bx, ws_y, ws_slot, ws_slot, 6.0, theme.elevated);
+                }
+                let ifg = if hovered || active {
+                    theme.fg_main
+                } else {
+                    theme.fg_soft
+                };
+                draw_icon(&mut canvas, ico, bx + ws_slot * 0.5, cy, 12.5, ifg);
+                hits.push(HitRect {
+                    x: bx,
+                    y: pill_y,
+                    w: ws_slot,
+                    h: pill_h,
+                    action: act,
+                });
+                bx += ws_slot + btn_gap;
+            }
+        }
+    }
+
+    Some(RenderedBar { canvas, hits })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_bar_vertical(
+    width_logical: u32,
+    height_logical: u32,
+    edge: BarEdge,
+    dock_size: u8,
+    scale: i32,
+    theme: &Theme,
+    text: &mut TextEngine,
+    icon_resolver: &mut IconResolver,
+    mon: &MonitorState,
+    dock_items: &[DockItem],
+    status: &BarSharedStatus,
+    hover_idx: Option<usize>,
+    show_desktop_tag: Option<i32>,
+) -> Option<RenderedBar> {
+    let mut canvas = Canvas::new(width_logical, height_logical, scale)?;
+    let w = width_logical as f32;
+    let h = height_logical as f32;
+    let pill_w = (w - 12.0).max(24.0);
+    let pill_x = (w - pill_w) * 0.5;
+    let cx = w * 0.5;
+    let gap = 5.0f32;
+    let dock_icon_sz = (dock_size.clamp(20, 36) as f32).min(w - 6.0);
+    let dock_pill_h = (dock_icon_sz + 1.0).max(pill_w);
+
+    canvas.fill_rect(0.0, 0.0, w, h, theme.bg);
+    let mut hits: Vec<HitRect> = Vec::with_capacity(32);
+
+    // Center Clock + optional Media controls height
+    let ws_slot = (pill_w - 4.0).max(18.0);
+    let clk_h = 38.0f32;
+    let media_ctrl_h = 4.0 + 3.0 * ws_slot + 4.0;
+    let center_total_h = if status.media.is_some() {
+        clk_h + gap + media_ctrl_h
+    } else {
+        clk_h
+    };
+    let clk_y = (h - center_total_h) * 0.5;
+
+    let mut visible_tags: Vec<_> = mon
+        .tags
+        .iter()
+        .filter(|t| t.is_active || t.is_urgent || t.client_count > 0)
+        .cloned()
+        .collect();
+    if visible_tags.is_empty() {
+        visible_tags.push(crate::system::TagState {
+            index: 1,
+            is_active: true,
+            is_urgent: false,
+            client_count: 0,
+        });
+    }
+    let lay_lbl = if mon.layout_symbol.is_empty() {
+        "T"
+    } else {
+        mon.layout_symbol.as_str()
+    };
+
+    // --- Top: Apps ---
+    let mut ly = 8.0f32;
+    draw_vertical_pill(
+        &mut canvas,
+        text,
+        &mut hits,
+        theme,
+        hover_idx,
+        pill_x,
+        ly,
+        pill_w,
+        pill_w,
+        Some(UiIcon::Apps),
+        "",
+        theme.popover,
+        theme.fg_main,
+        PillAction::Menu("apps".into()),
+    );
+    ly += pill_w + gap;
+
+    // --- Top: Vertical Workspaces & Layout segmented pill ---
+    let ws_pad = 2.0f32;
+    let ws_gap = 2.0f32;
+    let ws_x = pill_x + 2.0;
+    let n_tags = visible_tags.len();
+    let lay_after_idx = visible_tags
+        .iter()
+        .position(|t| t.is_active)
+        .unwrap_or(n_tags.saturating_sub(1));
+    let has_tag_after_lay = lay_after_idx + 1 < n_tags;
+    let div_h = 5.0f32;
+    let lay_slot_h = ws_slot;
+    let gap_count = if has_tag_after_lay {
+        n_tags.saturating_sub(1)
+    } else {
+        n_tags
+    };
+    let ws_group_h = 2.0 * ws_pad
+        + (n_tags as f32) * ws_slot
+        + (gap_count as f32) * ws_gap
+        + lay_slot_h
+        + if has_tag_after_lay { div_h } else { 0.0 };
+    canvas.fill_rounded_rect(pill_x, ly, pill_w, ws_group_h, PILL_RADIUS, theme.dialog);
+
+    let mut cur_y = ly + ws_pad;
+    for (i, t) in visible_tags.iter().enumerate() {
+        let wy = cur_y;
+        let hit_idx = hits.len();
+        let hovered = hover_idx == Some(hit_idx);
+        if t.is_urgent {
+            canvas.fill_rounded_rect(ws_x, wy, ws_slot, ws_slot, 6.0, theme.alert_bg);
+        } else if t.is_active {
+            canvas.fill_rounded_rect(ws_x, wy, ws_slot, ws_slot, 6.0, theme.active_bg);
+        } else if hovered {
+            canvas.fill_rounded_rect(ws_x, wy, ws_slot, ws_slot, 6.0, theme.elevated);
+        }
+        let fg = if t.is_urgent {
+            theme.alert_fg
+        } else if t.is_active {
+            theme.fg_dark
+        } else if hovered || t.client_count > 0 {
+            theme.fg_main
+        } else {
+            theme.fg_soft
+        };
+        if show_desktop_tag == Some(t.index) && t.client_count == 0 {
+            draw_icon(&mut canvas, UiIcon::Desktop, cx, wy + ws_slot * 0.5, 13.0, fg);
+        } else {
+            canvas.draw_text_center(text, &t.index.to_string(), cx, wy + ws_slot * 0.5, FONT_SIZE, fg, None);
+        }
+        hits.push(HitRect {
+            x: pill_x,
+            y: wy,
+            w: pill_w,
+            h: ws_slot,
+            action: PillAction::Workspace(t.index),
+        });
+        cur_y += ws_slot;
+
+        if i == lay_after_idx {
+            cur_y += ws_gap;
+            let lay_y = cur_y;
+            let lay_hit_idx = hits.len();
+            let lay_hovered = hover_idx == Some(lay_hit_idx);
+            if lay_hovered {
+                canvas.fill_rounded_rect(ws_x, lay_y, ws_slot, lay_slot_h, 6.0, theme.elevated);
+            }
+            let lay_fg = if lay_hovered { theme.fg_main } else { theme.fg_soft };
+            canvas.draw_text_center(text, lay_lbl, cx, lay_y + lay_slot_h * 0.5, FONT_SIZE, lay_fg, None);
+            hits.push(HitRect {
+                x: pill_x,
+                y: lay_y,
+                w: pill_w,
+                h: lay_slot_h,
+                action: PillAction::Layout,
+            });
+            cur_y += lay_slot_h;
+
+            if i + 1 < n_tags {
+                canvas.fill_rounded_rect(cx - 6.0, cur_y + 2.0, 12.0, 1.0, 0.5, theme.border);
+                cur_y += div_h;
+            }
+        } else if i + 1 < n_tags {
+            cur_y += ws_gap;
+        }
+    }
+    ly += ws_group_h + gap;
+
+    // --- Top: Vertical Dock ---
+    let icon_target_px = (dock_icon_sz as u32 * scale.max(1) as u32).max(24);
+    let ind_x = if edge == BarEdge::Left {
+        2.5
+    } else {
+        w - 4.5
+    };
+    if !dock_items.is_empty() && ly + dock_pill_h + gap + 3.0 <= clk_y - 10.0 {
+        canvas.fill_rounded_rect(cx - 7.0, ly + 1.0, 14.0, 1.0, 0.5, theme.border);
+        ly += gap + 3.0;
+        for (di, item) in dock_items.iter().enumerate() {
+            if ly + dock_pill_h > clk_y - 10.0 {
+                break;
+            }
+            let hit_idx = hits.len();
+            let hovered = hover_idx == Some(hit_idx);
+            let bg_opt = match (item.state, hovered) {
+                (DockState::Focused, true) => Some(theme.hover_btn),
+                (DockState::Focused, false) => Some(theme.elevated),
+                (_, true) => Some(theme.elevated),
+                (_, false) => None,
+            };
+            if let Some(bg) = bg_opt {
+                canvas.fill_rounded_rect(pill_x, ly, pill_w, dock_pill_h, PILL_RADIUS, bg);
+            }
+            if item.state == DockState::Minimized {
+                canvas.stroke_rounded_rect(pill_x, ly, pill_w, dock_pill_h, PILL_RADIUS, 1.0, theme.border);
+            }
+            let alpha = if item.state == DockState::Minimized { 0.45 } else { 1.0 };
+            let ix = cx - dock_icon_sz * 0.5;
+            let iy = ly + (dock_pill_h - dock_icon_sz) * 0.5;
+            if let Some(cached) = icon_resolver.get_icon(&item.icon_name, icon_target_px) {
+                canvas.blit_rgba_alpha(
+                    ix,
+                    iy,
+                    dock_icon_sz,
+                    dock_icon_sz,
+                    cached.width,
+                    cached.height,
+                    &cached.premul_rgba,
+                    true,
+                    alpha,
+                );
+            } else {
+                let ico_col = match item.state {
+                    DockState::Focused => theme.fg_main,
+                    DockState::Minimized => theme.fg_muted,
+                    _ => theme.fg_soft,
+                };
+                draw_icon(&mut canvas, UiIcon::AppFallback, cx, ly + dock_pill_h * 0.5, BAR_ICON_SIZE, ico_col);
+            }
+            match item.state {
+                DockState::Focused => {
+                    let bh = 12.0;
+                    canvas.fill_rounded_rect(ind_x, ly + (dock_pill_h - bh) * 0.5, 2.0, bh, 1.0, theme.active_bg);
+                }
+                DockState::Running => {
+                    let bh = 6.0;
+                    canvas.fill_rounded_rect(ind_x, ly + (dock_pill_h - bh) * 0.5, 2.0, bh, 1.0, theme.fg_soft);
+                }
+                DockState::Minimized => {
+                    let bh = 4.0;
+                    canvas.fill_rounded_rect(ind_x, ly + (dock_pill_h - bh) * 0.5, 2.0, bh, 1.0, theme.fg_muted);
+                }
+                DockState::Pinned => {}
+            }
+            hits.push(HitRect {
+                x: pill_x,
+                y: ly,
+                w: pill_w,
+                h: dock_pill_h,
+                action: PillAction::Dock(di),
+            });
+            ly += dock_pill_h + 4.0;
+        }
+    }
+
+    // --- Center: 2-line Clock + vertical Media Controls ---
+    let now = Local::now();
+    let clk_hit_idx = hits.len();
+    let clk_hov = hover_idx == Some(clk_hit_idx);
+    canvas.fill_rounded_rect(
+        pill_x,
+        clk_y,
+        pill_w,
+        clk_h,
+        PILL_RADIUS,
+        if clk_hov { theme.elevated } else { theme.dialog },
+    );
+    canvas.draw_text_center(text, &now.format("%H").to_string(), cx, clk_y + 12.0, 12.0, theme.fg_main, None);
+    canvas.draw_text_center(text, &now.format("%M").to_string(), cx, clk_y + 26.0, 12.0, theme.fg_soft, None);
+    if status.dnd_enabled {
+        canvas.fill_circle(pill_x + pill_w - 5.0, clk_y + 5.0, 2.3, theme.alert_fg);
+    }
+    hits.push(HitRect {
+        x: pill_x,
+        y: clk_y,
+        w: pill_w,
+        h: clk_h,
+        action: PillAction::Calendar,
+    });
+
+    // --- Bottom-to-top: System Pills ---
+    let mut by = h - 8.0;
+    let tall_h = (pill_w + 10.0).max(36.0);
+    let mut bot_specs: Vec<(Option<UiIcon>, String, f32, Rgba, Rgba, PillAction)> = Vec::new();
+    bot_specs.push((
+        Some(UiIcon::Power),
+        String::new(),
+        pill_w,
+        theme.popover,
+        theme.fg_main,
+        PillAction::Menu("power".into()),
+    ));
+    let (aud_ico, aud_lbl) = parse_audio_pill(&status.audio);
+    bot_specs.push((
+        Some(aud_ico),
+        aud_lbl.to_string(),
+        tall_h,
+        theme.dialog,
+        theme.fg_soft,
+        PillAction::Audio,
+    ));
+    let bri_lbl = strip_leading_symbol(&status.brightness);
+    let (bri_bg, bri_fg) = if status.night_light_enabled {
+        (theme.popover, theme.fg_main)
+    } else {
+        (theme.dialog, theme.fg_soft)
+    };
+    bot_specs.push((
+        Some(UiIcon::Brightness),
+        bri_lbl.to_string(),
+        tall_h,
+        bri_bg,
+        bri_fg,
+        PillAction::Brightness,
+    ));
+    let (pp_ico, _) = parse_powerprofile_pill(&status.powerprofile);
+    bot_specs.push((
+        Some(pp_ico),
+        String::new(),
+        pill_w,
+        theme.dialog,
+        theme.fg_soft,
+        PillAction::PowerProfile,
+    ));
+    let fan_lbl = strip_leading_symbol(&status.fan);
+    bot_specs.push((
+        Some(UiIcon::Fan),
+        fan_lbl.to_string(),
+        tall_h,
+        theme.dialog,
+        theme.fg_soft,
+        PillAction::Menu("fan".into()),
+    ));
+    if let Some(secs) = status.recording_secs {
+        let rec_lbl = format!("{:02}:{:02}", secs / 60, secs % 60);
+        bot_specs.push((
+            Some(UiIcon::Stop),
+            rec_lbl,
+            tall_h,
+            theme.alert_bg,
+            theme.alert_fg,
+            PillAction::StopRecording,
+        ));
+    } else {
+        bot_specs.push((
+            Some(UiIcon::Camera),
+            String::new(),
+            pill_w,
+            theme.dialog,
+            theme.fg_soft,
+            PillAction::Capture,
+        ));
+    }
+    bot_specs.push((
+        Some(UiIcon::Wallpaper),
+        String::new(),
+        pill_w,
+        theme.dialog,
+        theme.fg_soft,
+        PillAction::Wallpaper,
+    ));
+
+    for (ico, lbl, ph, bg, fg, act) in bot_specs {
+        by -= ph;
+        draw_vertical_pill(
+            &mut canvas,
+            text,
+            &mut hits,
+            theme,
+            hover_idx,
+            pill_x,
+            by,
+            pill_w,
+            ph,
+            ico,
+            &lbl,
+            bg,
+            fg,
+            act,
+        );
+        by -= gap;
+    }
+
+    if let Some(ref media) = status.media {
+        let my = clk_y + clk_h + gap;
+        if my + media_ctrl_h <= by - 2.0 {
+            let m_pad = 2.0f32;
+            let btn_gap = 2.0f32;
+            canvas.fill_rounded_rect(pill_x, my, pill_w, media_ctrl_h, PILL_RADIUS, theme.dialog);
+            let btn_specs = [
+                (UiIcon::MediaPrev, PillAction::MediaPrev, false),
+                (
+                    if media.playing { UiIcon::MediaPause } else { UiIcon::MediaPlay },
+                    PillAction::MediaPlayPause,
+                    media.playing,
+                ),
+                (UiIcon::MediaNext, PillAction::MediaNext, false),
+            ];
+            let mut mby = my + m_pad;
+            for (ico, act, active) in btn_specs {
+                let hidx = hits.len();
+                let hovered = hover_idx == Some(hidx);
+                if hovered {
+                    canvas.fill_rounded_rect(ws_x, mby, ws_slot, ws_slot, 6.0, theme.elevated);
+                }
+                let ifg = if hovered || active { theme.fg_main } else { theme.fg_soft };
+                draw_icon(&mut canvas, ico, cx, mby + ws_slot * 0.5, 12.5, ifg);
+                hits.push(HitRect {
+                    x: pill_x,
+                    y: mby,
+                    w: pill_w,
+                    h: ws_slot,
+                    action: act,
+                });
+                mby += ws_slot + btn_gap;
+            }
+        }
     }
 
     Some(RenderedBar { canvas, hits })
@@ -586,7 +1211,12 @@ pub fn handle_bar_click(connector: &str, action: &PillAction, right_click: bool)
                 return Some(kind.clone());
             }
         }
-        PillAction::Dock(_) | PillAction::Capture | PillAction::StopRecording => {}
+        PillAction::Dock(_)
+        | PillAction::Capture
+        | PillAction::StopRecording
+        | PillAction::MediaPrev
+        | PillAction::MediaPlayPause
+        | PillAction::MediaNext => {}
         PillAction::Calendar => {
             if !right_click {
                 return Some("calendar".into());

@@ -7,6 +7,7 @@ use std::f32::consts::PI;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU8, Ordering};
 use tiny_skia::{
     FillRule, LineCap, LineJoin, Paint, PathBuilder, Rect, Stroke, Transform,
 };
@@ -47,6 +48,10 @@ pub enum UiIcon {
     Trash,
     Terminal,
     Desktop,
+    MediaPrev,
+    MediaPlay,
+    MediaPause,
+    MediaNext,
 }
 
 #[derive(Clone)]
@@ -56,8 +61,19 @@ pub struct CachedIcon {
     pub premul_rgba: Vec<u8>,
 }
 
+static ICON_SCALE_PCT: AtomicU8 = AtomicU8::new(100);
+
+pub fn set_icon_scale_pct(pct: u8) {
+    ICON_SCALE_PCT.store(pct.clamp(75, 135), Ordering::Relaxed);
+}
+
+pub fn icon_scale_factor() -> f32 {
+    (ICON_SCALE_PCT.load(Ordering::Relaxed) as f32) / 100.0
+}
+
 /// Draw a normalized 24x24 Lucide-style vector icon centered at `(cx, cy)` with uniform `size`.
 pub fn draw_icon(canvas: &mut Canvas, icon: UiIcon, cx: f32, cy: f32, size: f32, color: Rgba) {
+    let size = size * icon_scale_factor();
     let sc = canvas.scale.max(1) as f32;
     let unit = (size * sc) / 24.0;
     let ox = (cx - size * 0.5) * sc;
@@ -668,6 +684,66 @@ pub fn draw_icon(canvas: &mut Canvas, icon: UiIcon, cx: f32, cy: f32, size: f32,
             stand.move_to(b0x, b0y);
             stand.line_to(b1x, b1y);
             stroke_path(stand, pm);
+        }
+        UiIcon::MediaPrev => {
+            let mut bar = PathBuilder::new();
+            let (bx0, by0) = pt(5.5, 6.2);
+            let (bx1, by1) = pt(5.5, 17.8);
+            bar.move_to(bx0, by0);
+            bar.line_to(bx1, by1);
+            stroke_path(bar, pm);
+
+            let mut tri = PathBuilder::new();
+            let (x0, y0) = pt(18.2, 6.0);
+            let (x1, y1) = pt(9.2, 12.0);
+            let (x2, y2) = pt(18.2, 18.0);
+            tri.move_to(x0, y0);
+            tri.line_to(x1, y1);
+            tri.line_to(x2, y2);
+            tri.close();
+            if let Some(p) = tri.finish() {
+                pm.fill_path(&p, &paint, FillRule::Winding, Transform::identity(), None);
+            }
+        }
+        UiIcon::MediaPlay => {
+            let mut tri = PathBuilder::new();
+            let (x0, y0) = pt(7.2, 5.4);
+            let (x1, y1) = pt(19.0, 12.0);
+            let (x2, y2) = pt(7.2, 18.6);
+            tri.move_to(x0, y0);
+            tri.line_to(x1, y1);
+            tri.line_to(x2, y2);
+            tri.close();
+            if let Some(p) = tri.finish() {
+                pm.fill_path(&p, &paint, FillRule::Winding, Transform::identity(), None);
+            }
+        }
+        UiIcon::MediaPause => {
+            for px in [6.5f32, 13.7] {
+                if let Some(r) = rounded_rect_24(ox, oy, unit, px, 5.5, 3.8, 13.0, 1.2) {
+                    pm.fill_path(&r, &paint, FillRule::Winding, Transform::identity(), None);
+                }
+            }
+        }
+        UiIcon::MediaNext => {
+            let mut tri = PathBuilder::new();
+            let (x0, y0) = pt(5.8, 6.0);
+            let (x1, y1) = pt(14.8, 12.0);
+            let (x2, y2) = pt(5.8, 18.0);
+            tri.move_to(x0, y0);
+            tri.line_to(x1, y1);
+            tri.line_to(x2, y2);
+            tri.close();
+            if let Some(p) = tri.finish() {
+                pm.fill_path(&p, &paint, FillRule::Winding, Transform::identity(), None);
+            }
+
+            let mut bar = PathBuilder::new();
+            let (bx0, by0) = pt(18.5, 6.2);
+            let (bx1, by1) = pt(18.5, 17.8);
+            bar.move_to(bx0, by0);
+            bar.line_to(bx1, by1);
+            stroke_path(bar, pm);
         }
     }
 }

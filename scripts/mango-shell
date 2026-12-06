@@ -81,6 +81,12 @@ case "$cmd" in
             send_cmd "refresh $target" 2>/dev/null || true
         fi
         ;;
+    media)
+        act="${arg:-play-pause}"
+        if [ -S "$SOCK" ]; then
+            send_cmd "media $act" 2>/dev/null || true
+        fi
+        ;;
     toggle|open)
         target="${arg:-apps}"
         msg="$cmd $target"
@@ -91,7 +97,7 @@ case "$cmd" in
         wait_and_send "$msg"
         ;;
     *)
-        echo "Usage: mango-shell {daemon|restart|toggle <menu>|open <menu>|capture|show-desktop [monitor]|refresh <fan|powerprofile|brightness|audio|all>|reload-theme|close|quit}" >&2
+        echo "Usage: mango-shell {daemon|restart|toggle <menu>|open <menu>|capture|show-desktop [monitor]|media <play-pause|next|prev|stop>|refresh <fan|powerprofile|brightness|audio|media|all>|reload-theme|close|quit}" >&2
         exit 2
         ;;
 esac
