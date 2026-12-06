@@ -284,6 +284,31 @@ impl Theme {
         self.elevated.a = (wfrac.max(0.24) * 255.0).round() as u8;
         self.hover_btn.a = (wfrac.max(0.30) * 255.0).round() as u8;
     }
+
+    pub fn apply_border_color(&mut self, custom: bool, hue: u16, sat: u8) {
+        if !custom {
+            return;
+        }
+        if sat <= 2 {
+            if hue >= 180 {
+                // Crisp translucent white / glass rim
+                self.border = Rgba::new(0xe6, 0xe6, 0xe6, 170);
+                self.border_strong = Rgba::new(0xee, 0xee, 0xee, 195);
+                self.border_focus = Rgba::new(0xff, 0xff, 0xff, 235);
+            } else {
+                // Neutral matte gray
+                self.border = Rgba::new(0x6e, 0x6e, 0x6e, 220);
+                self.border_strong = Rgba::new(0x84, 0x84, 0x84, 235);
+                self.border_focus = Rgba::new(0xaa, 0xaa, 0xaa, 255);
+            }
+        } else {
+            let s = (sat.min(100) as f32 / 100.0).clamp(0.15, 1.0);
+            let h = hue as f32;
+            self.border = hls_to_rgba(h, 0.52, s, 225);
+            self.border_strong = hls_to_rgba(h, 0.60, s, 240);
+            self.border_focus = hls_to_rgba(h, 0.70, (s * 1.1).min(1.0), 255);
+        }
+    }
 }
 
 pub fn load_effective_theme(cfg: &ShellConfig) -> Theme {
@@ -293,5 +318,6 @@ pub fn load_effective_theme(cfg: &ShellConfig) -> Theme {
         build_tonal_theme(cfg.custom_hue as f32, cfg.custom_sat)
     };
     t.apply_surface_style(cfg.bar_opacity, cfg.widget_opacity, cfg.widget_bg_mode);
+    t.apply_border_color(cfg.border_custom_color, cfg.border_hue, cfg.border_sat);
     t
 }

@@ -892,6 +892,14 @@ fn default_icon_scale() -> u8 {
     100
 }
 
+fn default_font_weight() -> u16 {
+    500
+}
+
+fn default_border_hue() -> u16 {
+    210
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum WidgetBgMode {
@@ -974,6 +982,14 @@ pub struct ShellConfig {
     pub widget_bg_mode: WidgetBgMode,
     #[serde(default = "default_icon_scale")]
     pub icon_scale: u8,
+    #[serde(default = "default_font_weight")]
+    pub font_weight: u16,
+    #[serde(default)]
+    pub border_custom_color: bool,
+    #[serde(default = "default_border_hue")]
+    pub border_hue: u16,
+    #[serde(default)]
+    pub border_sat: u8,
 }
 
 impl Default for ShellConfig {
@@ -997,6 +1013,10 @@ impl Default for ShellConfig {
             widget_opacity: 100,
             widget_bg_mode: WidgetBgMode::Default,
             icon_scale: 100,
+            font_weight: 500,
+            border_custom_color: false,
+            border_hue: 210,
+            border_sat: 0,
         }
     }
 }

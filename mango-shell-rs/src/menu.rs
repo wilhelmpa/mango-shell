@@ -32,6 +32,13 @@ pub enum MenuAnchor {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WallpaperTab {
+    Wallpapers,
+    Colors,
+    Layout,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuKind {
     Apps,
     Layout,
@@ -96,10 +103,6 @@ impl MenuKind {
             Self::DesktopContext => 236,
         }
     }
-
-    pub fn has_search(self) -> bool {
-        matches!(self, Self::Apps | Self::Wallpaper)
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -139,9 +142,13 @@ pub enum MenuHitAction {
     ToggleTonalWallpaper,
     ToggleBlur,
     ToggleOverlayBorder,
+    SetBorderColorAuto,
+    SelectBorderColorPreset(u16, u8),
     SelectColorPreset(u16, u8),
     SetWidgetBgMode(WidgetBgMode),
+    SetFontWeight(u16),
     SetBarEdge(BarEdge),
+    SetWallpaperTab(WallpaperTab),
     DesktopOpen,
     DesktopCopy,
     DesktopCut,
@@ -235,6 +242,7 @@ pub struct MenuState {
     pub layouts: Vec<LayoutOption>,
     pub wallpapers: Vec<WallpaperItem>,
     pub current_wp: String,
+    pub wp_tab: WallpaperTab,
     pub thumbs: HashMap<String, ThumbRgba>,
     pub thumbs_pending: std::collections::HashSet<String>,
     pub thumb_gen: u64,
@@ -258,6 +266,8 @@ pub struct MenuState {
     pub hue_dragging: bool,
     pub sat_slider: Option<SliderRect>,
     pub sat_dragging: bool,
+    pub border_hue_slider: Option<SliderRect>,
+    pub border_hue_dragging: bool,
     pub opacity_slider: Option<SliderRect>,
     pub opacity_dragging: bool,
     pub blur_slider: Option<SliderRect>,
@@ -308,6 +318,7 @@ impl MenuState {
             layouts: Vec::new(),
             wallpapers: list_wallpapers(),
             current_wp: get_current_wallpaper(),
+            wp_tab: WallpaperTab::Wallpapers,
             thumbs: HashMap::new(),
             thumbs_pending: std::collections::HashSet::new(),
             thumb_gen: 0,
@@ -329,6 +340,8 @@ impl MenuState {
             hue_dragging: false,
             sat_slider: None,
             sat_dragging: false,
+            border_hue_slider: None,
+            border_hue_dragging: false,
             opacity_slider: None,
             opacity_dragging: false,
             blur_slider: None,
@@ -450,6 +463,7 @@ impl MenuState {
             || self.night_dragging
             || self.hue_dragging
             || self.sat_dragging
+            || self.border_hue_dragging
             || self.opacity_dragging
             || self.blur_dragging
             || self.font_scale_dragging
@@ -464,6 +478,7 @@ impl MenuState {
         self.night_dragging = false;
         self.hue_dragging = false;
         self.sat_dragging = false;
+        self.border_hue_dragging = false;
         self.opacity_dragging = false;
         self.blur_dragging = false;
         self.font_scale_dragging = false;
@@ -614,6 +629,7 @@ impl MenuState {
         self.night_slider = None;
         self.hue_slider = None;
         self.sat_slider = None;
+        self.border_hue_slider = None;
         self.opacity_slider = None;
         self.blur_slider = None;
         self.font_scale_slider = None;
@@ -2166,558 +2182,875 @@ impl MenuState {
         Some(canvas)
     }
 
+    fn draw_section_card(
+        canvas: &mut Canvas,
+        text: &mut TextEngine,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        title: &str,
+        theme: &Theme,
+        draw_border: bool,
+    ) {
+        canvas.fill_rounded_rect(x, y, w, h, 10.0, theme.dialog);
+        if draw_border {
+            canvas.stroke_rounded_rect(x, y, w, h, 10.0, 1.0, theme.border);
+        }
+        canvas.draw_text_left(text, title, x + 12.0, y + 14.0, 10.5, theme.fg_muted, None);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_design_slider(
+        canvas: &mut Canvas,
+        text: &mut TextEngine,
+        x: f32,
+        y: f32,
+        w: f32,
+        label: &str,
+        value_lbl: &str,
+        frac: f32,
+        active: bool,
+        theme: &Theme,
+    ) -> SliderRect {
+        canvas.draw_text_left(
+            text,
+            label,
+            x + 2.0,
+            y + 8.0,
+            12.0,
+            if active { theme.fg_soft } else { theme.fg_muted },
+            None,
+        );
+        canvas.draw_text_right(
+            text,
+            value_lbl,
+            x + w - 2.0,
+            y + 8.0,
+            12.0,
+            if active { theme.fg_main } else { theme.fg_muted },
+        );
+        let tr_x = x + 4.0;
+        let tr_w = (w - 8.0).max(16.0);
+        let tr_cy = y + 25.0;
+        canvas.fill_rounded_rect(tr_x, tr_cy - 2.2, tr_w, 4.4, 2.2, theme.trough);
+        let fill_w = (tr_w * frac.clamp(0.0, 1.0)).max(4.4);
+        canvas.fill_rounded_rect(
+            tr_x,
+            tr_cy - 2.2,
+            fill_w,
+            4.4,
+            2.2,
+            if active { theme.scale_highlight } else { theme.scrollbar_hover },
+        );
+        canvas.fill_circle(tr_x + tr_w * frac.clamp(0.0, 1.0), tr_cy, 6.0, theme.fg_main);
+        SliderRect {
+            x: tr_x - 6.0,
+            y: y + 13.0,
+            w: tr_w + 12.0,
+            h: 24.0,
+        }
+    }
+
     fn render_wallpaper(&mut self, w: f32, scale: i32, theme: &Theme, text: &mut TextEngine) -> Option<Canvas> {
         let matched = self.filtered_wallpapers();
-        let pad_x = 12.0f32;
+        let pad_x = 14.0f32;
         let pad_y = 12.0f32;
-        let hdr_h = 32.0f32;
-        let panel_h = 270.0f32;
-        let panel_gap = 8.0f32;
-        let search_h = 36.0f32;
-        let search_gap = 10.0f32;
+        let inner_w = w - 2.0 * pad_x;
+        let total_h: u32 = 504;
 
+        let tab_y = pad_y + 34.0;
+        let tab_h = 30.0f32;
+        let body_y = tab_y + tab_h + 10.0; // 86.0
+
+        self.card_height = total_h;
+
+        // Grid metrics (used only when WallpaperTab::Wallpapers is active)
+        let search_h = 34.0f32;
+        let search_gap = 8.0f32;
         let cols = 2usize;
         let col_gap = 12.0f32;
         let row_gap = 10.0f32;
-        let cell_w = ((w - 2.0 * pad_x - 10.0 - col_gap) / 2.0).floor();
-        let thumb_h = 144.0f32;
+        let cell_w = ((inner_w - 10.0 - col_gap) / 2.0).floor();
+        let thumb_h = 152.0f32;
         let label_h = 22.0f32;
         let cell_h = thumb_h + label_h;
-        let rows_cnt = (matched.len() + 1) / cols;
         let step = cell_h + row_gap;
+        let rows_cnt = (matched.len() + 1) / cols;
         let content_h = if rows_cnt == 0 {
             80.0
         } else {
             (rows_cnt as f32) * step - row_gap
         };
-        let view_top = pad_y + hdr_h + panel_h + panel_gap + search_h + search_gap;
-        let view_h = content_h.min(2.0 * cell_h + row_gap).max(80.0);
-        let total_h = (view_top + view_h + pad_y).ceil() as u32;
+        let view_top = body_y + search_h + search_gap; // 128.0
+        let view_h = (total_h as f32 - pad_y - view_top).max(80.0); // 364.0
 
-        self.card_height = total_h;
-        self.scroll_view_top = view_top;
-        self.scroll_view_h = view_h;
-        self.max_scroll = (content_h - view_h).max(0.0);
-        self.scroll_y = self.scroll_y.clamp(0.0, self.max_scroll);
-        if !matched.is_empty() {
-            self.selected_idx = self.selected_idx.min(matched.len() - 1);
+        if self.wp_tab == WallpaperTab::Wallpapers {
+            self.scroll_view_top = view_top;
+            self.scroll_view_h = view_h;
+            self.max_scroll = (content_h - view_h).max(0.0);
+            self.scroll_y = self.scroll_y.clamp(0.0, self.max_scroll);
+            if !matched.is_empty() {
+                self.selected_idx = self.selected_idx.min(matched.len() - 1);
+            } else {
+                self.selected_idx = 0;
+            }
         } else {
-            self.selected_idx = 0;
+            self.scroll_view_top = body_y;
+            self.scroll_view_h = (total_h as f32) - body_y - pad_y;
+            self.max_scroll = 0.0;
+            self.scroll_y = 0.0;
         }
 
         let mut canvas = Canvas::new(w as u32, total_h, scale)?;
-        Self::draw_card_frame(&mut canvas, w, total_h as f32, theme, self.shell_config.overlay_border, self.shell_config.blur_enabled);
-
-        let hdr_txt = format!("Wallpaper & Design  ·  {}", self.wallpapers.len());
-        canvas.draw_text_left(text, &hdr_txt, pad_x + 4.0, pad_y + 13.0, 12.0, theme.fg_muted, None);
-
-        // Random button
-        let rbtn_w = 96.0f32;
-        let rbtn_h = 26.0f32;
-        let rbtn_x = w - pad_x - rbtn_w;
-        let rbtn_y = pad_y;
-        let r_hit_idx = self.hits.len();
-        let r_hov = self.hover_hit == Some(r_hit_idx);
-        let r_col = if r_hov { theme.fg_main } else { theme.fg_soft };
-        canvas.stroke_rounded_rect(
-            rbtn_x,
-            rbtn_y,
-            rbtn_w,
-            rbtn_h,
-            8.0,
-            1.0,
-            if r_hov { theme.scrollbar_hover } else { theme.border_strong },
-        );
-        draw_icon(&mut canvas, UiIcon::Refresh, rbtn_x + 16.0, rbtn_y + rbtn_h * 0.5, 12.5, r_col);
-        canvas.draw_text_left(
-            text,
-            "Zufällig",
-            rbtn_x + 28.0,
-            rbtn_y + rbtn_h * 0.5,
-            12.0,
-            r_col,
-            None,
-        );
-        self.hits.push(MenuHit {
-            x: rbtn_x,
-            y: rbtn_y,
-            w: rbtn_w,
-            h: rbtn_h,
-            list_idx: None,
-            action: MenuHitAction::RandomWallpaper,
-        });
-
-        // --- Design Controls Panel (consistent typography across all controls) ---
-        let panel_y = pad_y + hdr_h;
-        let panel_w = w - 2.0 * pad_x;
-        canvas.fill_rounded_rect(pad_x, panel_y, panel_w, panel_h, 10.0, theme.dialog);
-        if self.shell_config.overlay_border || self.shell_config.widget_opacity >= 10 {
-            canvas.stroke_rounded_rect(pad_x, panel_y, panel_w, panel_h, 10.0, 1.0, theme.border);
-        }
-
-        let in_x = pad_x + 10.0;
-        let in_w = panel_w - 20.0;
-
-        // Row 1: Three toggles (Tonal from Wallpaper + Blur + Overlay Border)
-        let tog_y = panel_y + 8.0;
-        let tog_h = 28.0f32;
-        let tog_gap = 6.0f32;
-        let tog_w = ((in_w - 2.0 * tog_gap) / 3.0).floor();
-        let tonal_on = self.shell_config.tonal_from_wallpaper;
-        let blur_on = self.shell_config.blur_enabled;
-        let border_on = self.shell_config.overlay_border;
-        for (ti, (label, badge, active, act)) in [
-            (
-                "Tonal",
-                if tonal_on { "Wallp." } else { "Eigene" },
-                tonal_on,
-                MenuHitAction::ToggleTonalWallpaper,
-            ),
-            (
-                "Blur",
-                if blur_on { "Ein" } else { "Aus" },
-                blur_on,
-                MenuHitAction::ToggleBlur,
-            ),
-            (
-                "Rahmen",
-                if border_on { "Ein" } else { "Aus" },
-                border_on,
-                MenuHitAction::ToggleOverlayBorder,
-            ),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let bx = in_x + (ti as f32) * (tog_w + tog_gap);
-            let hidx = self.hits.len();
-            let hov = self.hover_hit == Some(hidx);
-            let bg = if active {
-                theme.elevated
-            } else if hov {
-                theme.hover_btn
-            } else {
-                theme.popover
-            };
-            canvas.fill_rounded_rect(bx, tog_y, tog_w, tog_h, 7.0, bg);
-            canvas.stroke_rounded_rect(
-                bx,
-                tog_y,
-                tog_w,
-                tog_h,
-                7.0,
-                1.0,
-                if active { theme.border_focus } else { theme.border_strong },
-            );
-            canvas.draw_text_left(
-                text,
-                label,
-                bx + 8.0,
-                tog_y + tog_h * 0.5,
-                12.0,
-                theme.fg_main,
-                None,
-            );
-            canvas.draw_text_right(
-                text,
-                badge,
-                bx + tog_w - 8.0,
-                tog_y + tog_h * 0.5,
-                11.0,
-                if active { theme.active_bg } else { theme.fg_muted },
-            );
-            self.hits.push(MenuHit {
-                x: bx,
-                y: tog_y,
-                w: tog_w,
-                h: tog_h,
-                list_idx: None,
-                action: act,
-            });
-        }
-
-        // Row 2: 8 Color Swatches + Rainbow Hue Picker
-        let row2_y = panel_y + 44.0;
-        let row2_cy = row2_y + 12.0;
-        let presets: [(u16, u8, Rgba); 8] = [
-            (0, 0, Rgba::new(0x70, 0x70, 0x70, 255)),
-            (212, 70, hls_to_rgba(212.0, 0.56, 0.72, 255)),
-            (238, 68, hls_to_rgba(238.0, 0.58, 0.70, 255)),
-            (275, 65, hls_to_rgba(275.0, 0.58, 0.68, 255)),
-            (338, 65, hls_to_rgba(338.0, 0.58, 0.70, 255)),
-            (32, 75, hls_to_rgba(32.0, 0.56, 0.76, 255)),
-            (152, 62, hls_to_rgba(152.0, 0.50, 0.64, 255)),
-            (184, 68, hls_to_rgba(184.0, 0.50, 0.68, 255)),
-        ];
-        for (si, (ph, ps, col)) in presets.iter().enumerate() {
-            let sx = in_x + 9.0 + (si as f32) * 21.0;
-            let hidx = self.hits.len();
-            let hov = self.hover_hit == Some(hidx);
-            let sel = !tonal_on
-                && self.shell_config.custom_sat == *ps
-                && (*ps == 0 || self.shell_config.custom_hue == *ph);
-            if sel || hov {
-                let rcol = if sel { theme.active_bg } else { theme.fg_muted };
-                canvas.fill_circle(sx, row2_cy, 8.8, rcol);
-                canvas.fill_circle(sx, row2_cy, 7.2, theme.dialog);
-            }
-            canvas.fill_circle(sx, row2_cy, 5.8, *col);
-            self.hits.push(MenuHit {
-                x: sx - 10.0,
-                y: row2_y,
-                w: 20.0,
-                h: 24.0,
-                list_idx: None,
-                action: MenuHitAction::SelectColorPreset(*ph, *ps),
-            });
-        }
-
-        let hue_x = in_x + 8.0 * 21.0 + 10.0;
-        let hue_w = (in_x + in_w) - hue_x - 4.0;
-        let segs = 48usize;
-        let seg_w = hue_w / (segs as f32);
-        for si in 0..segs {
-            let deg = (si as f32 / segs as f32) * 360.0;
-            let col = hls_to_rgba(deg, 0.55, 0.78, 255);
-            canvas.fill_rect(hue_x + (si as f32) * seg_w, row2_cy - 3.5, seg_w + 0.6, 7.0, col);
-        }
-        canvas.stroke_rounded_rect(hue_x, row2_cy - 3.5, hue_w, 7.0, 3.5, 1.0, theme.border_strong);
-        let h_frac = (self.shell_config.custom_hue.min(360) as f32) / 360.0;
-        let h_kx = hue_x + h_frac * hue_w;
-        let h_kcol = hls_to_rgba(
-            self.shell_config.custom_hue as f32,
-            0.58,
-            (self.shell_config.custom_sat as f32 / 100.0).clamp(0.15, 0.90),
-            255,
-        );
-        canvas.fill_circle(h_kx, row2_cy, 7.0, theme.fg_main);
-        canvas.fill_circle(h_kx, row2_cy, 5.0, h_kcol);
-        self.hue_slider = Some(SliderRect {
-            x: hue_x - 6.0,
-            y: row2_y,
-            w: hue_w + 12.0,
-            h: 24.0,
-        });
-
-        let half_w = ((in_w - 14.0) * 0.5).floor();
-        let col2_x = in_x + half_w + 14.0;
-
-        // Row 3: Two side-by-side sliders: Farbintensität (left) + Blur-Stärke (right)
-        let row3_y = panel_y + 74.0;
-        let sat_pct = self.shell_config.custom_sat.min(100);
-        canvas.draw_text_left(
-            text,
-            "Farbintensität",
-            in_x + 2.0,
-            row3_y + 8.0,
-            12.0,
-            if tonal_on { theme.fg_muted } else { theme.fg_soft },
-            None,
-        );
-        canvas.draw_text_right(
-            text,
-            &format!("{sat_pct}%"),
-            in_x + half_w - 2.0,
-            row3_y + 8.0,
-            12.0,
-            theme.fg_soft,
-        );
-        let sat_x = in_x + 4.0;
-        let sat_w = half_w - 8.0;
-        let sat_cy = row3_y + 25.0;
-        canvas.fill_rounded_rect(sat_x, sat_cy - 2.2, sat_w, 4.4, 2.2, theme.trough);
-        let sat_frac = (sat_pct as f32) / 100.0;
-        canvas.fill_rounded_rect(
-            sat_x,
-            sat_cy - 2.2,
-            (sat_w * sat_frac).max(4.4),
-            4.4,
-            2.2,
-            if tonal_on { theme.scrollbar_hover } else { theme.scale_highlight },
-        );
-        canvas.fill_circle(sat_x + sat_w * sat_frac, sat_cy, 6.0, theme.fg_main);
-        self.sat_slider = Some(SliderRect {
-            x: sat_x - 6.0,
-            y: row3_y + 14.0,
-            w: sat_w + 12.0,
-            h: 22.0,
-        });
-
-        let bl_str = self.shell_config.blur_strength.clamp(1, 15);
-        canvas.draw_text_left(
-            text,
-            "Blur-Stärke",
-            col2_x + 2.0,
-            row3_y + 8.0,
-            12.0,
-            if blur_on { theme.fg_soft } else { theme.fg_muted },
-            None,
-        );
-        canvas.draw_text_right(
-            text,
-            &if blur_on { format!("{bl_str} px") } else { "Aus".to_string() },
-            col2_x + half_w - 2.0,
-            row3_y + 8.0,
-            12.0,
-            if blur_on { theme.fg_main } else { theme.fg_muted },
-        );
-        let bl_x = col2_x + 4.0;
-        let bl_w = half_w - 8.0;
-        let bl_cy = row3_y + 25.0;
-        canvas.fill_rounded_rect(bl_x, bl_cy - 2.2, bl_w, 4.4, 2.2, theme.trough);
-        let bl_frac = ((bl_str - 1) as f32 / 14.0).clamp(0.0, 1.0);
-        canvas.fill_rounded_rect(
-            bl_x,
-            bl_cy - 2.2,
-            (bl_w * bl_frac).max(4.4),
-            4.4,
-            2.2,
-            if blur_on { theme.scale_highlight } else { theme.scrollbar_hover },
-        );
-        canvas.fill_circle(bl_x + bl_w * bl_frac, bl_cy, 6.0, theme.fg_main);
-        self.blur_slider = Some(SliderRect {
-            x: bl_x - 6.0,
-            y: row3_y + 14.0,
-            w: bl_w + 12.0,
-            h: 22.0,
-        });
-
-        // Row 4: Two side-by-side sliders: Hintergrund-Deckkraft (left) + Widget-Deckkraft (right)
-        let row4_y = panel_y + 114.0;
-        let op_pct = self.shell_config.bar_opacity.min(100);
-        canvas.draw_text_left(text, "Hintergrund", in_x + 2.0, row4_y + 8.0, 12.0, theme.fg_soft, None);
-        canvas.draw_text_right(text, &format!("{op_pct}%"), in_x + half_w - 2.0, row4_y + 8.0, 12.0, theme.fg_main);
-        let op_x = in_x + 4.0;
-        let op_w = half_w - 8.0;
-        let op_cy = row4_y + 25.0;
-        canvas.fill_rounded_rect(op_x, op_cy - 2.2, op_w, 4.4, 2.2, theme.trough);
-        let op_frac = (op_pct as f32 / 100.0).clamp(0.0, 1.0);
-        canvas.fill_rounded_rect(op_x, op_cy - 2.2, (op_w * op_frac).max(4.4), 4.4, 2.2, theme.scale_highlight);
-        canvas.fill_circle(op_x + op_w * op_frac, op_cy, 6.0, theme.fg_main);
-        self.opacity_slider = Some(SliderRect {
-            x: op_x - 6.0,
-            y: row4_y + 14.0,
-            w: op_w + 12.0,
-            h: 22.0,
-        });
-
-        let wop_pct = self.shell_config.widget_opacity.min(100);
-        canvas.draw_text_left(text, "Widget-Deckkraft", col2_x + 2.0, row4_y + 8.0, 12.0, theme.fg_soft, None);
-        canvas.draw_text_right(text, &format!("{wop_pct}%"), col2_x + half_w - 2.0, row4_y + 8.0, 12.0, theme.fg_main);
-        let wop_x = col2_x + 4.0;
-        let wop_w = half_w - 8.0;
-        let wop_cy = row4_y + 25.0;
-        canvas.fill_rounded_rect(wop_x, wop_cy - 2.2, wop_w, 4.4, 2.2, theme.trough);
-        let wop_frac = (wop_pct as f32 / 100.0).clamp(0.0, 1.0);
-        canvas.fill_rounded_rect(wop_x, wop_cy - 2.2, (wop_w * wop_frac).max(4.4), 4.4, 2.2, theme.scale_highlight);
-        canvas.fill_circle(wop_x + wop_w * wop_frac, wop_cy, 6.0, theme.fg_main);
-        self.widget_opacity_slider = Some(SliderRect {
-            x: wop_x - 6.0,
-            y: row4_y + 14.0,
-            w: wop_w + 12.0,
-            h: 22.0,
-        });
-
-        // Row 5: Two side-by-side sliders: Schriftgröße (left) + Symbolgröße (right)
-        let row5_y = panel_y + 154.0;
-        let fs_pct = self.shell_config.font_scale.clamp(85, 130);
-        canvas.draw_text_left(text, "Schriftgröße", in_x + 2.0, row5_y + 8.0, 12.0, theme.fg_soft, None);
-        canvas.draw_text_right(text, &format!("{fs_pct}%"), in_x + half_w - 2.0, row5_y + 8.0, 12.0, theme.fg_main);
-        let fs_x = in_x + 4.0;
-        let fs_w = half_w - 8.0;
-        let fs_cy = row5_y + 25.0;
-        canvas.fill_rounded_rect(fs_x, fs_cy - 2.2, fs_w, 4.4, 2.2, theme.trough);
-        let fs_frac = ((fs_pct - 85) as f32 / 45.0).clamp(0.0, 1.0);
-        canvas.fill_rounded_rect(fs_x, fs_cy - 2.2, (fs_w * fs_frac).max(4.4), 4.4, 2.2, theme.scale_highlight);
-        canvas.fill_circle(fs_x + fs_w * fs_frac, fs_cy, 6.0, theme.fg_main);
-        self.font_scale_slider = Some(SliderRect {
-            x: fs_x - 6.0,
-            y: row5_y + 14.0,
-            w: fs_w + 12.0,
-            h: 22.0,
-        });
-
-        let is_pct = self.shell_config.icon_scale.clamp(75, 135);
-        canvas.draw_text_left(text, "Symbolgröße", col2_x + 2.0, row5_y + 8.0, 12.0, theme.fg_soft, None);
-        canvas.draw_text_right(text, &format!("{is_pct}%"), col2_x + half_w - 2.0, row5_y + 8.0, 12.0, theme.fg_main);
-        let is_x = col2_x + 4.0;
-        let is_w = half_w - 8.0;
-        let is_cy = row5_y + 25.0;
-        canvas.fill_rounded_rect(is_x, is_cy - 2.2, is_w, 4.4, 2.2, theme.trough);
-        let is_frac = ((is_pct - 75) as f32 / 60.0).clamp(0.0, 1.0);
-        canvas.fill_rounded_rect(is_x, is_cy - 2.2, (is_w * is_frac).max(4.4), 4.4, 2.2, theme.scale_highlight);
-        canvas.fill_circle(is_x + is_w * is_frac, is_cy, 6.0, theme.fg_main);
-        self.icon_scale_slider = Some(SliderRect {
-            x: is_x - 6.0,
-            y: row5_y + 14.0,
-            w: is_w + 12.0,
-            h: 22.0,
-        });
-
-        // Row 6: Dock-Größe (left) + Widget-Ton (right)
-        let row6_y = panel_y + 194.0;
-        let dk_sz = self.shell_config.dock_size.clamp(20, 36);
-        canvas.draw_text_left(text, "Dock-Größe", in_x + 2.0, row6_y + 8.0, 12.0, theme.fg_soft, None);
-        canvas.draw_text_right(text, &format!("{dk_sz} px"), in_x + half_w - 2.0, row6_y + 8.0, 12.0, theme.fg_main);
-        let dk_x = in_x + 4.0;
-        let dk_w = half_w - 8.0;
-        let dk_cy = row6_y + 25.0;
-        canvas.fill_rounded_rect(dk_x, dk_cy - 2.2, dk_w, 4.4, 2.2, theme.trough);
-        let dk_frac = ((dk_sz - 20) as f32 / 16.0).clamp(0.0, 1.0);
-        canvas.fill_rounded_rect(dk_x, dk_cy - 2.2, (dk_w * dk_frac).max(4.4), 4.4, 2.2, theme.scale_highlight);
-        canvas.fill_circle(dk_x + dk_w * dk_frac, dk_cy, 6.0, theme.fg_main);
-        self.dock_size_slider = Some(SliderRect {
-            x: dk_x - 6.0,
-            y: row6_y + 14.0,
-            w: dk_w + 12.0,
-            h: 22.0,
-        });
-
-        canvas.draw_text_left(text, "Widget-Ton", col2_x + 2.0, row6_y + 6.0, 12.0, theme.fg_soft, None);
-        let wmodes = [
-            ("Tief", WidgetBgMode::Dark),
-            ("Std", WidgetBgMode::Default),
-            ("Klar", WidgetBgMode::Bright),
-        ];
-        let wchip_gap = 5.0f32;
-        let wchip_w = ((half_w - 2.0 * wchip_gap) / 3.0).floor();
-        let wchip_h = 22.0f32;
-        let wchip_y = row6_y + 15.0;
-        for (wi, (lbl, mode_val)) in wmodes.iter().enumerate() {
-            let bx = col2_x + (wi as f32) * (wchip_w + wchip_gap);
-            let hidx = self.hits.len();
-            let hov = self.hover_hit == Some(hidx);
-            let act = self.shell_config.widget_bg_mode == *mode_val;
-            let cbg = if act {
-                theme.active_bg
-            } else if hov {
-                theme.hover_btn
-            } else {
-                theme.popover
-            };
-            let cfg = if act { theme.fg_dark } else { theme.fg_soft };
-            canvas.fill_rounded_rect(bx, wchip_y, wchip_w, wchip_h, 6.0, cbg);
-            canvas.draw_text_center(text, lbl, bx + wchip_w * 0.5, wchip_y + wchip_h * 0.5, 11.0, cfg, None);
-            self.hits.push(MenuHit {
-                x: bx,
-                y: wchip_y,
-                w: wchip_w,
-                h: wchip_h,
-                list_idx: None,
-                action: MenuHitAction::SetWidgetBgMode(*mode_val),
-            });
-        }
-
-        // Row 7: Bar / Dock Position (Unten, Oben, Links, Rechts)
-        let row7_y = panel_y + 236.0;
-        canvas.draw_text_left(text, "Position", in_x + 2.0, row7_y + 13.0, 12.0, theme.fg_soft, None);
-        let edges = [
-            ("Unten", BarEdge::Bottom),
-            ("Oben", BarEdge::Top),
-            ("Links", BarEdge::Left),
-            ("Rechts", BarEdge::Right),
-        ];
-        let chips_x = in_x + 76.0;
-        let chip_gap = 6.0f32;
-        let chip_w = (((in_x + in_w) - chips_x - 3.0 * chip_gap) / 4.0).floor();
-        let chip_h = 26.0f32;
-        for (ei, (lbl, edge_val)) in edges.iter().enumerate() {
-            let bx = chips_x + (ei as f32) * (chip_w + chip_gap);
-            let hidx = self.hits.len();
-            let hov = self.hover_hit == Some(hidx);
-            let act = self.shell_config.bar_edge == *edge_val;
-            let cbg = if act {
-                theme.active_bg
-            } else if hov {
-                theme.hover_btn
-            } else {
-                theme.popover
-            };
-            let cfg = if act { theme.fg_dark } else { theme.fg_soft };
-            canvas.fill_rounded_rect(bx, row7_y, chip_w, chip_h, 7.0, cbg);
-            canvas.draw_text_center(text, lbl, bx + chip_w * 0.5, row7_y + chip_h * 0.5, 11.5, cfg, None);
-            self.hits.push(MenuHit {
-                x: bx,
-                y: row7_y,
-                w: chip_w,
-                h: chip_h,
-                list_idx: None,
-                action: MenuHitAction::SetBarEdge(*edge_val),
-            });
-        }
-
-        self.draw_search_box(
+        Self::draw_card_frame(
             &mut canvas,
-            text,
-            pad_x,
-            panel_y + panel_h + panel_gap,
-            w - 2.0 * pad_x,
-            "Wallpaper suchen…",
+            w,
+            total_h as f32,
             theme,
+            self.shell_config.overlay_border,
+            self.shell_config.blur_enabled,
         );
 
-        let mut view = Canvas::new(w as u32, view_h.ceil() as u32, scale)?;
-        for (grid_i, &wp_idx) in matched.iter().enumerate() {
-            let r = grid_i / cols;
-            let c = grid_i % cols;
-            let x = pad_x + (c as f32) * (cell_w + col_gap);
-            let ry = (r as f32) * step - self.scroll_y;
-            if ry + cell_h <= 0.0 || ry >= view_h {
-                continue;
-            }
-            let item = &self.wallpapers[wp_idx];
-            let is_act = !self.current_wp.is_empty() && item.path == self.current_wp;
-            let hit_idx = self.hits.len();
-            let highlighted = is_act || self.selected_idx == grid_i || self.hover_hit == Some(hit_idx);
-
-            view.fill_rounded_rect(x, ry, cell_w, thumb_h, 9.0, theme.thumb);
-            if let Some(th) = self.thumbs.get(&item.path) {
-                view.blit_rgba_rounded(x, ry, cell_w, thumb_h, 9.0, th.width, th.height, &th.data);
-            }
-            let (bd_w, bd_col) = if is_act {
-                (1.5, theme.fg_main)
-            } else if highlighted {
-                (1.2, theme.wp_frame_hover)
-            } else {
-                (1.0, theme.trough)
-            };
-            view.stroke_rounded_rect(x, ry, cell_w, thumb_h, 9.0, bd_w, bd_col);
-
-            if is_act {
-                let px = x + cell_w - 22.0;
-                let py = ry + 6.0;
-                view.fill_rounded_rect(px, py, 16.0, 16.0, 8.0, theme.bg);
-                view.draw_text_center(text, "●", px + 8.0, py + 8.0, 8.5, theme.fg_main, None);
-            }
-
-            view.draw_text_left(
-                text,
-                &item.title,
-                x + 2.0,
-                ry + thumb_h + 12.0,
-                12.0,
-                if highlighted { theme.fg_main } else { theme.fg_soft },
-                Some(cell_w - 4.0),
+        // --- Header ---
+        canvas.draw_text_left(text, "Design & Wallpaper", pad_x + 2.0, pad_y + 13.0, 13.0, theme.fg_main, None);
+        if self.wp_tab == WallpaperTab::Wallpapers {
+            let rbtn_w = 96.0f32;
+            let rbtn_h = 26.0f32;
+            let rbtn_x = w - pad_x - rbtn_w;
+            let rbtn_y = pad_y;
+            let r_hit_idx = self.hits.len();
+            let r_hov = self.hover_hit == Some(r_hit_idx);
+            let r_col = if r_hov { theme.fg_main } else { theme.fg_soft };
+            canvas.fill_rounded_rect(
+                rbtn_x,
+                rbtn_y,
+                rbtn_w,
+                rbtn_h,
+                8.0,
+                if r_hov { theme.hover_btn } else { theme.popover },
             );
-
-            let vy0 = (view_top + ry).max(view_top);
-            let vy1 = (view_top + ry + cell_h).min(view_top + view_h);
+            canvas.stroke_rounded_rect(
+                rbtn_x,
+                rbtn_y,
+                rbtn_w,
+                rbtn_h,
+                8.0,
+                1.0,
+                if r_hov { theme.scrollbar_hover } else { theme.border_strong },
+            );
+            draw_icon(&mut canvas, UiIcon::Refresh, rbtn_x + 15.0, rbtn_y + rbtn_h * 0.5, 12.0, r_col);
+            canvas.draw_text_left(text, "Zufällig", rbtn_x + 27.0, rbtn_y + rbtn_h * 0.5, 11.5, r_col, None);
             self.hits.push(MenuHit {
-                x,
-                y: vy0,
-                w: cell_w,
-                h: (vy1 - vy0).max(0.0),
-                list_idx: Some(grid_i),
-                action: MenuHitAction::ApplyWallpaper(item.path.clone()),
+                x: rbtn_x,
+                y: rbtn_y,
+                w: rbtn_w,
+                h: rbtn_h,
+                list_idx: None,
+                action: MenuHitAction::RandomWallpaper,
+            });
+        } else {
+            let status_txt = match self.wp_tab {
+                WallpaperTab::Colors => {
+                    if self.shell_config.blur_enabled {
+                        format!(
+                            "{}% Deckkraft · Blur {} px",
+                            self.shell_config.bar_opacity,
+                            self.shell_config.blur_strength.clamp(1, 15)
+                        )
+                    } else {
+                        format!("{}% Deckkraft · 0% GPU-Blur", self.shell_config.bar_opacity)
+                    }
+                }
+                WallpaperTab::Layout => {
+                    let edge_lbl = match self.shell_config.bar_edge {
+                        BarEdge::Bottom => "Unten",
+                        BarEdge::Top => "Oben",
+                        BarEdge::Left => "Links",
+                        BarEdge::Right => "Rechts",
+                    };
+                    format!("{} · {} · {}%", edge_lbl, self.shell_config.font_weight, self.shell_config.font_scale)
+                }
+                WallpaperTab::Wallpapers => String::new(),
+            };
+            canvas.draw_text_right(text, &status_txt, w - pad_x - 2.0, pad_y + 13.0, 11.0, theme.fg_muted);
+        }
+
+        // --- Segmented 3-Tab Switcher ---
+        canvas.fill_rounded_rect(pad_x, tab_y, inner_w, tab_h, 9.0, theme.dialog);
+        let card_bd = self.shell_config.overlay_border || self.shell_config.widget_opacity >= 10;
+        if card_bd {
+            canvas.stroke_rounded_rect(pad_x, tab_y, inner_w, tab_h, 9.0, 1.0, theme.border);
+        }
+        let seg_pad = 3.0f32;
+        let seg_gap = 4.0f32;
+        let seg_w = ((inner_w - 2.0 * seg_pad - 2.0 * seg_gap) / 3.0).floor();
+        let seg_h = tab_h - 2.0 * seg_pad;
+        let tabs = [
+            (WallpaperTab::Wallpapers, format!("Wallpaper ({})", self.wallpapers.len())),
+            (WallpaperTab::Colors, "Farben & Glas".to_string()),
+            (WallpaperTab::Layout, "Layout & Schrift".to_string()),
+        ];
+        for (ti, (tab_val, lbl)) in tabs.iter().enumerate() {
+            let bx = pad_x + seg_pad + (ti as f32) * (seg_w + seg_gap);
+            let by = tab_y + seg_pad;
+            let hidx = self.hits.len();
+            let hov = self.hover_hit == Some(hidx);
+            let act = self.wp_tab == *tab_val;
+            if act {
+                canvas.fill_rounded_rect(bx, by, seg_w, seg_h, 7.0, theme.active_bg);
+            } else if hov {
+                canvas.fill_rounded_rect(bx, by, seg_w, seg_h, 7.0, theme.hover_btn);
+            }
+            let fg = if act {
+                theme.fg_dark
+            } else if hov {
+                theme.fg_main
+            } else {
+                theme.fg_soft
+            };
+            canvas.draw_text_center(text, lbl, bx + seg_w * 0.5, by + seg_h * 0.5, 11.5, fg, None);
+            self.hits.push(MenuHit {
+                x: bx,
+                y: by,
+                w: seg_w,
+                h: seg_h,
+                list_idx: None,
+                action: MenuHitAction::SetWallpaperTab(*tab_val),
             });
         }
 
-        if matched.is_empty() {
-            view.draw_text_center(text, "Keine Wallpaper gefunden", w * 0.5, 40.0, 12.0, theme.fg_muted, None);
-        }
+        match self.wp_tab {
+            WallpaperTab::Wallpapers => {
+                self.draw_search_box(&mut canvas, text, pad_x, body_y, inner_w, "Wallpaper suchen…", theme);
 
-        canvas.blit_canvas(0.0, view_top, &view);
-        self.draw_scrollbar(&mut canvas, w, view_top, view_h, content_h, theme);
+                let mut view = Canvas::new(w as u32, view_h.ceil() as u32, scale)?;
+                for (grid_i, &wp_idx) in matched.iter().enumerate() {
+                    let r = grid_i / cols;
+                    let c = grid_i % cols;
+                    let x = pad_x + (c as f32) * (cell_w + col_gap);
+                    let ry = (r as f32) * step - self.scroll_y;
+                    if ry + cell_h <= 0.0 || ry >= view_h {
+                        continue;
+                    }
+                    let item = &self.wallpapers[wp_idx];
+                    let is_act = !self.current_wp.is_empty() && item.path == self.current_wp;
+                    let hit_idx = self.hits.len();
+                    let highlighted = is_act || self.selected_idx == grid_i || self.hover_hit == Some(hit_idx);
+
+                    view.fill_rounded_rect(x, ry, cell_w, thumb_h, 9.0, theme.thumb);
+                    if let Some(th) = self.thumbs.get(&item.path) {
+                        view.blit_rgba_rounded(x, ry, cell_w, thumb_h, 9.0, th.width, th.height, &th.data);
+                    }
+                    let (bd_w, bd_col) = if is_act {
+                        (1.5, theme.fg_main)
+                    } else if highlighted {
+                        (1.2, theme.wp_frame_hover)
+                    } else {
+                        (1.0, theme.trough)
+                    };
+                    view.stroke_rounded_rect(x, ry, cell_w, thumb_h, 9.0, bd_w, bd_col);
+
+                    if is_act {
+                        let px = x + cell_w - 22.0;
+                        let py = ry + 6.0;
+                        view.fill_rounded_rect(px, py, 16.0, 16.0, 8.0, theme.bg);
+                        view.draw_text_center(text, "●", px + 8.0, py + 8.0, 8.5, theme.fg_main, None);
+                    }
+
+                    view.draw_text_left(
+                        text,
+                        &item.title,
+                        x + 2.0,
+                        ry + thumb_h + 12.0,
+                        12.0,
+                        if highlighted { theme.fg_main } else { theme.fg_soft },
+                        Some(cell_w - 4.0),
+                    );
+
+                    let vy0 = (view_top + ry).max(view_top);
+                    let vy1 = (view_top + ry + cell_h).min(view_top + view_h);
+                    self.hits.push(MenuHit {
+                        x,
+                        y: vy0,
+                        w: cell_w,
+                        h: (vy1 - vy0).max(0.0),
+                        list_idx: Some(grid_i),
+                        action: MenuHitAction::ApplyWallpaper(item.path.clone()),
+                    });
+                }
+
+                if matched.is_empty() {
+                    view.draw_text_center(text, "Keine Wallpaper gefunden", w * 0.5, 40.0, 12.0, theme.fg_muted, None);
+                }
+
+                canvas.blit_canvas(0.0, view_top, &view);
+                self.draw_scrollbar(&mut canvas, w, view_top, view_h, content_h, theme);
+            }
+            WallpaperTab::Colors => {
+                let in_x = pad_x + 12.0;
+                let in_w = inner_w - 24.0;
+                let half_w = ((in_w - 16.0) * 0.5).floor();
+                let col2_x = in_x + half_w + 16.0;
+
+                // Card 1: FARBE (y = 86, h = 126)
+                let c1_y = body_y;
+                let c1_h = 126.0f32;
+                Self::draw_section_card(&mut canvas, text, pad_x, c1_y, inner_w, c1_h, "FARBE", theme, card_bd);
+
+                let tonal_on = self.shell_config.tonal_from_wallpaper;
+                let tw = 178.0f32;
+                let tx = pad_x + inner_w - 12.0 - tw;
+                let ty = c1_y + 6.0;
+                let thidx = self.hits.len();
+                let thov = self.hover_hit == Some(thidx);
+                canvas.fill_rounded_rect(
+                    tx,
+                    ty,
+                    tw,
+                    22.0,
+                    6.0,
+                    if tonal_on { theme.elevated } else if thov { theme.hover_btn } else { theme.popover },
+                );
+                canvas.draw_text_left(text, "Quelle:", tx + 8.0, ty + 11.0, 11.0, theme.fg_soft, None);
+                canvas.draw_text_right(
+                    text,
+                    if tonal_on { "Wallpaper" } else { "Eigene Farbe" },
+                    tx + tw - 8.0,
+                    ty + 11.0,
+                    11.0,
+                    if tonal_on { theme.active_bg } else { theme.fg_main },
+                );
+                self.hits.push(MenuHit {
+                    x: tx,
+                    y: ty,
+                    w: tw,
+                    h: 22.0,
+                    list_idx: None,
+                    action: MenuHitAction::ToggleTonalWallpaper,
+                });
+
+                // Presets + Hue Rainbow
+                let row_hue_y = c1_y + 38.0;
+                let row_hue_cy = row_hue_y + 12.0;
+                let presets: [(u16, u8, Rgba); 8] = [
+                    (0, 0, Rgba::new(0x70, 0x70, 0x70, 255)),
+                    (212, 70, hls_to_rgba(212.0, 0.56, 0.72, 255)),
+                    (238, 68, hls_to_rgba(238.0, 0.58, 0.70, 255)),
+                    (275, 65, hls_to_rgba(275.0, 0.58, 0.68, 255)),
+                    (338, 65, hls_to_rgba(338.0, 0.58, 0.70, 255)),
+                    (32, 75, hls_to_rgba(32.0, 0.56, 0.76, 255)),
+                    (152, 62, hls_to_rgba(152.0, 0.50, 0.64, 255)),
+                    (184, 68, hls_to_rgba(184.0, 0.50, 0.68, 255)),
+                ];
+                for (si, (ph, ps, col)) in presets.iter().enumerate() {
+                    let sx = in_x + 9.0 + (si as f32) * 21.0;
+                    let hidx = self.hits.len();
+                    let hov = self.hover_hit == Some(hidx);
+                    let sel = !tonal_on
+                        && self.shell_config.custom_sat == *ps
+                        && (*ps == 0 || self.shell_config.custom_hue == *ph);
+                    if sel || hov {
+                        let rcol = if sel { theme.active_bg } else { theme.fg_muted };
+                        canvas.fill_circle(sx, row_hue_cy, 8.8, rcol);
+                        canvas.fill_circle(sx, row_hue_cy, 7.2, theme.dialog);
+                    }
+                    canvas.fill_circle(sx, row_hue_cy, 5.8, *col);
+                    self.hits.push(MenuHit {
+                        x: sx - 10.0,
+                        y: row_hue_y,
+                        w: 20.0,
+                        h: 24.0,
+                        list_idx: None,
+                        action: MenuHitAction::SelectColorPreset(*ph, *ps),
+                    });
+                }
+
+                let hue_x = in_x + 8.0 * 21.0 + 10.0;
+                let hue_w = (in_x + in_w) - hue_x - 4.0;
+                let segs = 48usize;
+                let seg_w = hue_w / (segs as f32);
+                for si in 0..segs {
+                    let deg = (si as f32 / segs as f32) * 360.0;
+                    let col = hls_to_rgba(deg, 0.55, 0.78, 255);
+                    canvas.fill_rect(hue_x + (si as f32) * seg_w, row_hue_cy - 3.5, seg_w + 0.6, 7.0, col);
+                }
+                canvas.stroke_rounded_rect(hue_x, row_hue_cy - 3.5, hue_w, 7.0, 3.5, 1.0, theme.border_strong);
+                let h_frac = (self.shell_config.custom_hue.min(360) as f32) / 360.0;
+                let h_kx = hue_x + h_frac * hue_w;
+                let h_kcol = hls_to_rgba(
+                    self.shell_config.custom_hue as f32,
+                    0.58,
+                    (self.shell_config.custom_sat as f32 / 100.0).clamp(0.15, 0.90),
+                    255,
+                );
+                canvas.fill_circle(h_kx, row_hue_cy, 7.0, theme.fg_main);
+                canvas.fill_circle(h_kx, row_hue_cy, 5.0, h_kcol);
+                self.hue_slider = Some(SliderRect {
+                    x: hue_x - 6.0,
+                    y: row_hue_y,
+                    w: hue_w + 12.0,
+                    h: 24.0,
+                });
+
+                let sat_pct = self.shell_config.custom_sat.min(100);
+                let sat_lbl = if tonal_on {
+                    format!("{sat_pct}% (Wallpaper)")
+                } else {
+                    format!("{sat_pct}%")
+                };
+                self.sat_slider = Some(Self::draw_design_slider(
+                    &mut canvas,
+                    text,
+                    in_x,
+                    c1_y + 74.0,
+                    in_w,
+                    "Farbintensität",
+                    &sat_lbl,
+                    (sat_pct as f32) / 100.0,
+                    !tonal_on,
+                    theme,
+                ));
+
+                // Card 2: FLÄCHEN & TRANSPARENZ (y = 222, h = 114)
+                let c2_y = c1_y + c1_h + 10.0;
+                let c2_h = 114.0f32;
+                Self::draw_section_card(&mut canvas, text, pad_x, c2_y, inner_w, c2_h, "FLÄCHEN & TRANSPARENZ", theme, card_bd);
+
+                let op_pct = self.shell_config.bar_opacity.min(100);
+                self.opacity_slider = Some(Self::draw_design_slider(
+                    &mut canvas,
+                    text,
+                    in_x,
+                    c2_y + 28.0,
+                    half_w,
+                    "Hintergrund",
+                    &format!("{op_pct}%"),
+                    (op_pct as f32) / 100.0,
+                    true,
+                    theme,
+                ));
+
+                let wop_pct = self.shell_config.widget_opacity.min(100);
+                self.widget_opacity_slider = Some(Self::draw_design_slider(
+                    &mut canvas,
+                    text,
+                    col2_x,
+                    c2_y + 28.0,
+                    half_w,
+                    "Widget-Deckkraft",
+                    &format!("{wop_pct}%"),
+                    (wop_pct as f32) / 100.0,
+                    true,
+                    theme,
+                ));
+
+                let wt_y = c2_y + 76.0;
+                canvas.draw_text_left(text, "Widget-Ton", in_x + 2.0, wt_y + 13.0, 12.0, theme.fg_soft, None);
+                let wt_x = in_x + 110.0;
+                let wt_gap = 6.0f32;
+                let wt_w = (((in_x + in_w) - wt_x - 2.0 * wt_gap) / 3.0).floor();
+                for (wi, (lbl, mode_val)) in [
+                    ("Tief", WidgetBgMode::Dark),
+                    ("Standard", WidgetBgMode::Default),
+                    ("Klar", WidgetBgMode::Bright),
+                ]
+                .iter()
+                .enumerate()
+                {
+                    let bx = wt_x + (wi as f32) * (wt_w + wt_gap);
+                    let hidx = self.hits.len();
+                    let hov = self.hover_hit == Some(hidx);
+                    let act = self.shell_config.widget_bg_mode == *mode_val;
+                    let cbg = if act {
+                        theme.active_bg
+                    } else if hov {
+                        theme.hover_btn
+                    } else {
+                        theme.popover
+                    };
+                    let cfg = if act { theme.fg_dark } else { theme.fg_soft };
+                    canvas.fill_rounded_rect(bx, wt_y, wt_w, 26.0, 7.0, cbg);
+                    canvas.draw_text_center(text, lbl, bx + wt_w * 0.5, wt_y + 13.0, 11.5, cfg, None);
+                    self.hits.push(MenuHit {
+                        x: bx,
+                        y: wt_y,
+                        w: wt_w,
+                        h: 26.0,
+                        list_idx: None,
+                        action: MenuHitAction::SetWidgetBgMode(*mode_val),
+                    });
+                }
+
+                // Card 3: EFFEKTE & RAHMEN (y = 346, h = 144)
+                let c3_y = c2_y + c2_h + 10.0;
+                let c3_h = (total_h as f32) - pad_y - c3_y; // 146.0
+                Self::draw_section_card(&mut canvas, text, pad_x, c3_y, inner_w, c3_h, "EFFEKTE & RAHMEN", theme, card_bd);
+
+                let blur_on = self.shell_config.blur_enabled;
+                let border_on = self.shell_config.overlay_border;
+                let tog_y = c3_y + 28.0;
+                let tog_h = 28.0f32;
+                let tog_gap = 10.0f32;
+                let tog_w = ((in_w - tog_gap) * 0.5).floor();
+                for (ti, (label, badge, active, act)) in [
+                    (
+                        "Blur",
+                        if blur_on { "Ein" } else { "Aus · 0% GPU" },
+                        blur_on,
+                        MenuHitAction::ToggleBlur,
+                    ),
+                    (
+                        "Overlay-Rahmen",
+                        if border_on { "Ein" } else { "Aus" },
+                        border_on,
+                        MenuHitAction::ToggleOverlayBorder,
+                    ),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let bx = in_x + (ti as f32) * (tog_w + tog_gap);
+                    let hidx = self.hits.len();
+                    let hov = self.hover_hit == Some(hidx);
+                    let bg = if active {
+                        theme.elevated
+                    } else if hov {
+                        theme.hover_btn
+                    } else {
+                        theme.popover
+                    };
+                    canvas.fill_rounded_rect(bx, tog_y, tog_w, tog_h, 7.0, bg);
+                    canvas.stroke_rounded_rect(
+                        bx,
+                        tog_y,
+                        tog_w,
+                        tog_h,
+                        7.0,
+                        1.0,
+                        if active { theme.border_focus } else { theme.border_strong },
+                    );
+                    canvas.draw_text_left(text, label, bx + 10.0, tog_y + tog_h * 0.5, 12.0, theme.fg_main, None);
+                    canvas.draw_text_right(
+                        text,
+                        badge,
+                        bx + tog_w - 10.0,
+                        tog_y + tog_h * 0.5,
+                        11.0,
+                        if active { theme.active_bg } else { theme.fg_muted },
+                    );
+                    self.hits.push(MenuHit {
+                        x: bx,
+                        y: tog_y,
+                        w: tog_w,
+                        h: tog_h,
+                        list_idx: None,
+                        action: act,
+                    });
+                }
+
+                let bl_str = self.shell_config.blur_strength.clamp(1, 15);
+                let bl_lbl = if blur_on { format!("{bl_str} px") } else { "Aus".to_string() };
+                self.blur_slider = Some(Self::draw_design_slider(
+                    &mut canvas,
+                    text,
+                    in_x,
+                    c3_y + 64.0,
+                    in_w,
+                    "Blur-Stärke",
+                    &bl_lbl,
+                    ((bl_str - 1) as f32) / 14.0,
+                    blur_on,
+                    theme,
+                ));
+
+                // Rahmenfarbe row
+                let bc_y = c3_y + 108.0;
+                let bc_cy = bc_y + 12.0;
+                canvas.draw_text_left(
+                    text,
+                    "Rahmenfarbe",
+                    in_x + 2.0,
+                    bc_cy,
+                    12.0,
+                    if border_on { theme.fg_soft } else { theme.fg_muted },
+                    None,
+                );
+                let auto_x = in_x + 92.0;
+                let auto_w = 46.0f32;
+                let auto_on = !self.shell_config.border_custom_color;
+                let aidx = self.hits.len();
+                let ahov = self.hover_hit == Some(aidx);
+                canvas.fill_rounded_rect(
+                    auto_x,
+                    bc_y + 1.0,
+                    auto_w,
+                    22.0,
+                    6.0,
+                    if auto_on { theme.active_bg } else if ahov { theme.hover_btn } else { theme.popover },
+                );
+                canvas.draw_text_center(
+                    text,
+                    "Auto",
+                    auto_x + auto_w * 0.5,
+                    bc_cy,
+                    11.0,
+                    if auto_on { theme.fg_dark } else { theme.fg_soft },
+                    None,
+                );
+                self.hits.push(MenuHit {
+                    x: auto_x,
+                    y: bc_y + 1.0,
+                    w: auto_w,
+                    h: 22.0,
+                    list_idx: None,
+                    action: MenuHitAction::SetBorderColorAuto,
+                });
+
+                let bpresets: [(u16, u8, Rgba); 7] = [
+                    (360, 0, Rgba::new(0xec, 0xec, 0xec, 255)),
+                    (0, 0, Rgba::new(0x76, 0x76, 0x76, 255)),
+                    (212, 75, hls_to_rgba(212.0, 0.58, 0.78, 255)),
+                    (275, 70, hls_to_rgba(275.0, 0.60, 0.72, 255)),
+                    (338, 72, hls_to_rgba(338.0, 0.60, 0.74, 255)),
+                    (34, 78, hls_to_rgba(34.0, 0.58, 0.80, 255)),
+                    (152, 68, hls_to_rgba(152.0, 0.54, 0.70, 255)),
+                ];
+                let mut bp_x = auto_x + auto_w + 14.0;
+                for (bh, bs, col) in bpresets {
+                    let hidx = self.hits.len();
+                    let hov = self.hover_hit == Some(hidx);
+                    let sel = self.shell_config.border_custom_color
+                        && self.shell_config.border_sat == bs
+                        && self.shell_config.border_hue == bh;
+                    if sel || hov {
+                        let rcol = if sel { theme.active_bg } else { theme.fg_muted };
+                        canvas.fill_circle(bp_x, bc_cy, 8.6, rcol);
+                        canvas.fill_circle(bp_x, bc_cy, 7.0, theme.dialog);
+                    }
+                    canvas.fill_circle(bp_x, bc_cy, 5.6, col);
+                    self.hits.push(MenuHit {
+                        x: bp_x - 10.0,
+                        y: bc_y,
+                        w: 20.0,
+                        h: 24.0,
+                        list_idx: None,
+                        action: MenuHitAction::SelectBorderColorPreset(bh, bs),
+                    });
+                    bp_x += 20.0;
+                }
+
+                let bhue_x = bp_x + 4.0;
+                let bhue_w = ((in_x + in_w) - bhue_x - 4.0).max(60.0);
+                let b_seg_w = bhue_w / 40.0;
+                for si in 0..40usize {
+                    let deg = (si as f32 / 40.0) * 360.0;
+                    let col = hls_to_rgba(deg, 0.56, 0.80, 255);
+                    canvas.fill_rect(bhue_x + (si as f32) * b_seg_w, bc_cy - 3.5, b_seg_w + 0.6, 7.0, col);
+                }
+                canvas.stroke_rounded_rect(bhue_x, bc_cy - 3.5, bhue_w, 7.0, 3.5, 1.0, theme.border_strong);
+                let bh_frac = (self.shell_config.border_hue.min(360) as f32) / 360.0;
+                let bh_kx = bhue_x + bh_frac * bhue_w;
+                let bh_kcol = if !self.shell_config.border_custom_color || self.shell_config.border_sat <= 2 {
+                    theme.border
+                } else {
+                    hls_to_rgba(self.shell_config.border_hue as f32, 0.58, 0.80, 255)
+                };
+                canvas.fill_circle(bh_kx, bc_cy, 6.8, theme.fg_main);
+                canvas.fill_circle(bh_kx, bc_cy, 4.8, bh_kcol);
+                self.border_hue_slider = Some(SliderRect {
+                    x: bhue_x - 6.0,
+                    y: bc_y,
+                    w: bhue_w + 12.0,
+                    h: 24.0,
+                });
+            }
+            WallpaperTab::Layout => {
+                let in_x = pad_x + 12.0;
+                let in_w = inner_w - 24.0;
+                let half_w = ((in_w - 16.0) * 0.5).floor();
+                let col2_x = in_x + half_w + 16.0;
+
+                // Card 1: SCHRIFT & SYMBOLE (y = 86, h = 148)
+                let c1_y = body_y;
+                let c1_h = 148.0f32;
+                Self::draw_section_card(&mut canvas, text, pad_x, c1_y, inner_w, c1_h, "SCHRIFT & SYMBOLE", theme, card_bd);
+
+                let fs_pct = self.shell_config.font_scale.clamp(85, 130);
+                self.font_scale_slider = Some(Self::draw_design_slider(
+                    &mut canvas,
+                    text,
+                    in_x,
+                    c1_y + 28.0,
+                    half_w,
+                    "Schriftgröße",
+                    &format!("{fs_pct}%"),
+                    ((fs_pct - 85) as f32) / 45.0,
+                    true,
+                    theme,
+                ));
+
+                let is_pct = self.shell_config.icon_scale.clamp(75, 135);
+                self.icon_scale_slider = Some(Self::draw_design_slider(
+                    &mut canvas,
+                    text,
+                    col2_x,
+                    c1_y + 28.0,
+                    half_w,
+                    "Symbolgröße",
+                    &format!("{is_pct}%"),
+                    ((is_pct - 75) as f32) / 60.0,
+                    true,
+                    theme,
+                ));
+
+                let fw_cur = match self.shell_config.font_weight {
+                    0..=349 => 300u16,
+                    350..=449 => 400,
+                    450..=549 => 500,
+                    550..=649 => 600,
+                    _ => 700,
+                };
+                let fw_name = match fw_cur {
+                    300 => "Leicht · 300",
+                    400 => "Normal · 400",
+                    500 => "Mittel · 500",
+                    600 => "Halbfett · 600",
+                    _ => "Fett · 700",
+                };
+                canvas.draw_text_left(text, "Schriftstärke", in_x + 2.0, c1_y + 84.0, 12.0, theme.fg_soft, None);
+                canvas.draw_text_right(text, fw_name, in_x + in_w - 2.0, c1_y + 84.0, 11.5, theme.fg_muted);
+
+                let fw_y = c1_y + 102.0;
+                let fw_h = 30.0f32;
+                let fw_gap = 6.0f32;
+                let fw_w = ((in_w - 4.0 * fw_gap) / 5.0).floor();
+                for (fi, (lbl, wval)) in [
+                    ("Leicht", 300u16),
+                    ("Normal", 400),
+                    ("Mittel", 500),
+                    ("Halbfett", 600),
+                    ("Fett", 700),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let bx = in_x + (fi as f32) * (fw_w + fw_gap);
+                    let hidx = self.hits.len();
+                    let hov = self.hover_hit == Some(hidx);
+                    let act = fw_cur == wval;
+                    let cbg = if act {
+                        theme.active_bg
+                    } else if hov {
+                        theme.hover_btn
+                    } else {
+                        theme.popover
+                    };
+                    let cfg = if act { theme.fg_dark } else { theme.fg_soft };
+                    canvas.fill_rounded_rect(bx, fw_y, fw_w, fw_h, 7.0, cbg);
+                    canvas.draw_text_center(text, lbl, bx + fw_w * 0.5, fw_y + fw_h * 0.5, 11.5, cfg, None);
+                    self.hits.push(MenuHit {
+                        x: bx,
+                        y: fw_y,
+                        w: fw_w,
+                        h: fw_h,
+                        list_idx: None,
+                        action: MenuHitAction::SetFontWeight(wval),
+                    });
+                }
+
+                // Card 2: LEISTE & DOCK (y = 244, h = 124)
+                let c2_y = c1_y + c1_h + 10.0;
+                let c2_h = 124.0f32;
+                Self::draw_section_card(&mut canvas, text, pad_x, c2_y, inner_w, c2_h, "LEISTE & DOCK", theme, card_bd);
+
+                let dk_sz = self.shell_config.dock_size.clamp(20, 36);
+                self.dock_size_slider = Some(Self::draw_design_slider(
+                    &mut canvas,
+                    text,
+                    in_x,
+                    c2_y + 28.0,
+                    in_w,
+                    "Dock-Größe",
+                    &format!("{dk_sz} px"),
+                    ((dk_sz - 20) as f32) / 16.0,
+                    true,
+                    theme,
+                ));
+
+                let pos_y = c2_y + 78.0;
+                canvas.draw_text_left(text, "Position", in_x + 2.0, pos_y + 14.0, 12.0, theme.fg_soft, None);
+                let chips_x = in_x + 92.0;
+                let chip_gap = 6.0f32;
+                let chip_w = (((in_x + in_w) - chips_x - 3.0 * chip_gap) / 4.0).floor();
+                for (ei, (lbl, edge_val)) in [
+                    ("Unten", BarEdge::Bottom),
+                    ("Oben", BarEdge::Top),
+                    ("Links", BarEdge::Left),
+                    ("Rechts", BarEdge::Right),
+                ]
+                .iter()
+                .enumerate()
+                {
+                    let bx = chips_x + (ei as f32) * (chip_w + chip_gap);
+                    let hidx = self.hits.len();
+                    let hov = self.hover_hit == Some(hidx);
+                    let act = self.shell_config.bar_edge == *edge_val;
+                    let cbg = if act {
+                        theme.active_bg
+                    } else if hov {
+                        theme.hover_btn
+                    } else {
+                        theme.popover
+                    };
+                    let cfg = if act { theme.fg_dark } else { theme.fg_soft };
+                    canvas.fill_rounded_rect(bx, pos_y, chip_w, 28.0, 7.0, cbg);
+                    canvas.draw_text_center(text, lbl, bx + chip_w * 0.5, pos_y + 14.0, 11.5, cfg, None);
+                    self.hits.push(MenuHit {
+                        x: bx,
+                        y: pos_y,
+                        w: chip_w,
+                        h: 28.0,
+                        list_idx: None,
+                        action: MenuHitAction::SetBarEdge(*edge_val),
+                    });
+                }
+
+                // Card 3: VORSCHAU (y = 378, h = 114)
+                let c3_y = c2_y + c2_h + 10.0;
+                let c3_h = (total_h as f32) - pad_y - c3_y;
+                Self::draw_section_card(&mut canvas, text, pad_x, c3_y, inner_w, c3_h, "VORSCHAU", theme, card_bd);
+
+                let pv_y = c3_y + 30.0;
+                let pv_h = 44.0f32;
+                canvas.fill_rounded_rect(in_x, pv_y, in_w, pv_h, 9.0, theme.popover);
+                if self.shell_config.overlay_border {
+                    canvas.stroke_rounded_rect(in_x, pv_y, in_w, pv_h, 9.0, 1.0, theme.border);
+                }
+                draw_icon(&mut canvas, UiIcon::Wallpaper, in_x + 22.0, pv_y + pv_h * 0.5, 15.0, theme.active_bg);
+                let pv_txt = format!("Aa Bb Cc · 12:34 · {} {}", text.ui_family, fw_cur);
+                canvas.draw_text_left(
+                    text,
+                    &pv_txt,
+                    in_x + 42.0,
+                    pv_y + pv_h * 0.5,
+                    13.0,
+                    theme.fg_main,
+                    Some(in_w - 54.0),
+                );
+
+                let cap = format!("Schrift {fs_pct}% ({fw_name}) · Symbole {is_pct}% · Dock {dk_sz} px");
+                canvas.draw_text_center(
+                    text,
+                    &cap,
+                    pad_x + inner_w * 0.5,
+                    c3_y + c3_h - 16.0,
+                    11.0,
+                    theme.fg_muted,
+                    Some(in_w),
+                );
+            }
+        }
         Some(canvas)
     }
 
@@ -2744,9 +3077,9 @@ impl MenuState {
             }
             MenuKind::Wallpaper => {
                 let row = self.selected_idx / 2;
-                let step = 176.0f32;
+                let step = 184.0f32;
                 let t = (row as f32) * step;
-                (t, t + 166.0)
+                (t, t + 174.0)
             }
             _ => return,
         };
@@ -2765,32 +3098,40 @@ impl MenuState {
             return MenuEventResult::Close;
         }
 
+        let wp_grid_active = kind == MenuKind::Wallpaper && self.wp_tab == WallpaperTab::Wallpapers;
+        let can_type_search = kind == MenuKind::Apps || wp_grid_active;
         let cnt = self.selectable_count();
         match keysym_name {
             "Down" | "KP_Down" => {
+                if kind == MenuKind::Wallpaper && !wp_grid_active {
+                    return MenuEventResult::None;
+                }
                 if cnt > 0 {
-                    let step = if kind == MenuKind::Wallpaper { 2 } else { 1 };
+                    let step = if wp_grid_active { 2 } else { 1 };
                     self.selected_idx = (self.selected_idx + step).min(cnt - 1);
                     self.ensure_selected_visible();
                     return MenuEventResult::Redraw;
                 }
             }
             "Up" | "KP_Up" => {
+                if kind == MenuKind::Wallpaper && !wp_grid_active {
+                    return MenuEventResult::None;
+                }
                 if cnt > 0 {
-                    let step = if kind == MenuKind::Wallpaper { 2 } else { 1 };
+                    let step = if wp_grid_active { 2 } else { 1 };
                     self.selected_idx = self.selected_idx.saturating_sub(step);
                     self.ensure_selected_visible();
                     return MenuEventResult::Redraw;
                 }
             }
-            "Right" | "KP_Right" if kind == MenuKind::Wallpaper => {
+            "Right" | "KP_Right" if wp_grid_active => {
                 if cnt > 0 {
                     self.selected_idx = (self.selected_idx + 1).min(cnt - 1);
                     self.ensure_selected_visible();
                     return MenuEventResult::Redraw;
                 }
             }
-            "Left" | "KP_Left" if kind == MenuKind::Wallpaper => {
+            "Left" | "KP_Left" if wp_grid_active => {
                 if cnt > 0 {
                     self.selected_idx = self.selected_idx.saturating_sub(1);
                     self.ensure_selected_visible();
@@ -2798,6 +3139,9 @@ impl MenuState {
                 }
             }
             "Page_Down" | "KP_Page_Down" => {
+                if kind == MenuKind::Wallpaper && !wp_grid_active {
+                    return MenuEventResult::None;
+                }
                 if cnt > 0 {
                     self.selected_idx = (self.selected_idx + 6).min(cnt - 1);
                     self.ensure_selected_visible();
@@ -2805,6 +3149,9 @@ impl MenuState {
                 }
             }
             "Page_Up" | "KP_Page_Up" => {
+                if kind == MenuKind::Wallpaper && !wp_grid_active {
+                    return MenuEventResult::None;
+                }
                 if cnt > 0 {
                     self.selected_idx = self.selected_idx.saturating_sub(6);
                     self.ensure_selected_visible();
@@ -2812,9 +3159,12 @@ impl MenuState {
                 }
             }
             "Return" | "KP_Enter" => {
+                if kind == MenuKind::Wallpaper && !wp_grid_active {
+                    return MenuEventResult::None;
+                }
                 return self.activate_selected(bg_tx);
             }
-            "BackSpace" if kind.has_search() => {
+            "BackSpace" if can_type_search => {
                 if self.query.pop().is_some() {
                     self.selected_idx = 0;
                     self.scroll_y = 0.0;
@@ -2835,7 +3185,7 @@ impl MenuState {
                         }
                     }
                 }
-                if kind.has_search() {
+                if can_type_search {
                     if let Some(txt) = utf8 {
                         let clean: String = txt.chars().filter(|c| !c.is_control()).collect();
                         if !clean.is_empty() {
@@ -2884,6 +3234,7 @@ impl MenuState {
             for (rect_opt, flag) in [
                 (self.hue_slider, &mut self.hue_dragging),
                 (self.sat_slider, &mut self.sat_dragging),
+                (self.border_hue_slider, &mut self.border_hue_dragging),
                 (self.opacity_slider, &mut self.opacity_dragging),
                 (self.widget_opacity_slider, &mut self.widget_opacity_dragging),
                 (self.blur_slider, &mut self.blur_dragging),
@@ -2963,6 +3314,27 @@ impl MenuState {
                     if was_tonal {
                         self.shell_config.tonal_from_wallpaper = false;
                         set_wallpaper_theme_enabled(false, &self.current_wp);
+                    }
+                    save_shell_config(&self.shell_config);
+                    return MenuEventResult::ApplyTheme;
+                }
+            }
+            return MenuEventResult::None;
+        }
+        if self.border_hue_dragging {
+            if let Some(bhsl) = self.border_hue_slider {
+                let real_x = bhsl.x + 6.0;
+                let real_w = (bhsl.w - 12.0).max(1.0);
+                let frac = ((x - real_x) / real_w).clamp(0.0, 1.0);
+                let h = (frac * 360.0).round() as u16;
+                let was_auto = !self.shell_config.border_custom_color;
+                let was_off = !self.shell_config.overlay_border;
+                if was_auto || was_off || self.shell_config.border_hue != h {
+                    self.shell_config.border_custom_color = true;
+                    self.shell_config.overlay_border = true;
+                    self.shell_config.border_hue = h;
+                    if self.shell_config.border_sat < 20 {
+                        self.shell_config.border_sat = 75;
                     }
                     save_shell_config(&self.shell_config);
                     return MenuEventResult::ApplyTheme;
@@ -3247,6 +3619,40 @@ impl MenuState {
                 self.shell_config.overlay_border = !self.shell_config.overlay_border;
                 save_shell_config(&self.shell_config);
                 MenuEventResult::ApplyTheme
+            }
+            MenuHitAction::SetBorderColorAuto => {
+                if self.shell_config.border_custom_color {
+                    self.shell_config.border_custom_color = false;
+                    save_shell_config(&self.shell_config);
+                    return MenuEventResult::ApplyTheme;
+                }
+                MenuEventResult::None
+            }
+            MenuHitAction::SelectBorderColorPreset(hue, sat) => {
+                self.shell_config.border_custom_color = true;
+                self.shell_config.overlay_border = true;
+                self.shell_config.border_hue = hue;
+                self.shell_config.border_sat = sat;
+                save_shell_config(&self.shell_config);
+                MenuEventResult::ApplyTheme
+            }
+            MenuHitAction::SetFontWeight(w) => {
+                if self.shell_config.font_weight != w {
+                    self.shell_config.font_weight = w;
+                    save_shell_config(&self.shell_config);
+                    return MenuEventResult::ApplyTheme;
+                }
+                MenuEventResult::None
+            }
+            MenuHitAction::SetWallpaperTab(tab) => {
+                if self.wp_tab != tab {
+                    self.wp_tab = tab;
+                    self.scroll_y = 0.0;
+                    self.hover_hit = None;
+                    self.stop_slider_drag();
+                    return MenuEventResult::Redraw;
+                }
+                MenuEventResult::None
             }
             MenuHitAction::SetWidgetBgMode(mode) => {
                 if self.shell_config.widget_bg_mode != mode {

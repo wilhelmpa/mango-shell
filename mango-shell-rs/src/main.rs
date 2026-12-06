@@ -1634,6 +1634,7 @@ impl AppState {
             }
             MenuEventResult::ApplyTheme => {
                 self.text.set_font_scale_pct(self.menu.shell_config.font_scale);
+                self.text.set_font_weight(self.menu.shell_config.font_weight);
                 crate::icons::set_icon_scale_pct(self.menu.shell_config.icon_scale);
                 self.theme = load_effective_theme(&self.menu.shell_config);
                 self.mark_all_bars_dirty();
@@ -3293,6 +3294,7 @@ fn main() {
 
     let mut text_engine = TextEngine::new();
     text_engine.set_font_scale_pct(menu_state.shell_config.font_scale);
+    text_engine.set_font_weight(menu_state.shell_config.font_weight);
     crate::icons::set_icon_scale_pct(menu_state.shell_config.icon_scale);
 
     let mut state = AppState {
