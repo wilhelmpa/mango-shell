@@ -1,5 +1,6 @@
 # Build outputs & Cargo state
 mango-shell-rs/target/
+mango-shell-rs/.sentry-native/
 
 # Python caches & legacy Python prototypes
 scripts/__pycache__/

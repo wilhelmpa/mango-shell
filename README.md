@@ -2,47 +2,74 @@
 
 Eine schnelle, modulare Desktop-Shell in reinem **Rust** (`wayland-client` + `smithay-client-toolkit` + `tiny-skia` + `cosmic-text` + `resvg`) für **MangoWM** auf Wayland/Linux.
 
-Ein einziger schlanker Daemon (`mango-shell-rs`, ~5,8 MB Release-Binary, 0 GTK/Qt-Abhängigkeiten) vereint Taskleiste, Dock, App-Launcher, Kalender & Benachrichtigungen, PipeWire-Audiomixer, natives Nachtlicht, Screenshot-/Bildschirmaufnahme-Overlay, Desktop-Icons und Hot Corners in einem konsistenten, Wallpaper-getönten Colloid-Nord-Design.
+Ein einziger schlanker Daemon (`mango-shell-rs`, ~6,2 MB Release-Binary, 0 GTK/Qt-Abhängigkeiten) vereint Taskleiste, Dock, App-Launcher, Kalender & Benachrichtigungen, PipeWire-Audiomixer, MPRIS2-Mediensteuerung, natives Nachtlicht, ein 3-Tab-Design-&-Wallpaper-Panel mit nativem Bar-/Overlay-Blur, automatischem GTK4/GTK3/Ghostty-Farb-Sync, Screenshot-/Bildschirmaufnahme-Overlay, Desktop-Icons und Hot Corners — ausgeliefert inklusive vorkonfiguriertem Default-Preset (`shell-config.json`).
 
 ---
 
 ## Highlights & Features
 
 ### 1. Homogene Taskleiste & Dock (`src/bar.rs`, `src/tracker.rs`)
+- **4-Kanten-Positionierung:** Flexibel platzierbar an **Unten**, **Oben**, **Links** oder **Rechts** mit automatischem horizontalem bzw. vertikalem Layout.
+- **Einheitliche Typografie & Skalierung:** Einheitliche `theme.fg_main`-Text- und Icon-Farbe über alle Bar-Widgets (abgestimmt auf die Uhr), konfigurierbare `Schriftgröße` (`font_scale`), `Schriftgewicht` (`Inter` 4.1 `300–700`), `Icon-Größe` (`icon_scale`), `Dock-Größe` (`dock_size`) sowie Innen- und Randabstand (`Padding H` / `Rand V`).
 - **Aufgeräumte Leisten-Reihenfolge:**
-  - **Links:** `[Apps]` (26×26 Icon-Pill) → nahtloser segmentierter `[Workspace-Switcher]` (`22×22`-Kacheln im `26 px`-Container) → `[Layout]` (`26×26`) → feine Trennlinie → `[Dock-Icons]` (Angepinnt + Laufend + Minimiert als homogene Colloid-Icons).
-  - **Mitte:** Klickbare deutsche `[Uhrzeit / Datum]` mit `Do Not Disturb`-Punktindikator.
-  - **Rechts:** `[Wallpaper]` → `[Capture / REC]` → `[Lüfter]` → `[Power-Profil]` → `[Helligkeit / Nachtlicht]` → `[Audio]` → `[Power]`.
-- **Vollbild-Auto-Reveal:** Bei Vollbild-Fenstern erscheint am unteren Rand automatisch ein `2 px` schmaler `mango-bar-trigger` (spart die Hot Corners links/rechts um `6 px` aus) und hebt die Bar per Hover in `Layer::Overlay`.
-- **Dock & Fenster-Tracking:** Links-Klick fokussiert, minimiert oder stellt genau das geklickte Fenster wieder her; `MinimizePositionTracker` sichert dabei Position, Größe und Tiling-Slot (`exchange_stack_client`). Rechts-Klick öffnet das Dock-Kontextmenü (Anpinnen/Lösen, Neues Fenster, Minimieren/Schließen, Workspace-Isolation).
+  - **Links:** `[Apps]` (Icon-Pill) → nahtloser segmentierter `[Workspace-Switcher]` → `[Layout]` → feine Trennlinie → `[Dock-Icons]` (Angepinnt + Laufend + Minimiert als homogene Colloid-Icons).
+  - **Mitte:** Native `[MPRIS2-Mediensteuerung]` (Player-Status sowie Zurück / Play-Pause / Weiter) neben der klickbaren deutschen `[Uhrzeit / Datum]` mit `Do Not Disturb`-Punktindikator.
+  - **Rechts:** `[Wallpaper / Design]` → `[Capture / REC]` → `[Lüfter]` → `[Power-Profil]` → `[Helligkeit / Nachtlicht]` → `[Audio]` → `[Power]`.
+- **Vollbild-Auto-Reveal:** Bei Vollbild-Fenstern erscheint am Bildschirmrand automatisch ein `2 px` schmaler `mango-bar-trigger` (spart Hot Corners aus) und hebt die Bar per Hover in `Layer::Overlay`.
+- **Dock & Fenster-Tracking:** Links-Klick fokussiert, minimiert oder stellt genau das geklickte Fenster wieder her; **Mittelklick** startet eine neue Instanz. `MinimizePositionTracker` sichert dabei Position, Größe und Tiling-Slot (`exchange_stack_client`). Rechts-Klick öffnet das Dock-Kontextmenü (Anpinnen/Lösen, Neues Fenster, Minimieren/Schließen, Workspace-Isolation).
 
-### 2. Multi-Monitor Overlays & Ergonomie (`src/menu.rs`, `src/main.rs`)
+### 2. Design- & Wallpaper-Panel (`src/menu.rs`)
+Das Design-Panel (`Super + W` oder Klick auf die Design-/Wallpaper-Pill) bietet drei strukturierte Tabs mit Live-Vorschau:
+- **`Wallpaper`:** Vorschaubilder-Raster mit direktem Wechsel (`swaybg`) sowie Zufalls-Wallpaper-Auswahl (auch per Rechtsklick auf die Pill).
+- **`Farben & Glas`:**
+  - Native Rust-Farbextraktion direkt aus dem aktuellen Wallpaper (`src/theme.rs`, Modus `Aus Wallpaper` oder manueller Farbton & Sättigung).
+  - Schieberegler für `Bar-Deckkraft`, `Widget-Deckkraft`, stufenlosen HSL-`Widget-Ton` (`-100% .. +100%`) und `Blur-Stärke` (`1–15 px`).
+  - **`EFFEKTE & RAHMEN`:** Unabhängige Schalter für **`Bar-Blur`** (`blur_enabled`), **`Fenster`**-Blur (`window_blur_enabled`), **`Außen`**-Rahmen (`overlay_border`) und **`Innen`**-Rahmen (`inner_border`) samt optionaler benutzerdefinierter Rahmenfarbe.
+- **`Layout & Schrift`:**
+  - Leisten-Position (`Unten` / `Oben` / `Links` / `Rechts`), Schriftgröße, Schriftgewicht (`300–700`), Icon-Größe, Dock-Größe, `Padding H` und `Rand V`.
+  - **`FENSTERABSTÄNDE`:** Live-Regler für `Innenabstand` (`gappih` / `gappiv`) und `Außenabstand` (`gappoh` / `gappov`) von `0–24 px` mit direkter Aktualisierung von `config.conf` und `mmsg dispatch reload_config`.
+
+### 3. Native Blur-Architektur & App-Integration (`src/theme.rs`, `src/render.rs`, `src/main.rs`)
+- **Taskleiste (`mango-bar`):** Nativer, edge-clamped 3-Pass-Gaussian-Blur direkt auf dem Wallpaper-Ausschnitt (`0 %` GPU-Overhead, verhindert `libscenefx`-Bildschirmrand-Artefakte; `no_blur:1` auf `^mango-bar$`).
+- **Popup-Overlays (`mango-menu`):** Dynamischer Echtzeit-Hintergrundblur über das Wayland-Protokoll `zwlr_screencopy_manager_v1` — pro geklicktem Monitor erfasst, über die volle Spaltenhöhe bis `760 px` für dynamisch wachsende Menüs (z. B. Audio/Kalender), mit `0,60×`-Gaussian-Blur, SDF-anti-aliasten `12 px`-Ecken (`clip_rounded_rect_aa`) und `no_blur:1` auf `^mango-menu$`.
+- **Fenster-Glas & Farb-Sync:** Reine Hintergrund-Transparenz ohne globale Compositor-Fensteropazität (`focused_opacity=1.0`, `unfocused_opacity=1.0` — Text und Icons bleiben überall 100 % deckend), kombiniert mit MangoWMs dynamischem Live-Fenster-Blur (`blur=1`, `blur_optimized=0`) und dezenten Floating-Schatten. `src/theme.rs` synchronisiert automatisch die abgeleitete Wallpaper-Akzentfarbe nach `~/.config/gtk-4.0/mango-wallpaper-colors.css` (`@wp_win_bg` für GTK4/GTK3-Glas-CSS) sowie `~/.config/ghostty/themes/Neutral Dark` inklusive `background-opacity` und Live-Reload per `SIGUSR2`.
+
+### 4. Multi-Monitor Overlays, Kalender, Audio & Ergonomie (`src/menu.rs`, `src/main.rs`)
 - **Wegklicken überall:** Vollflächige `mango-menu-backdrop`-Overlays auf **allen** Monitoren sowie Klicks auf leere Leistenflächen schließen offene Menüs und Capture-Overlays zuverlässig.
-- **Einheitliche Cursor-Shapes:** Natives `ThemedPointer`-Cursor-Handling setzt kontextabhängig `Pointer`, `Default`, `Crosshair` (Capture) bzw. `Grabbing` (Drag-and-Drop).
-- **Kein Cursor-Sprung:** `warp_cursor=0` und `drag_warp_cursor=0` in `config.conf` sorgen dafür, dass der Mauszeiger niemals unerwartet zu Fenstern springt.
+- **Einheitliche Cursor-Shapes & kein Cursor-Sprung:** Natives `ThemedPointer`-Cursor-Handling setzt kontextabhängig `Pointer`, `Default`, `Crosshair` (Capture) bzw. `Grabbing` (Drag-and-Drop); `warp_cursor=0` und `drag_warp_cursor=0` in `config.conf` verhindern unerwartete Zeigersprünge.
+- **Maus-Ergonomie:** Fenster lassen sich zusätzlich zu `Super + Maus` direkt über die **Daumentaste (`btn_side`)** ohne `Super` verschieben.
 - **Launcher (`Alt+Space` / `Super+Space`):** Fuzzy-App-Suche, Live-Taschenrechner (Ergebnis mit `Enter` in `wl-copy`), schnelle Dateisuche (`~/Schreibtisch`, `~/Dokumente`, `~/Downloads`) und Rechts-Klick-Pinning.
-- **Kalender & Benachrichtigungen:** Monatskalender + `makoctl`-Benachrichtigungsverlauf + `Do Not Disturb`-Schalter.
+- **Kalender & Benachrichtigungen:** Monatskalender + Google-Kalender-`.ics`-1-Klick-Import aus der Zwischenablage + `makoctl`-Benachrichtigungsverlauf + `Do Not Disturb`-Schalter.
 - **Per-App Audio-Mixer:** Globale PipeWire-Ausgabe + individuelle App-Streams über `pw-dump` und `wpctl`.
 
-### 3. Natives Nachtlicht (`src/gamma.rs`)
+### 5. Natives Nachtlicht (`src/gamma.rs`)
 - Direkt über `zwlr_gamma_control_manager_v1` ohne externen Daemon (`wlsunset` nicht nötig).
 - Farbtemperatur (`3000–6500 K`), Presets und Ein/Aus per Klick auf die Helligkeits-Pill; Einstellung wird in `~/.config/mango/shell-config.json` persistiert.
 
-### 4. Screenshot- & Bildschirmaufnahme-Overlay (`src/capture.rs`)
+### 6. Screenshot- & Bildschirmaufnahme-Overlay (`src/capture.rs`)
 - GNOME-inspiriertes `mango-capture`-Overlay (`Print`, `Super+Shift+S` oder Kamera-Pill) mit Auswahl für **Bereich**, **Monitor** oder **Fenster**:
   - **Foto:** direkt über `grim` + `wl-copy` in die Zwischenablage (und optional in `~/Bilder/Screenshots/`).
   - **Video:** Aufnahme über `wf-recorder` mit Live-`REC MM:SS`-Timer-Pill in der Leiste zum Stoppen.
 
-### 5. Desktop-Icons & Drag-Ghost (`src/desktop.rs`)
+### 7. Desktop-Icons & Drag-Ghost (`src/desktop.rs`)
 - Native `Layer::Bottom`-Oberfläche (`mango-desktop`) über die volle Bildschirmhöhe (inkl. voller `12`-Reihen-Rasterfläche bis direkt zur Taskleiste) auf dem Hauptmonitor (`DP-3`) mit `inotify`-Live-Synchronisation auf `~/Schreibtisch` und `~/.local/share/Trash/files`.
 - **Virtuelle System-Icons:** `Persönlicher Ordner` (`user-home`) und `Papierkorb` (`user-trash` / `user-trash-full` live je nach Füllstand, inkl. „Papierkorb leeren“ im Rechts-Klick-Menü) — geschützt vor versehentlichem Löschen.
 - **Drag & Drop & Zwischenablage:** Dateien/Ordner lassen sich im Raster frei anordnen, direkt in **Ordner / Home** (`gio move`) oder den **Papierkorb** (`gio trash`) ziehen (mit farblichem Drop-Ziel-Feedback) sowie per **Kopieren / Ausschneiden / Einfügen** (`Ctrl+C/X/V/A` und Rechts-Klick-Menü über `x-special/gnome-copied-files`, voll kompatibel zu Nautilus) verwalten. Beim Öffnen einer Datei auf dem Desktop wird automatisch der aktive Workspace auf `DP-3` fokussiert.
 - **120 FPS Drag & Drop:** Das gezogene Icon fährt auf einem klick-durchlässigen `94×104` `mango-drag-ghost`-Overlay mit leerer Input-`Region`; die Desktop-Oberfläche selbst nutzt `wl_surface::frame`-VSync-Pacing, einen persistenten Canvas und Zero-Pixel-Skip im SHM-Transfer.
 
-### 6. Hot Corners & „Desktop anzeigen“ (`src/main.rs`)
+### 8. Hot Corners & „Desktop anzeigen“ (`src/main.rs`)
 - **4 äußere Hot Corners (`mango-hotcorner`, 4×4 px Overlay-Trigger):**
   - **Oben links / oben rechts:** Globale Workspace-Übersicht (`toggleworkspaceoverview,all`).
   - **Unten links / unten rechts:** **Desktop anzeigen** — wechselt **ausschließlich auf dem ausgelösten Monitor** sauber mit Mangos nativer horizontaler Tag-Animation auf einen leeren Workspace (`UiIcon::Desktop`-Monitor-Symbol im Workspace-Switcher) und beim erneuten Auslösen exakt auf die zuvor aktiven Workspaces zurück, ohne laufende Fenster anzufassen oder flackern zu lassen.
+
+---
+
+## Standard-Preset (`shell-config.json`)
+
+Das mitgelieferte `shell-config.json` enthält die aktuellen Standardwerte für Bar, Typografie, Glas-Effekte und Fensterabstände (ohne private Kalender-URLs):
+- **Bar & Layout:** `bar_edge: "bottom"`, `dock_size: 25`, `dock_workspace_isolated: true`, `widget_padding: 10` (`Padding H`), `widget_padding_v: 5` (`Rand V`), `window_gap_inner: 8`, `window_gap_outer: 8`.
+- **Typografie & Icons:** `font_scale: 100`, `icon_scale: 100`, `font_weight: 400`.
+- **Farben & Glas:** `tonal_from_wallpaper: true`, `bar_opacity: 50`, `widget_opacity: 40`, `widget_tone: 10`, `blur_enabled: true`, `window_blur_enabled: true`, `blur_strength: 10`, `overlay_border: false`, `inner_border: false`.
 
 ---
 
@@ -50,7 +77,8 @@ Ein einziger schlanker Daemon (`mango-shell-rs`, ~5,8 MB Release-Binary, 0 GTK/Q
 
 ```text
 .
-├── config.conf                  # MangoWM-Hauptkonfiguration (Keybinds, Layer-Rules, Theme)
+├── config.conf                  # MangoWM-Hauptkonfiguration (Keybinds, Layer-Rules, Blur, Gaps, Schatten)
+├── shell-config.json            # Persistiertes Default-Preset für Bar, Design-Panel, Blur & Abstände
 ├── theme.json                   # Aktuelle Wallpaper-abgeleitete Farbpalette
 ├── scripts/
 │   ├── mango-shell              # CLI / Daemon-Wrapper (daemon, restart, toggle, open, capture, show-desktop, close, quit)
@@ -59,38 +87,40 @@ Ein einziger schlanker Daemon (`mango-shell-rs`, ~5,8 MB Release-Binary, 0 GTK/Q
 │   ├── brightness.sh            # Hintergrundbeleuchtung (ddcutil / backlight)
 │   ├── fan-status.sh            # Lüfter-/Temperaturprofil-Abfrage & Steuerung
 │   ├── power-profile.sh         # powerprofilesctl-Wrapper
+│   ├── idle.sh                  # Idle-/Standby-Steuerung
 │   ├── wallpaper.sh             # Wallpaper-Verwaltung (swaybg + Theme-Sync)
-│   └── wallpaper-theme.py       # Dynamische Farbextraktion in theme.json
+│   └── wallpaper-theme.py       # Optionales Legacy-/Fallback-Skript (Theme-Extraktion nun nativ in theme.rs)
 └── mango-shell-rs/
     ├── Cargo.toml
     ├── Cargo.lock
     └── src/
         ├── main.rs              # Wayland-Event-Loop, Layer-Shell, Backdrops, Cursor, Hot Corners, Show Desktop
-        ├── bar.rs               # Homogene Taskleiste, Segmented Workspaces, Dock & Status-Pills
-        ├── menu.rs              # Alle Popup-Menüs (Apps/Calc, Kalender, Audio, Display, Layout, Power, Kontextmenüs)
+        ├── bar.rs               # Homogene Taskleiste, Segmented Workspaces, MPRIS2, Dock & Status-Pills
+        ├── menu.rs              # Popup-Menüs (Apps/Calc, Kalender/.ics, Design-Panel 3 Tabs, Audio, Display, Layout, Power)
         ├── desktop.rs           # Desktop-Icons (~/Schreibtisch + Home/Trash), inotify-Watcher, Drag-Ghost-Renderer
         ├── capture.rs           # Screenshot- & Video-Overlay (grim / wf-recorder)
         ├── gamma.rs             # Natives zwlr_gamma_control_v1 Nachtlicht
         ├── icons.rs             # Vektor-UI-Icons + Colloid-SVG/PNG-IconResolver
-        ├── render.rs            # tiny-skia Canvas, TextEngine (cosmic-text) & optimierter SHM-Transfer
-        ├── system.rs            # MangoWM-IPC (mmsg), PipeWire, Mako, Config & Mathe-Parser
+        ├── render.rs            # tiny-skia Canvas, SDF-AA-Clips, TextEngine (cosmic-text) & optimierter SHM-Transfer
+        ├── system.rs            # MangoWM-IPC (mmsg), PipeWire, MPRIS2, Mako, Config-Sync & Mathe-Parser
         ├── tracker.rs           # MinimizePositionTracker mit Batch-Koordination
-        └── theme.rs             # Theme-Loader (theme.json)
+        └── theme.rs             # Native Wallpaper-Farbextraktion, Bar-/Screencopy-Blur & GTK4/GTK3/Ghostty-Sync
 ```
 
 ---
 
-## Wichtige Tastenkürzel
+## Wichtige Tastenkürzel & Maussteuerung
 
-| Kürzel | Aktion |
+| Kürzel / Eingabe | Aktion |
 | --- | --- |
 | `Super + Space` / `Alt + Space` | App-Launcher / Rechner / Dateisuche |
 | `Super + Tab` | Workspace-Übersicht (auch obere äußere Hot Corners) |
 | `Print` / `Super + Shift + S` | Screenshot- & Aufnahme-Overlay (`mango-capture`) |
-| `Super + W` | Wallpaper-Auswahl (`Super + Rechtsklick` auf Pill = Zufall) |
+| `Super + W` | Design- & Wallpaper-Panel (`Rechtsklick` auf Pill = Zufalls-Wallpaper) |
 | `Super + Escape` | Power-Menü |
 | `Super + H` / `Super + Shift + H` | Fenster minimieren / wiederherstellen |
 | `Alt + Q` | Aktives Fenster schließen |
+| `Daumentaste (btn_side)` / `Super + Maus` | Fenster frei verschieben |
 
 ---
 
@@ -98,10 +128,10 @@ Ein einziger schlanker Daemon (`mango-shell-rs`, ~5,8 MB Release-Binary, 0 GTK/Q
 
 **Laufzeit:**
 - `mango` (`MangoWM`, `mmsg`), `swaybg`, `mako` (`makoctl`)
-- `wireplumber` / `pipewire` (`pw-dump`, `wpctl`)
+- `wireplumber` / `pipewire` (`pw-dump`, `wpctl`), optional `playerctl` (MPRIS2-Mediensteuerung)
 - `grim`, `wl-clipboard` (`wl-copy`), optional `wf-recorder` (Bildschirmvideos)
 - `glib2` (`gio` für `.desktop`-Starts & Papierkorb), `ddcutil` (Monitorhelligkeit), `power-profiles-daemon` (`powerprofilesctl`)
-- **Colloid**-Icon-Theme (`~/.local/share/icons/Colloid-Grey-Dark` o. ä.)
+- **Inter**-Schriftart (v4.x empfohlen für variable Gewichte `300–700`) und **Colloid**-Icon-Theme (`~/.local/share/icons/Colloid-Grey-Dark` o. ä.)
 
 **Kompilieren & Starten:**
 ```bash
