@@ -980,6 +980,8 @@ pub struct ShellConfig {
     pub calendar_ics_urls: Vec<String>,
     #[serde(default)]
     pub overlay_border: bool,
+    #[serde(default)]
+    pub inner_border: bool,
     #[serde(default = "default_widget_opacity")]
     pub widget_opacity: u8,
     #[serde(default)]
@@ -1016,6 +1018,7 @@ impl Default for ShellConfig {
             bar_edge: BarEdge::Bottom,
             calendar_ics_urls: Vec::new(),
             overlay_border: false,
+            inner_border: false,
             widget_opacity: 100,
             widget_bg_mode: WidgetBgMode::Default,
             icon_scale: 100,

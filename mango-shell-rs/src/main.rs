@@ -1016,6 +1016,7 @@ impl AppState {
                 edge,
                 dock_size,
                 self.menu.shell_config.widget_padding,
+                self.menu.shell_config.inner_border,
                 bar.scale,
                 &self.theme,
                 &mut self.text,

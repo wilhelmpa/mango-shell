@@ -163,6 +163,7 @@ fn draw_pill(
     label: &str,
     bg: Rgba,
     fg: Rgba,
+    inner_border: bool,
     action: PillAction,
 ) {
     let idx = hits.len();
@@ -181,6 +182,9 @@ fn draw_pill(
         fg
     };
     canvas.fill_rounded_rect(x, y, pw, ph, PILL_RADIUS, fill);
+    if inner_border {
+        canvas.stroke_rounded_rect(x, y, pw, ph, PILL_RADIUS, 1.0, theme.border);
+    }
     match (icon, label.is_empty()) {
         (Some(ic), true) => {
             draw_icon(canvas, ic, x + pw * 0.5, cy, BAR_ICON_SIZE, tcol);
@@ -229,6 +233,7 @@ fn draw_vertical_pill(
     short_lbl: &str,
     bg: Rgba,
     fg: Rgba,
+    inner_border: bool,
     action: PillAction,
 ) {
     let idx = hits.len();
@@ -246,6 +251,9 @@ fn draw_vertical_pill(
         fg
     };
     canvas.fill_rounded_rect(x, y, pw, ph, PILL_RADIUS, fill);
+    if inner_border {
+        canvas.stroke_rounded_rect(x, y, pw, ph, PILL_RADIUS, 1.0, theme.border);
+    }
     let cx = x + pw * 0.5;
     match (icon, short_lbl.is_empty()) {
         (Some(ic), true) => {
@@ -275,6 +283,7 @@ pub fn render_bar(
     edge: BarEdge,
     dock_size: u8,
     widget_padding: u8,
+    inner_border: bool,
     scale: i32,
     theme: &Theme,
     text: &mut TextEngine,
@@ -292,6 +301,7 @@ pub fn render_bar(
             edge,
             dock_size,
             widget_padding,
+            inner_border,
             scale,
             theme,
             text,
@@ -309,6 +319,7 @@ pub fn render_bar(
         edge,
         dock_size,
         widget_padding,
+        inner_border,
         scale,
         theme,
         text,
@@ -328,6 +339,7 @@ fn render_bar_horizontal(
     edge: BarEdge,
     dock_size: u8,
     widget_padding: u8,
+    inner_border: bool,
     scale: i32,
     theme: &Theme,
     text: &mut TextEngine,
@@ -407,6 +419,7 @@ fn render_bar_horizontal(
         "",
         theme.popover,
         theme.fg_main,
+        inner_border,
         PillAction::Menu("apps".into()),
     );
     lx += icon_pill_w + gap;
@@ -436,6 +449,9 @@ fn render_bar_horizontal(
         + lay_slot_w
         + if has_tag_after_lay { div_w } else { 0.0 };
     canvas.fill_rounded_rect(lx, pill_y, ws_group_w, pill_h, PILL_RADIUS, theme.dialog);
+    if inner_border {
+        canvas.stroke_rounded_rect(lx, pill_y, ws_group_w, pill_h, PILL_RADIUS, 1.0, theme.border);
+    }
 
     let mut cur_x = lx + ws_pad;
     for (i, t) in visible_tags.iter().enumerate() {
@@ -624,6 +640,9 @@ fn render_bar_horizontal(
     let clk_hov = hover_idx == Some(clk_hit_idx);
     let clk_bg = if clk_hov { theme.elevated } else { theme.dialog };
     canvas.fill_rounded_rect(clk_x, pill_y, clk_w, pill_h, PILL_RADIUS, clk_bg);
+    if inner_border {
+        canvas.stroke_rounded_rect(clk_x, pill_y, clk_w, pill_h, PILL_RADIUS, 1.0, theme.border);
+    }
     let text_cx = if status.dnd_enabled {
         clk_x + (clk_w - 10.0) * 0.5
     } else {
@@ -747,6 +766,7 @@ fn render_bar_horizontal(
             &lbl,
             bg,
             fg,
+            inner_border,
             act,
         );
         rx -= gap;
@@ -759,6 +779,9 @@ fn render_bar_horizontal(
             let m_pad = 2.0f32;
             let btn_gap = 2.0f32;
             canvas.fill_rounded_rect(mx, pill_y, media_ctrl_w, pill_h, PILL_RADIUS, theme.dialog);
+            if inner_border {
+                canvas.stroke_rounded_rect(mx, pill_y, media_ctrl_w, pill_h, PILL_RADIUS, 1.0, theme.border);
+            }
 
             let btn_specs = [
                 (UiIcon::MediaPrev, PillAction::MediaPrev, false),
@@ -808,6 +831,7 @@ fn render_bar_vertical(
     edge: BarEdge,
     dock_size: u8,
     widget_padding: u8,
+    inner_border: bool,
     scale: i32,
     theme: &Theme,
     text: &mut TextEngine,
@@ -879,6 +903,7 @@ fn render_bar_vertical(
         "",
         theme.popover,
         theme.fg_main,
+        inner_border,
         PillAction::Menu("apps".into()),
     );
     ly += pill_w + gap;
@@ -906,6 +931,9 @@ fn render_bar_vertical(
         + lay_slot_h
         + if has_tag_after_lay { div_h } else { 0.0 };
     canvas.fill_rounded_rect(pill_x, ly, pill_w, ws_group_h, PILL_RADIUS, theme.dialog);
+    if inner_border {
+        canvas.stroke_rounded_rect(pill_x, ly, pill_w, ws_group_h, PILL_RADIUS, 1.0, theme.border);
+    }
 
     let mut cur_y = ly + ws_pad;
     for (i, t) in visible_tags.iter().enumerate() {
@@ -1060,6 +1088,9 @@ fn render_bar_vertical(
         PILL_RADIUS,
         if clk_hov { theme.elevated } else { theme.dialog },
     );
+    if inner_border {
+        canvas.stroke_rounded_rect(pill_x, clk_y, pill_w, clk_h, PILL_RADIUS, 1.0, theme.border);
+    }
     canvas.draw_text_center(text, &now.format("%H").to_string(), cx, clk_y + 12.0, 12.0, theme.fg_main, None);
     canvas.draw_text_center(text, &now.format("%M").to_string(), cx, clk_y + 26.0, 12.0, theme.fg_soft, None);
     if status.dnd_enabled {
@@ -1171,6 +1202,7 @@ fn render_bar_vertical(
             &lbl,
             bg,
             fg,
+            inner_border,
             act,
         );
         by -= gap;
@@ -1182,6 +1214,9 @@ fn render_bar_vertical(
             let m_pad = 2.0f32;
             let btn_gap = 2.0f32;
             canvas.fill_rounded_rect(pill_x, my, pill_w, media_ctrl_h, PILL_RADIUS, theme.dialog);
+            if inner_border {
+                canvas.stroke_rounded_rect(pill_x, my, pill_w, media_ctrl_h, PILL_RADIUS, 1.0, theme.border);
+            }
             let btn_specs = [
                 (UiIcon::MediaPrev, PillAction::MediaPrev, false),
                 (

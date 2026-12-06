@@ -142,6 +142,7 @@ pub enum MenuHitAction {
     ToggleTonalWallpaper,
     ToggleBlur,
     ToggleOverlayBorder,
+    ToggleInnerBorder,
     SetBorderColorAuto,
     SelectBorderColorPreset(u16, u8),
     SelectColorPreset(u16, u8),
@@ -695,19 +696,21 @@ impl MenuState {
     ) {
         let h = 36.0f32;
         canvas.fill_rounded_rect(x, y, w, h, 9.0, theme.popover);
-        canvas.stroke_rounded_rect(
-            x,
-            y,
-            w,
-            h,
-            9.0,
-            1.0,
-            if self.query.is_empty() {
-                theme.border_strong
-            } else {
-                theme.border_focus
-            },
-        );
+        if self.shell_config.inner_border {
+            canvas.stroke_rounded_rect(
+                x,
+                y,
+                w,
+                h,
+                9.0,
+                1.0,
+                if self.query.is_empty() {
+                    theme.border_strong
+                } else {
+                    theme.border_focus
+                },
+            );
+        }
         let (disp, col) = if self.query.is_empty() {
             (placeholder.to_string(), theme.fg_muted)
         } else {
@@ -812,7 +815,9 @@ impl MenuState {
                     8.0,
                     if highlighted { theme.elevated } else { theme.popover },
                 );
-                view.stroke_rounded_rect(pad_x, cur_y, item_w, ch, 8.0, 1.0, theme.border_focus);
+                if self.shell_config.inner_border {
+                    view.stroke_rounded_rect(pad_x, cur_y, item_w, ch, 8.0, 1.0, theme.border_focus);
+                }
                 draw_icon(&mut view, UiIcon::Calculator, pad_x + 18.0, cur_y + ch * 0.5, 15.0, theme.active_bg);
                 view.draw_text_left(
                     text,
@@ -1175,7 +1180,7 @@ impl MenuState {
             theme.dialog
         };
         canvas.fill_rounded_rect(pad_x, tog_y, item_w, tog_h, 8.0, bg);
-        if enabled {
+        if enabled && self.shell_config.inner_border {
             canvas.stroke_rounded_rect(pad_x, tog_y, item_w, tog_h, 8.0, 1.0, theme.border_focus);
         }
         draw_icon(
@@ -1411,7 +1416,9 @@ impl MenuState {
                 canvas.fill_rounded_rect(cx - 13.0, cy - 10.0, 26.0, 20.0, 7.0, theme.active_bg);
             } else if is_sel {
                 canvas.fill_rounded_rect(cx - 13.0, cy - 10.0, 26.0, 20.0, 7.0, theme.elevated);
-                canvas.stroke_rounded_rect(cx - 13.0, cy - 10.0, 26.0, 20.0, 7.0, 1.0, theme.border_focus);
+                if self.shell_config.inner_border {
+                    canvas.stroke_rounded_rect(cx - 13.0, cy - 10.0, 26.0, 20.0, 7.0, 1.0, theme.border_focus);
+                }
             } else if hovered {
                 canvas.fill_rounded_rect(cx - 13.0, cy - 10.0, 26.0, 20.0, 7.0, theme.hover_btn);
             }
@@ -1936,7 +1943,9 @@ impl MenuState {
         let m_bd = if self.audio_muted { Rgba::new(0x5c, 0x32, 0x38, 255) } else { theme.border_strong };
         let m_fg = if self.audio_muted { theme.alert_fg } else { theme.fg_main };
         canvas.fill_rounded_rect(mute_x, mute_y, mute_w, mute_h, 8.0, m_bg);
-        canvas.stroke_rounded_rect(mute_x, mute_y, mute_w, mute_h, 8.0, 1.0, m_bd);
+        if self.shell_config.inner_border {
+            canvas.stroke_rounded_rect(mute_x, mute_y, mute_w, mute_h, 8.0, 1.0, m_bd);
+        }
         draw_icon(
             &mut canvas,
             if self.audio_muted { UiIcon::VolumeMute } else { UiIcon::Volume },
@@ -2172,7 +2181,7 @@ impl MenuState {
                 theme.fg_soft
             };
             canvas.fill_rounded_rect(bx, y, btn_w, btn_h, 8.0, bg);
-            if !active {
+            if !active && self.shell_config.inner_border {
                 canvas.stroke_rounded_rect(bx, y, btn_w, btn_h, 8.0, 1.0, theme.border_strong);
             }
             canvas.draw_text_center(text, &lstr, bx + btn_w * 0.5, y + btn_h * 0.5, 12.5, fg, None);
@@ -2337,15 +2346,17 @@ impl MenuState {
                 8.0,
                 if r_hov { theme.hover_btn } else { theme.popover },
             );
-            canvas.stroke_rounded_rect(
-                rbtn_x,
-                rbtn_y,
-                rbtn_w,
-                rbtn_h,
-                8.0,
-                1.0,
-                if r_hov { theme.scrollbar_hover } else { theme.border_strong },
-            );
+            if self.shell_config.inner_border {
+                canvas.stroke_rounded_rect(
+                    rbtn_x,
+                    rbtn_y,
+                    rbtn_w,
+                    rbtn_h,
+                    8.0,
+                    1.0,
+                    if r_hov { theme.scrollbar_hover } else { theme.border_strong },
+                );
+            }
             draw_icon(&mut canvas, UiIcon::Refresh, rbtn_x + 15.0, rbtn_y + rbtn_h * 0.5, 12.0, r_col);
             canvas.draw_text_left(text, "Zufällig", rbtn_x + 27.0, rbtn_y + rbtn_h * 0.5, 11.5, r_col, None);
             self.hits.push(MenuHit {
@@ -2385,7 +2396,7 @@ impl MenuState {
 
         // --- Segmented 3-Tab Switcher ---
         canvas.fill_rounded_rect(pad_x, tab_y, inner_w, tab_h, 9.0, theme.dialog);
-        let card_bd = self.shell_config.overlay_border || self.shell_config.widget_opacity >= 10;
+        let card_bd = self.shell_config.inner_border;
         if card_bd {
             canvas.stroke_rounded_rect(pad_x, tab_y, inner_w, tab_h, 9.0, 1.0, theme.border);
         }
@@ -2456,7 +2467,9 @@ impl MenuState {
                     } else {
                         (1.0, theme.trough)
                     };
-                    view.stroke_rounded_rect(x, ry, cell_w, thumb_h, 9.0, bd_w, bd_col);
+                    if is_act || highlighted || self.shell_config.inner_border {
+                        view.stroke_rounded_rect(x, ry, cell_w, thumb_h, 9.0, bd_w, bd_col);
+                    }
 
                     if is_act {
                         let px = x + cell_w - 22.0;
@@ -2582,7 +2595,9 @@ impl MenuState {
                     let col = hls_to_rgba(deg, 0.55, 0.78, 255);
                     canvas.fill_rect(hue_x + (si as f32) * seg_w, row_hue_cy - 3.5, seg_w + 0.6, 7.0, col);
                 }
-                canvas.stroke_rounded_rect(hue_x, row_hue_cy - 3.5, hue_w, 7.0, 3.5, 1.0, theme.border_strong);
+                if self.shell_config.inner_border {
+                    canvas.stroke_rounded_rect(hue_x, row_hue_cy - 3.5, hue_w, 7.0, 3.5, 1.0, theme.border_strong);
+                }
                 let h_frac = (self.shell_config.custom_hue.min(360) as f32) / 360.0;
                 let h_kx = hue_x + h_frac * hue_w;
                 let h_kcol = hls_to_rgba(
@@ -2696,22 +2711,29 @@ impl MenuState {
 
                 let blur_on = self.shell_config.blur_enabled;
                 let border_on = self.shell_config.overlay_border;
+                let inner_on = self.shell_config.inner_border;
                 let tog_y = c3_y + 28.0;
                 let tog_h = 28.0f32;
-                let tog_gap = 10.0f32;
-                let tog_w = ((in_w - tog_gap) * 0.5).floor();
+                let tog_gap = 6.0f32;
+                let tog_w = ((in_w - 2.0 * tog_gap) / 3.0).floor();
                 for (ti, (label, badge, active, act)) in [
                     (
                         "Blur",
-                        if blur_on { "Ein" } else { "Aus · 0% GPU" },
+                        if blur_on { "Ein" } else { "Aus" },
                         blur_on,
                         MenuHitAction::ToggleBlur,
                     ),
                     (
-                        "Overlay-Rahmen",
+                        "Außenrahmen",
                         if border_on { "Ein" } else { "Aus" },
                         border_on,
                         MenuHitAction::ToggleOverlayBorder,
+                    ),
+                    (
+                        "Innenrahmen",
+                        if inner_on { "Ein" } else { "Aus" },
+                        inner_on,
+                        MenuHitAction::ToggleInnerBorder,
                     ),
                 ]
                 .into_iter()
@@ -2728,20 +2750,22 @@ impl MenuState {
                         theme.popover
                     };
                     canvas.fill_rounded_rect(bx, tog_y, tog_w, tog_h, 7.0, bg);
-                    canvas.stroke_rounded_rect(
-                        bx,
-                        tog_y,
-                        tog_w,
-                        tog_h,
-                        7.0,
-                        1.0,
-                        if active { theme.border_focus } else { theme.border_strong },
-                    );
-                    canvas.draw_text_left(text, label, bx + 10.0, tog_y + tog_h * 0.5, 12.0, theme.fg_main, None);
+                    if self.shell_config.inner_border {
+                        canvas.stroke_rounded_rect(
+                            bx,
+                            tog_y,
+                            tog_w,
+                            tog_h,
+                            7.0,
+                            1.0,
+                            if active { theme.border_focus } else { theme.border_strong },
+                        );
+                    }
+                    canvas.draw_text_left(text, label, bx + 8.0, tog_y + tog_h * 0.5, 11.5, theme.fg_main, None);
                     canvas.draw_text_right(
                         text,
                         badge,
-                        bx + tog_w - 10.0,
+                        bx + tog_w - 8.0,
                         tog_y + tog_h * 0.5,
                         11.0,
                         if active { theme.active_bg } else { theme.fg_muted },
@@ -2780,7 +2804,7 @@ impl MenuState {
                     in_x + 2.0,
                     bc_cy,
                     12.0,
-                    if border_on { theme.fg_soft } else { theme.fg_muted },
+                    if border_on || inner_on { theme.fg_soft } else { theme.fg_muted },
                     None,
                 );
                 let auto_x = in_x + 92.0;
@@ -2855,7 +2879,9 @@ impl MenuState {
                     let col = hls_to_rgba(deg, 0.56, 0.80, 255);
                     canvas.fill_rect(bhue_x + (si as f32) * b_seg_w, bc_cy - 3.5, b_seg_w + 0.6, 7.0, col);
                 }
-                canvas.stroke_rounded_rect(bhue_x, bc_cy - 3.5, bhue_w, 7.0, 3.5, 1.0, theme.border_strong);
+                if self.shell_config.inner_border {
+                    canvas.stroke_rounded_rect(bhue_x, bc_cy - 3.5, bhue_w, 7.0, 3.5, 1.0, theme.border_strong);
+                }
                 let bh_frac = (self.shell_config.border_hue.min(360) as f32) / 360.0;
                 let bh_kx = bhue_x + bh_frac * bhue_w;
                 let bh_kcol = if !self.shell_config.border_custom_color || self.shell_config.border_sat <= 2 {
@@ -3045,7 +3071,7 @@ impl MenuState {
                 let pv_y = c3_y + 30.0;
                 let pv_h = 44.0f32;
                 canvas.fill_rounded_rect(in_x, pv_y, in_w, pv_h, 9.0, theme.popover);
-                if self.shell_config.overlay_border {
+                if self.shell_config.inner_border {
                     canvas.stroke_rounded_rect(in_x, pv_y, in_w, pv_h, 9.0, 1.0, theme.border);
                 }
                 draw_icon(&mut canvas, UiIcon::Wallpaper, in_x + 22.0, pv_y + pv_h * 0.5, 15.0, theme.active_bg);
@@ -3350,10 +3376,12 @@ impl MenuState {
                 let frac = ((x - real_x) / real_w).clamp(0.0, 1.0);
                 let h = (frac * 360.0).round() as u16;
                 let was_auto = !self.shell_config.border_custom_color;
-                let was_off = !self.shell_config.overlay_border;
-                if was_auto || was_off || self.shell_config.border_hue != h {
+                let both_off = !self.shell_config.overlay_border && !self.shell_config.inner_border;
+                if was_auto || both_off || self.shell_config.border_hue != h {
                     self.shell_config.border_custom_color = true;
-                    self.shell_config.overlay_border = true;
+                    if both_off {
+                        self.shell_config.inner_border = true;
+                    }
                     self.shell_config.border_hue = h;
                     if self.shell_config.border_sat < 20 {
                         self.shell_config.border_sat = 75;
@@ -3656,6 +3684,11 @@ impl MenuState {
                 save_shell_config(&self.shell_config);
                 MenuEventResult::ApplyTheme
             }
+            MenuHitAction::ToggleInnerBorder => {
+                self.shell_config.inner_border = !self.shell_config.inner_border;
+                save_shell_config(&self.shell_config);
+                MenuEventResult::ApplyTheme
+            }
             MenuHitAction::SetBorderColorAuto => {
                 if self.shell_config.border_custom_color {
                     self.shell_config.border_custom_color = false;
@@ -3666,7 +3699,9 @@ impl MenuState {
             }
             MenuHitAction::SelectBorderColorPreset(hue, sat) => {
                 self.shell_config.border_custom_color = true;
-                self.shell_config.overlay_border = true;
+                if !self.shell_config.overlay_border && !self.shell_config.inner_border {
+                    self.shell_config.inner_border = true;
+                }
                 self.shell_config.border_hue = hue;
                 self.shell_config.border_sat = sat;
                 save_shell_config(&self.shell_config);
