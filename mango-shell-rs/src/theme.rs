@@ -284,7 +284,7 @@ fn adjust_surface_rgb(c: &mut Rgba, tone: i8) {
     let t = (tone.clamp(-100, 100) as f32) / 100.0;
     let (h, l, s) = rgb_to_hls(*c);
     let (new_l, new_s) = if t < 0.0 {
-        let nl = (l * (1.0 + t * 0.92)).clamp(0.008, 1.0);
+        let nl = (l * (1.0 + t * 0.96)).clamp(0.004, 1.0);
         let ns = if s > 0.015 {
             (s * (1.0 - t * 0.30)).min(0.85)
         } else {
@@ -292,9 +292,16 @@ fn adjust_surface_rgb(c: &mut Rgba, tone: i8) {
         };
         (nl, ns)
     } else {
-        let nl = (l + t * 0.30).clamp(0.0, 0.52);
+        let k = t.powf(1.35);
+        let nl = (l + (1.0 - l) * k).clamp(0.0, 1.0);
         let ns = if s > 0.015 {
-            (s * (1.0 + t * 1.10)).min(0.82)
+            let boosted = (s * (1.0 + t * 1.10)).min(0.82);
+            if t > 0.5 {
+                let fade = ((1.0 - t) / 0.5).clamp(0.0, 1.0);
+                boosted * fade
+            } else {
+                boosted
+            }
         } else {
             s
         };
@@ -352,18 +359,24 @@ impl Theme {
         if cfg.fg_main_custom {
             let h = cfg.fg_main_hue as f32;
             let s = (cfg.fg_main_sat.min(100) as f32) / 100.0;
-            let l = (cfg.fg_main_light.clamp(35, 100) as f32) / 100.0;
+            let l = (cfg.fg_main_light.clamp(5, 100) as f32) / 100.0;
+            let s_sub = (s * 0.85).min(0.90);
             self.fg_main = hls_to_rgba(h, l, s, 255);
-            self.fg_soft = hls_to_rgba(h, (l * 0.86).clamp(0.32, 0.96), (s * 0.85).min(0.90), 255);
-            self.fg_list = hls_to_rgba(h, (l * 0.82).clamp(0.30, 0.92), (s * 0.85).min(0.90), 255);
+            let (l_soft, l_list) = if l < 0.35 {
+                ((l + 0.14).clamp(0.12, 0.48), (l + 0.20).clamp(0.16, 0.54))
+            } else {
+                ((l * 0.86).clamp(0.32, 0.96), (l * 0.82).clamp(0.30, 0.92))
+            };
+            self.fg_soft = hls_to_rgba(h, l_soft, s_sub, 255);
+            self.fg_list = hls_to_rgba(h, l_list, s_sub, 255);
         }
         if cfg.fg_muted_custom {
             let mh = cfg.fg_muted_hue as f32;
             let ms = (cfg.fg_muted_sat.min(100) as f32) / 100.0;
-            let ml = (cfg.fg_muted_light.clamp(25, 90) as f32) / 100.0;
+            let ml = (cfg.fg_muted_light.clamp(15, 90) as f32) / 100.0;
             self.fg_muted = hls_to_rgba(mh, ml, ms, 255);
-            self.fg_dim = hls_to_rgba(mh, (ml * 0.84).clamp(0.20, 0.85), ms, 255);
-            self.fg_icon = hls_to_rgba(mh, (ml * 1.08).clamp(0.28, 0.92), ms, 255);
+            self.fg_dim = hls_to_rgba(mh, (ml * 0.84).clamp(0.14, 0.85), ms, 255);
+            self.fg_icon = hls_to_rgba(mh, (ml * 1.08).clamp(0.20, 0.92), ms, 255);
             self.wp_frame_hover = self.fg_dim;
         }
     }

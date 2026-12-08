@@ -142,6 +142,7 @@ pub enum MenuHitAction {
     ToggleBlur,
     ToggleWindowBlur,
     ToggleWindowSyncBar,
+    ToggleWidgetWhite,
     ToggleOverlayBorder,
     ToggleInnerBorder,
     SetBorderColorAuto,
@@ -2723,18 +2724,29 @@ impl MenuState {
                     theme,
                 ));
 
+                let wt_row_y = c2_y + 68.0;
                 let wt = self.shell_config.widget_tone.clamp(-100, 100);
-                let wt_lbl = if wt > 0 { format!("+{wt}%") } else { format!("{wt}%") };
+                let white_on = wt >= 100;
+                let wt_lbl = if white_on {
+                    "Weiß (+100%)".to_string()
+                } else if wt > 0 {
+                    format!("+{wt}%")
+                } else {
+                    format!("{wt}%")
+                };
                 let wt_frac = ((wt as f32) + 100.0) / 200.0;
+                let side_btn_w = 84.0f32;
+                let side_btn_h = 26.0f32;
+                let side_slider_w = in_w - side_btn_w - 10.0;
                 // Subtle center 0% tick behind the slider
-                let mid_x = in_x + 4.0 + (in_w - 8.0) * 0.5;
-                canvas.fill_rect(mid_x - 0.5, c2_y + 68.0 + 21.0, 1.0, 8.0, theme.fg_muted);
+                let mid_x = in_x + 4.0 + (side_slider_w - 8.0) * 0.5;
+                canvas.fill_rect(mid_x - 0.5, wt_row_y + 21.0, 1.0, 8.0, theme.fg_muted);
                 self.widget_tone_slider = Some(Self::draw_design_slider(
                     &mut canvas,
                     text,
                     in_x,
-                    c2_y + 68.0,
-                    in_w,
+                    wt_row_y,
+                    side_slider_w,
                     "Widget-Ton",
                     &wt_lbl,
                     wt_frac,
@@ -2764,7 +2776,7 @@ impl MenuState {
                     text,
                     in_x,
                     win_row_y,
-                    in_w - 94.0,
+                    side_slider_w,
                     "Fenster-Deckkraft",
                     &win_op_lbl,
                     (win_op_val as f32) / 100.0,
@@ -2772,33 +2784,43 @@ impl MenuState {
                     theme,
                 ));
 
-                let sync_w = 84.0f32;
-                let sync_h = 26.0f32;
-                let sync_x = in_x + in_w - sync_w;
-                let sync_y = win_row_y + 10.0;
-                let shidx = self.hits.len();
-                let shov = self.hover_hit == Some(shidx);
-                let sync_bg = if sync_on {
-                    theme.active_bg
-                } else if shov {
-                    theme.hover_btn
-                } else {
-                    theme.popover
-                };
-                let sync_fg = if sync_on { theme.fg_dark } else { theme.fg_soft };
-                canvas.fill_rounded_rect(sync_x, sync_y, sync_w, sync_h, 7.0, sync_bg);
-                if self.shell_config.inner_border {
-                    canvas.stroke_rounded_rect(sync_x, sync_y, sync_w, sync_h, 7.0, 1.0, theme.border);
+                let side_btn_x = in_x + in_w - side_btn_w;
+                for (by, blabel, bactive, bact) in [
+                    (wt_row_y + 10.0, "Weiß", white_on, MenuHitAction::ToggleWidgetWhite),
+                    (win_row_y + 10.0, "Sync Bar", sync_on, MenuHitAction::ToggleWindowSyncBar),
+                ] {
+                    let bidx = self.hits.len();
+                    let bhov = self.hover_hit == Some(bidx);
+                    let bbg = if bactive {
+                        theme.active_bg
+                    } else if bhov {
+                        theme.hover_btn
+                    } else {
+                        theme.popover
+                    };
+                    let bfg = if bactive { theme.fg_dark } else { theme.fg_soft };
+                    canvas.fill_rounded_rect(side_btn_x, by, side_btn_w, side_btn_h, 7.0, bbg);
+                    if self.shell_config.inner_border {
+                        canvas.stroke_rounded_rect(side_btn_x, by, side_btn_w, side_btn_h, 7.0, 1.0, theme.border);
+                    }
+                    canvas.draw_text_center(
+                        text,
+                        blabel,
+                        side_btn_x + side_btn_w * 0.5,
+                        by + side_btn_h * 0.5,
+                        11.5,
+                        bfg,
+                        None,
+                    );
+                    self.hits.push(MenuHit {
+                        x: side_btn_x,
+                        y: by,
+                        w: side_btn_w,
+                        h: side_btn_h,
+                        list_idx: None,
+                        action: bact,
+                    });
                 }
-                canvas.draw_text_center(text, "Sync Bar", sync_x + sync_w * 0.5, sync_y + sync_h * 0.5, 11.5, sync_fg, None);
-                self.hits.push(MenuHit {
-                    x: sync_x,
-                    y: sync_y,
-                    w: sync_w,
-                    h: sync_h,
-                    list_idx: None,
-                    action: MenuHitAction::ToggleWindowSyncBar,
-                });
 
                 // Card 3: EFFEKTE & RAHMEN (y = 386, h = 146)
                 let c3_y = c2_y + c2_h + 10.0;
@@ -3099,17 +3121,17 @@ impl MenuState {
                 // Schrift Normal & Schrift Grau color rows (rendered via shared loop)
                 let main_presets: [(u16, u8, u8); 7] = [
                     (0, 0, 100),
+                    (0, 0, 8),
                     (0, 0, 84),
                     (38, 45, 92),
                     (210, 75, 88),
                     (272, 70, 88),
                     (154, 62, 86),
-                    (34, 82, 86),
                 ];
                 let muted_presets: [(u16, u8, u8); 7] = [
                     (0, 0, 74),
                     (0, 0, 58),
-                    (0, 0, 44),
+                    (0, 0, 32),
                     (212, 34, 66),
                     (272, 30, 66),
                     (156, 30, 64),
@@ -4121,6 +4143,11 @@ impl MenuState {
                 if next {
                     self.shell_config.window_opacity = self.shell_config.bar_opacity;
                 }
+                save_shell_config(&self.shell_config);
+                MenuEventResult::ApplyTheme
+            }
+            MenuHitAction::ToggleWidgetWhite => {
+                self.shell_config.widget_tone = if self.shell_config.widget_tone >= 100 { 0 } else { 100 };
                 save_shell_config(&self.shell_config);
                 MenuEventResult::ApplyTheme
             }
