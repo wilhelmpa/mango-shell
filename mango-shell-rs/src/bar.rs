@@ -295,6 +295,7 @@ pub fn render_bar(
     status: &BarSharedStatus,
     hover_idx: Option<usize>,
     show_desktop_tag: Option<i32>,
+    dragging_dock: Option<usize>,
 ) -> Option<RenderedBar> {
     if edge.is_vertical() {
         return render_bar_vertical(
@@ -315,6 +316,7 @@ pub fn render_bar(
             status,
             hover_idx,
             show_desktop_tag,
+            dragging_dock,
         );
     }
     render_bar_horizontal(
@@ -335,6 +337,7 @@ pub fn render_bar(
         status,
         hover_idx,
         show_desktop_tag,
+        dragging_dock,
     )
 }
 
@@ -357,6 +360,7 @@ fn render_bar_horizontal(
     status: &BarSharedStatus,
     hover_idx: Option<usize>,
     show_desktop_tag: Option<i32>,
+    dragging_dock: Option<usize>,
 ) -> Option<RenderedBar> {
     let mut canvas = Canvas::new(width_logical, height_logical, scale)?;
     let w = width_logical as f32;
@@ -556,16 +560,23 @@ fn render_bar_horizontal(
             }
             let hit_idx = hits.len();
             let hovered = hover_idx == Some(hit_idx);
-            let bg_opt = match (item.state, hovered) {
-                (DockState::Focused, true) => Some(theme.hover_btn),
-                (DockState::Focused, false) => Some(theme.elevated),
-                (_, true) => Some(theme.elevated),
-                (_, false) => None,
+            let is_dragged = dragging_dock == Some(di);
+            let bg_opt = if is_dragged {
+                Some(theme.hover_btn)
+            } else {
+                match (item.state, hovered) {
+                    (DockState::Focused, true) => Some(theme.hover_btn),
+                    (DockState::Focused, false) => Some(theme.elevated),
+                    (_, true) => Some(theme.elevated),
+                    (_, false) => None,
+                }
             };
             if let Some(bg) = bg_opt {
                 canvas.fill_rounded_rect(lx, pill_y, dock_pill_w, pill_h, PILL_RADIUS, bg);
             }
-            if item.state == DockState::Minimized {
+            if is_dragged {
+                canvas.stroke_rounded_rect(lx, pill_y, dock_pill_w, pill_h, PILL_RADIUS, 1.5, theme.active_bg);
+            } else if item.state == DockState::Minimized {
                 canvas.stroke_rounded_rect(lx, pill_y, dock_pill_w, pill_h, PILL_RADIUS, 1.0, theme.border);
             }
 
@@ -849,6 +860,7 @@ fn render_bar_vertical(
     status: &BarSharedStatus,
     hover_idx: Option<usize>,
     show_desktop_tag: Option<i32>,
+    dragging_dock: Option<usize>,
 ) -> Option<RenderedBar> {
     let mut canvas = Canvas::new(width_logical, height_logical, scale)?;
     let w = width_logical as f32;
@@ -1027,16 +1039,23 @@ fn render_bar_vertical(
             }
             let hit_idx = hits.len();
             let hovered = hover_idx == Some(hit_idx);
-            let bg_opt = match (item.state, hovered) {
-                (DockState::Focused, true) => Some(theme.hover_btn),
-                (DockState::Focused, false) => Some(theme.elevated),
-                (_, true) => Some(theme.elevated),
-                (_, false) => None,
+            let is_dragged = dragging_dock == Some(di);
+            let bg_opt = if is_dragged {
+                Some(theme.hover_btn)
+            } else {
+                match (item.state, hovered) {
+                    (DockState::Focused, true) => Some(theme.hover_btn),
+                    (DockState::Focused, false) => Some(theme.elevated),
+                    (_, true) => Some(theme.elevated),
+                    (_, false) => None,
+                }
             };
             if let Some(bg) = bg_opt {
                 canvas.fill_rounded_rect(pill_x, ly, pill_w, dock_pill_h, PILL_RADIUS, bg);
             }
-            if item.state == DockState::Minimized {
+            if is_dragged {
+                canvas.stroke_rounded_rect(pill_x, ly, pill_w, dock_pill_h, PILL_RADIUS, 1.5, theme.active_bg);
+            } else if item.state == DockState::Minimized {
                 canvas.stroke_rounded_rect(pill_x, ly, pill_w, dock_pill_h, PILL_RADIUS, 1.0, theme.border);
             }
             let alpha = if item.state == DockState::Minimized { 0.45 } else { 1.0 };

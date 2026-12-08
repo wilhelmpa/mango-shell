@@ -2,7 +2,7 @@ use chrono::{Datelike, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc
 use image::imageops::FilterType;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -976,6 +976,8 @@ pub fn bar_thickness(edge: BarEdge, dock_size: u8, _widget_padding_v: u8) -> u32
 pub struct ShellConfig {
     #[serde(default)]
     pub pinned_apps: Vec<String>,
+    #[serde(default)]
+    pub pinned_apps_by_monitor: BTreeMap<String, Vec<String>>,
     #[serde(default = "default_true")]
     pub dock_workspace_isolated: bool,
     #[serde(default)]
@@ -1062,6 +1064,7 @@ impl Default for ShellConfig {
     fn default() -> Self {
         Self {
             pinned_apps: Vec::new(),
+            pinned_apps_by_monitor: BTreeMap::new(),
             dock_workspace_isolated: true,
             night_light_enabled: false,
             night_light_temp: 3500,
@@ -1110,11 +1113,36 @@ impl ShellConfig {
     pub fn reset_design_to_default(&mut self) {
         let mut def = Self::default();
         def.pinned_apps = std::mem::take(&mut self.pinned_apps);
+        def.pinned_apps_by_monitor = std::mem::take(&mut self.pinned_apps_by_monitor);
         def.dock_workspace_isolated = self.dock_workspace_isolated;
         def.night_light_enabled = self.night_light_enabled;
         def.night_light_temp = self.night_light_temp;
         def.calendar_ics_urls = std::mem::take(&mut self.calendar_ics_urls);
         *self = def;
+    }
+
+    pub fn pinned_for_monitor(&self, connector: &str) -> &[String] {
+        if !connector.is_empty() {
+            if let Some(list) = self.pinned_apps_by_monitor.get(connector) {
+                return list.as_slice();
+            }
+        }
+        self.pinned_apps.as_slice()
+    }
+
+    pub fn pinned_for_monitor_mut(&mut self, connector: &str) -> &mut Vec<String> {
+        if connector.is_empty() {
+            return &mut self.pinned_apps;
+        }
+        self.pinned_apps_by_monitor
+            .entry(connector.to_string())
+            .or_insert_with(|| self.pinned_apps.clone())
+    }
+
+    pub fn is_pinned_on_monitor(&self, connector: &str, did: &str) -> bool {
+        self.pinned_for_monitor(connector)
+            .iter()
+            .any(|p| p.eq_ignore_ascii_case(did))
     }
 
     pub fn is_default_design(&self) -> bool {

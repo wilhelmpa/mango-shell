@@ -1,5 +1,7 @@
 {
-  "pinned_apps": [],
+  "pinned_apps": [
+    "whatsapp-webapp"
+  ],
   "dock_workspace_isolated": true,
   "night_light_enabled": false,
   "night_light_temp": 3500,
@@ -22,11 +24,11 @@
   "border_custom_color": false,
   "border_hue": 360,
   "border_sat": 0,
-  "widget_padding": 10,
-  "widget_padding_v": 7,
-  "window_gap_inner": 8,
-  "window_gap_outer": 8,
-  "wallpaper_dim": 73,
+  "widget_padding": 8,
+  "widget_padding_v": 6,
+  "window_gap_inner": 10,
+  "window_gap_outer": 10,
+  "wallpaper_dim": 0,
   "window_blur_enabled": true,
   "window_opacity": 50,
   "window_sync_bar": true,

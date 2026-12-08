@@ -28,7 +28,7 @@ use crate::system::{
     get_all_clients,
     get_all_monitors, is_dnd_enabled, launch_app, load_desktop_apps, match_app_for_client,
     mmsg_dispatch, mmsg_dispatch_sync, read_audio_label, read_fan_state, read_media_status,
-    run_capture, script_path, BarEdge, ClientInfo, MonitorState,
+    run_capture, save_shell_config, script_path, BarEdge, ClientInfo, MonitorState,
 };
 use wayland_protocols_wlr::gamma_control::v1::client::{
     zwlr_gamma_control_manager_v1::{self, ZwlrGammaControlManagerV1},
@@ -225,6 +225,16 @@ struct RecordingProc {
 struct ScreencopyBufData;
 struct SinglePixelBufData;
 
+struct DockDragState {
+    bar_sid: u32,
+    connector: String,
+    item: DockItem,
+    start_pos: (f32, f32),
+    cur_idx: usize,
+    dragging: bool,
+    reordered: bool,
+}
+
 struct WallpaperDimOverlay {
     output: wl_output::WlOutput,
     layer: LayerSurface,
@@ -285,6 +295,8 @@ struct AppState {
     monitors_data: HashMap<String, MonitorState>,
     clients: Vec<ClientInfo>,
     bars: Vec<BarSurface>,
+    dock_drag: Option<DockDragState>,
+    dock_unpinned_order: Vec<i64>,
     wallpaper_dims: Vec<WallpaperDimOverlay>,
     hot_corners: Vec<HotCornerSurface>,
     last_hot_corner: Instant,
@@ -430,7 +442,7 @@ impl AppState {
         let mut used_cids: HashSet<i64> = HashSet::new();
         let mut items: Vec<DockItem> = Vec::new();
 
-        for pinned_id in &self.menu.shell_config.pinned_apps {
+        for pinned_id in self.menu.shell_config.pinned_for_monitor(connector) {
             let app_opt = self
                 .menu
                 .apps_cache
@@ -487,21 +499,23 @@ impl AppState {
             }
         }
 
-        for c in filtered_clients {
-            if used_cids.contains(&c.id) {
-                continue;
-            }
+        let mut unpinned: Vec<&ClientInfo> = filtered_clients
+            .into_iter()
+            .filter(|c| !used_cids.contains(&c.id))
+            .collect();
+        unpinned.sort_by_key(|c| {
+            self.dock_unpinned_order
+                .iter()
+                .position(|&id| id == c.id)
+                .unwrap_or(usize::MAX)
+        });
+
+        for c in unpinned {
             let app_opt = match_app_for_client(&self.menu.apps_cache, &c.appid);
             let did = app_opt.map(|a| a.desktop_id.clone());
             let is_pinned = did
                 .as_deref()
-                .map(|d| {
-                    self.menu
-                        .shell_config
-                        .pinned_apps
-                        .iter()
-                        .any(|p| p.eq_ignore_ascii_case(d))
-                })
+                .map(|d| self.menu.shell_config.is_pinned_on_monitor(connector, d))
                 .unwrap_or(false);
             let state = if c.is_minimized {
                 DockState::Minimized
@@ -527,6 +541,8 @@ impl AppState {
     }
 
     fn rebuild_all_docks(&mut self) {
+        self.dock_unpinned_order
+            .retain(|id| self.clients.iter().any(|c| c.id == *id));
         let items_per_bar: Vec<Vec<DockItem>> = self
             .bars
             .iter()
@@ -1146,6 +1162,11 @@ impl AppState {
     fn redraw_dirty_bars(&mut self) {
         let edge = self.menu.shell_config.bar_edge;
         let dock_size = self.menu.shell_config.dock_size;
+        let drag_state = self
+            .dock_drag
+            .as_ref()
+            .filter(|d| d.dragging)
+            .map(|d| (d.bar_sid, d.cur_idx));
         for bar in &mut self.bars {
             if !bar.configured || !bar.dirty || bar.width == 0 || bar.height == 0 {
                 continue;
@@ -1205,6 +1226,9 @@ impl AppState {
             let blur_ref = blur_strip
                 .as_ref()
                 .map(|s| (s.width, s.height, s.premul_rgba.as_slice()));
+            let dragging_dock = drag_state
+                .filter(|&(sid, _)| sid == bar.layer.wl_surface().id().protocol_id())
+                .map(|(_, idx)| idx);
             let Some(rendered) = render_bar(
                 bar.width,
                 bar.height,
@@ -1223,6 +1247,7 @@ impl AppState {
                 &self.status,
                 bar.hover_idx,
                 show_desk_tag,
+                dragging_dock,
             ) else {
                 continue;
             };
@@ -1291,6 +1316,8 @@ impl AppState {
                 }
             })
             .or_else(|| self.bars.first());
+
+        self.menu.target_connector = target_bar.map(|b| b.connector.clone()).unwrap_or_default();
 
         let target_output = target_bar.map(|b| b.output.clone());
         let scale = target_bar
@@ -1968,6 +1995,11 @@ impl AppState {
                     mo.dirty = true;
                 }
                 self.redraw_menu();
+            }
+            MenuEventResult::RefreshDockAndClose => {
+                self.rebuild_all_docks();
+                self.redraw_dirty_bars();
+                self.close_menu();
             }
             MenuEventResult::ApplyNightLight => {
                 let en = self.menu.shell_config.night_light_enabled;
@@ -2906,6 +2938,12 @@ impl AppState {
         match self.pointer_target {
             Some(PointerTarget::Bar(sid)) => {
                 if self
+                    .dock_drag
+                    .as_ref()
+                    .map_or(false, |d| d.dragging && d.bar_sid == sid)
+                {
+                    CursorIcon::Grabbing
+                } else if self
                     .bars
                     .iter()
                     .find(|b| b.layer.wl_surface().id().protocol_id() == sid)
@@ -2932,6 +2970,207 @@ impl AppState {
             }
             Some(PointerTarget::Capture) => CursorIcon::Crosshair,
             _ => CursorIcon::Default,
+        }
+    }
+
+    fn activate_dock_item(&mut self, conn: &str, item: DockItem) {
+        if self.menu.kind.is_some() {
+            self.close_menu();
+        }
+        match item.state {
+            DockState::Minimized => {
+                if let Some(cid) = item.client_id {
+                    self.restore_minimized_keep_cursor(Some(cid));
+                }
+            }
+            DockState::Focused => {
+                if let Some(cid) = item.client_id {
+                    mmsg_dispatch(&["minimized", &format!("client,{cid}")]);
+                }
+            }
+            DockState::Running => {
+                if let Some(cid) = item.client_id {
+                    let tag_opt = item.tag;
+                    let c_name = conn.to_string();
+                    thread::spawn(move || {
+                        mmsg_dispatch_sync(&[&format!("focusmon,{c_name}")]);
+                        if let Some(t) = tag_opt {
+                            mmsg_dispatch_sync(&[&format!("view,{t}")]);
+                        }
+                        mmsg_dispatch_sync(&[&format!("focusid,{cid}")]);
+                    });
+                }
+            }
+            DockState::Pinned => {
+                if let Some(did) = item.desktop_id {
+                    if let Some(app) = self
+                        .menu
+                        .apps_cache
+                        .iter()
+                        .find(|a| a.desktop_id.eq_ignore_ascii_case(&did))
+                        .cloned()
+                    {
+                        let c_name = conn.to_string();
+                        thread::spawn(move || {
+                            mmsg_dispatch_sync(&[&format!("focusmon,{c_name}")]);
+                            launch_app(&app);
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    fn handle_dock_drag_motion(&mut self, bsid: u32, px: f32, py: f32) {
+        let Some(ref mut drag) = self.dock_drag else {
+            return;
+        };
+        if drag.bar_sid != bsid {
+            return;
+        }
+        if !drag.dragging {
+            let dist = ((px - drag.start_pos.0).powi(2) + (py - drag.start_pos.1).powi(2)).sqrt();
+            if dist < 6.0 {
+                return;
+            }
+            drag.dragging = true;
+            self.mark_all_bars_dirty();
+            self.redraw_dirty_bars();
+        }
+        let drag_conn = self
+            .dock_drag
+            .as_ref()
+            .map(|d| d.connector.clone())
+            .unwrap_or_default();
+        let drag_is_pinned = self.dock_drag.as_ref().map_or(false, |d| d.item.is_pinned);
+        let drag_cid = self.dock_drag.as_ref().and_then(|d| d.item.client_id);
+        let drag_did = self.dock_drag.as_ref().and_then(|d| d.item.desktop_id.clone());
+        let vertical = self.menu.shell_config.bar_edge.is_vertical();
+        let coord = if vertical { py } else { px };
+
+        let Some(bar) = self
+            .bars
+            .iter()
+            .find(|b| b.layer.wl_surface().id().protocol_id() == bsid)
+        else {
+            return;
+        };
+
+        let mut group: Vec<(usize, f32, f32)> = Vec::new();
+        for h in &bar.hits {
+            if let PillAction::Dock(tdi) = h.action {
+                if let Some(t) = bar.dock_items.get(tdi) {
+                    let same_group = if drag_is_pinned {
+                        t.is_pinned
+                    } else {
+                        !t.is_pinned && t.client_id.is_some()
+                    };
+                    if same_group {
+                        let (s, e) = if vertical { (h.y, h.y + h.h) } else { (h.x, h.x + h.w) };
+                        group.push((tdi, s, e));
+                    }
+                }
+            }
+        }
+        if group.is_empty() {
+            return;
+        }
+        let target_di = if coord < group[0].1 {
+            group[0].0
+        } else if coord > group[group.len() - 1].2 {
+            group[group.len() - 1].0
+        } else if let Some(&(tdi, _, _)) = group.iter().find(|&&(_, s, e)| coord >= s && coord <= e) {
+            tdi
+        } else {
+            group
+                .iter()
+                .min_by(|a, b| {
+                    let ma = (coord - 0.5 * (a.1 + a.2)).abs();
+                    let mb = (coord - 0.5 * (b.1 + b.2)).abs();
+                    ma.partial_cmp(&mb).unwrap_or(std::cmp::Ordering::Equal)
+                })
+                .map(|g| g.0)
+                .unwrap_or(group[0].0)
+        };
+
+        let mut reordered_now = false;
+        if drag_is_pinned {
+            let Some(ref d_did) = drag_did else {
+                return;
+            };
+            let Some(target_did) = bar.dock_items.get(target_di).and_then(|t| t.desktop_id.clone()) else {
+                return;
+            };
+            if !target_did.eq_ignore_ascii_case(d_did) {
+                let list = self.menu.shell_config.pinned_for_monitor_mut(&drag_conn);
+                let from_p = list.iter().position(|p| p.eq_ignore_ascii_case(d_did));
+                let to_p = list.iter().position(|p| p.eq_ignore_ascii_case(&target_did));
+                if let (Some(fp), Some(tp)) = (from_p, to_p) {
+                    if fp != tp {
+                        let moved = list.remove(fp);
+                        list.insert(tp, moved);
+                        reordered_now = true;
+                    }
+                }
+            }
+        } else {
+            let Some(d_cid) = drag_cid else {
+                return;
+            };
+            let Some(target_cid) = bar.dock_items.get(target_di).and_then(|t| t.client_id) else {
+                return;
+            };
+            if target_cid != d_cid {
+                for item in &bar.dock_items {
+                    if !item.is_pinned {
+                        if let Some(cid) = item.client_id {
+                            if !self.dock_unpinned_order.contains(&cid) {
+                                self.dock_unpinned_order.push(cid);
+                            }
+                        }
+                    }
+                }
+                let from_u = self.dock_unpinned_order.iter().position(|&id| id == d_cid);
+                let to_u = self.dock_unpinned_order.iter().position(|&id| id == target_cid);
+                if let (Some(fu), Some(tu)) = (from_u, to_u) {
+                    if fu != tu {
+                        let moved = self.dock_unpinned_order.remove(fu);
+                        self.dock_unpinned_order.insert(tu, moved);
+                        reordered_now = true;
+                    }
+                }
+            }
+        }
+
+        if reordered_now {
+            self.rebuild_all_docks();
+            let new_idx = self
+                .bars
+                .iter()
+                .find(|b| b.layer.wl_surface().id().protocol_id() == bsid)
+                .and_then(|b| {
+                    b.dock_items.iter().position(|t| {
+                        if drag_is_pinned {
+                            t.is_pinned
+                                && if let Some(cid) = drag_cid {
+                                    t.client_id == Some(cid)
+                                } else {
+                                    drag_did.as_deref().map_or(false, |dd| {
+                                        t.desktop_id.as_deref().map_or(false, |td| td.eq_ignore_ascii_case(dd))
+                                    })
+                                }
+                        } else {
+                            !t.is_pinned && t.client_id == drag_cid
+                        }
+                    })
+                });
+            if let Some(ref mut drag) = self.dock_drag {
+                drag.reordered = true;
+                if let Some(ni) = new_idx {
+                    drag.cur_idx = ni;
+                }
+            }
+            self.redraw_dirty_bars();
         }
     }
 
@@ -3038,6 +3277,9 @@ impl PointerHandler for AppState {
                         Some(PointerTarget::Menu) if self.menu.is_dragging_slider() => {
                             let res = self.menu.apply_slider_pos(self.pointer_pos.0);
                             self.handle_menu_result(res);
+                        }
+                        Some(PointerTarget::Bar(bsid)) if self.dock_drag.is_some() => {
+                            self.handle_dock_drag_motion(bsid, self.pointer_pos.0, self.pointer_pos.1);
                         }
                         Some(PointerTarget::Capture) => {
                             let need_redraw = self
@@ -3201,41 +3443,15 @@ impl PointerHandler for AppState {
                                                         self.menu.dock_target = Some(item);
                                                         self.open_menu(MenuKind::DockContext, Some(conn.as_str()));
                                                     } else if left {
-                                                        if self.menu.kind.is_some() {
-                                                            self.close_menu();
-                                                        }
-                                                        match item.state {
-                                                            DockState::Minimized => {
-                                                                if let Some(cid) = item.client_id {
-                                                                    self.restore_minimized_keep_cursor(Some(cid));
-                                                                }
-                                                            }
-                                                            DockState::Focused => {
-                                                                if let Some(cid) = item.client_id {
-                                                                    mmsg_dispatch(&["minimized", &format!("client,{cid}")]);
-                                                                }
-                                                            }
-                                                            DockState::Running => {
-                                                                if let Some(cid) = item.client_id {
-                                                                    let tag_opt = item.tag;
-                                                                    let c_name = conn.clone();
-                                                                    thread::spawn(move || {
-                                                                        mmsg_dispatch_sync(&[&format!("focusmon,{c_name}")]);
-                                                                        if let Some(t) = tag_opt {
-                                                                            mmsg_dispatch_sync(&[&format!("view,{t}")]);
-                                                                        }
-                                                                        mmsg_dispatch_sync(&[&format!("focusid,{cid}")]);
-                                                                    });
-                                                                }
-                                                            }
-                                                            DockState::Pinned => {
-                                                                if let Some(did) = item.desktop_id {
-                                                                    if let Some(app) = self.menu.apps_cache.iter().find(|a| a.desktop_id.eq_ignore_ascii_case(&did)) {
-                                                                        launch_app(app);
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
+                                                        self.dock_drag = Some(DockDragState {
+                                                            bar_sid: bsid,
+                                                            connector: conn.clone(),
+                                                            item,
+                                                            start_pos: (px, py),
+                                                            cur_idx: di,
+                                                            dragging: false,
+                                                            reordered: false,
+                                                        });
                                                     }
                                                 }
                                             }
@@ -3278,6 +3494,17 @@ impl PointerHandler for AppState {
                 }
                 PointerEventKind::Release { button, .. } => {
                     if button == BTN_LEFT {
+                        if let Some(drag) = self.dock_drag.take() {
+                            if !drag.dragging {
+                                self.activate_dock_item(&drag.connector, drag.item);
+                            } else {
+                                if drag.reordered && drag.item.is_pinned {
+                                    save_shell_config(&self.menu.shell_config);
+                                }
+                                self.mark_all_bars_dirty();
+                                self.redraw_dirty_bars();
+                            }
+                        }
                         let was_slider_drag = self.menu.is_dragging_slider();
                         let was_blur_drag = self.menu.blur_dragging;
                         let was_border_drag = self.menu.border_hue_dragging;
@@ -4057,6 +4284,8 @@ fn main() {
         monitors_data: initial_monitors,
         clients: initial_clients,
         bars: Vec::new(),
+        dock_drag: None,
+        dock_unpinned_order: Vec::new(),
         wallpaper_dims: Vec::new(),
         hot_corners: Vec::new(),
         last_hot_corner: Instant::now() - Duration::from_secs(10),

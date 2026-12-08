@@ -202,6 +202,7 @@ pub enum MenuEventResult {
     Close,
     RefreshBar(&'static str),
     RefreshDock,
+    RefreshDockAndClose,
     ApplyNightLight,
     ApplyTheme,
     ApplyBlur,
@@ -245,6 +246,7 @@ pub struct MenuState {
 
     pub shell_config: ShellConfig,
     pub dock_target: Option<DockItem>,
+    pub target_connector: String,
 
     pub apps_cache: Vec<AppEntry>,
     pub file_hits: Vec<FileHit>,
@@ -343,6 +345,7 @@ impl MenuState {
             hover_hit: None,
             shell_config: load_shell_config(),
             dock_target: None,
+            target_connector: String::new(),
             apps_cache: load_desktop_apps(),
             file_hits: Vec::new(),
             icon_resolver: IconResolver::new(),
@@ -564,6 +567,7 @@ impl MenuState {
         self.hover_hit = None;
         self.stop_slider_drag();
         self.dock_target = None;
+        self.target_connector.clear();
         self.desktop_target_path = None;
         self.blur_backdrop = None;
         if let Some(cancel) = self.thumb_cancel.take() {
@@ -943,9 +947,7 @@ impl MenuState {
             let desktop_id = self.apps_cache[app_idx].desktop_id.clone();
             let is_pinned = self
                 .shell_config
-                .pinned_apps
-                .iter()
-                .any(|p| p.eq_ignore_ascii_case(&desktop_id));
+                .is_pinned_on_monitor(&self.target_connector, &desktop_id);
 
             if let Some(cached) = self.icon_resolver.get_icon(&icon_name, icon_target_px) {
                 view.blit_rgba(
@@ -1169,10 +1171,16 @@ impl MenuState {
         let mut rows: Vec<(UiIcon, String, bool, MenuHitAction)> = Vec::new();
         if let Some(ref item) = self.dock_target {
             if let Some(ref did) = item.desktop_id {
-                let pin_lbl = if item.is_pinned {
-                    "Von Leiste lösen".to_string()
+                let pin_lbl = if self.target_connector.is_empty() {
+                    if item.is_pinned {
+                        "Von Leiste lösen".to_string()
+                    } else {
+                        "An Leiste anpinnen".to_string()
+                    }
+                } else if item.is_pinned {
+                    format!("Von {} lösen", self.target_connector)
                 } else {
-                    "An Leiste anpinnen".to_string()
+                    format!("Auf {} anpinnen", self.target_connector)
                 };
                 rows.push((UiIcon::Pin, pin_lbl, item.is_pinned, MenuHitAction::TogglePinApp(did.clone())));
                 rows.push((UiIcon::Apps, "Neues Fenster".into(), false, MenuHitAction::LaunchDesktopId(did.clone())));
@@ -4171,19 +4179,16 @@ impl MenuState {
                 MenuEventResult::Close
             }
             MenuHitAction::TogglePinApp(did) => {
-                if let Some(pos) = self
-                    .shell_config
-                    .pinned_apps
-                    .iter()
-                    .position(|p| p.eq_ignore_ascii_case(&did))
-                {
-                    self.shell_config.pinned_apps.remove(pos);
+                let conn = self.target_connector.clone();
+                let list = self.shell_config.pinned_for_monitor_mut(&conn);
+                if let Some(pos) = list.iter().position(|p| p.eq_ignore_ascii_case(&did)) {
+                    list.remove(pos);
                 } else {
-                    self.shell_config.pinned_apps.push(did);
+                    list.push(did);
                 }
                 save_shell_config(&self.shell_config);
                 if self.kind == Some(MenuKind::DockContext) {
-                    return MenuEventResult::Close;
+                    return MenuEventResult::RefreshDockAndClose;
                 }
                 MenuEventResult::RefreshDock
             }
