@@ -995,6 +995,8 @@ pub struct ShellConfig {
     #[serde(default = "default_bar_opacity")]
     pub bar_opacity: u8,
     #[serde(default)]
+    pub bar_tone: i8,
+    #[serde(default)]
     pub blur_enabled: bool,
     #[serde(default = "default_blur_strength")]
     pub blur_strength: u8,
@@ -1069,6 +1071,7 @@ impl Default for ShellConfig {
             custom_hue: 210,
             custom_sat: 65,
             bar_opacity: 100,
+            bar_tone: 0,
             blur_enabled: false,
             blur_strength: 6,
             font_scale: 100,

@@ -285,7 +285,7 @@ fn adjust_surface_rgb(c: &mut Rgba, tone: i8) {
     let t = (tone.clamp(-100, 100) as f32) / 100.0;
     let (h, l, s) = rgb_to_hls(*c);
     let (new_l, new_s) = if t < 0.0 {
-        let nl = (l * (1.0 + t * 0.96)).clamp(0.004, 1.0);
+        let nl = (l * (1.0 + t)).clamp(0.0, 1.0);
         let ns = if s > 0.015 {
             (s * (1.0 - t * 0.30)).min(0.85)
         } else {
@@ -329,6 +329,12 @@ impl Theme {
         // Keep subtle hover/active feedback visible even when idle widget backgrounds are 0%
         self.elevated.a = (wfrac.max(0.24) * 255.0).round() as u8;
         self.hover_btn.a = (wfrac.max(0.30) * 255.0).round() as u8;
+        let (_, bg_l, _) = rgb_to_hls(self.bg);
+        self.sep = if bg_l > 0.65 {
+            Rgba::new(0, 0, 0, 28)
+        } else {
+            Rgba::new(255, 255, 255, 24)
+        };
     }
 
     pub fn apply_border_color(&mut self, custom: bool, hue: u16, sat: u8) {
@@ -354,6 +360,7 @@ impl Theme {
             self.border_strong = hls_to_rgba(h, 0.60, s, 240);
             self.border_focus = hls_to_rgba(h, 0.70, (s * 1.1).min(1.0), 255);
         }
+        self.sep = Rgba::new(self.border.r, self.border.g, self.border.b, 48);
     }
 
     pub fn apply_text_colors(&mut self, cfg: &ShellConfig) {
@@ -526,9 +533,16 @@ fn sync_ghostty_wallpaper_colors(t: &Theme, win_opacity_pct: u8, fg_main_custom:
                     out.push('\n');
                 }
             }
-            let tmp = theme_path.with_extension("tmp");
-            if fs::write(&tmp, out).is_ok() && fs::rename(&tmp, &theme_path).is_ok() {
-                changed = true;
+            let norm_raw = if raw.ends_with('\n') {
+                raw
+            } else {
+                format!("{raw}\n")
+            };
+            if out != norm_raw {
+                let tmp = theme_path.with_extension("tmp");
+                if fs::write(&tmp, out).is_ok() && fs::rename(&tmp, &theme_path).is_ok() {
+                    changed = true;
+                }
             }
         }
 
@@ -549,9 +563,16 @@ fn sync_ghostty_wallpaper_colors(t: &Theme, win_opacity_pct: u8, fg_main_custom:
             if !found {
                 gout.push_str(&format!("background-opacity = {op_str}\n"));
             }
-            let gtmp = cfg_path.with_extension("ghostty.tmp");
-            if fs::write(&gtmp, gout).is_ok() && fs::rename(&gtmp, &cfg_path).is_ok() {
-                changed = true;
+            let norm_graw = if graw.ends_with('\n') {
+                graw
+            } else {
+                format!("{graw}\n")
+            };
+            if gout != norm_graw {
+                let gtmp = cfg_path.with_extension("ghostty.tmp");
+                if fs::write(&gtmp, gout).is_ok() && fs::rename(&gtmp, &cfg_path).is_ok() {
+                    changed = true;
+                }
             }
         }
 
@@ -564,6 +585,10 @@ fn sync_ghostty_wallpaper_colors(t: &Theme, win_opacity_pct: u8, fg_main_custom:
 }
 
 pub fn load_effective_theme(cfg: &ShellConfig) -> Theme {
+    load_effective_theme_with_sync(cfg, true)
+}
+
+pub fn load_effective_theme_with_sync(cfg: &ShellConfig, sync_apps: bool) -> Theme {
     let mut t = if cfg.tonal_from_wallpaper {
         let wp = get_current_wallpaper();
         if let Some(cw) = load_cached_wallpaper(&wp) {
@@ -579,9 +604,12 @@ pub fn load_effective_theme(cfg: &ShellConfig) -> Theme {
         build_tonal_theme(cfg.custom_hue as f32, cfg.custom_sat)
     };
     t.apply_text_colors(cfg);
-    let win_op = effective_window_opacity(cfg);
-    sync_gtk_wallpaper_colors(&t, win_op);
-    sync_ghostty_wallpaper_colors(&t, win_op, cfg.fg_main_custom);
+    adjust_surface_rgb(&mut t.bg, cfg.bar_tone);
+    if sync_apps {
+        let win_op = effective_window_opacity(cfg);
+        sync_gtk_wallpaper_colors(&t, win_op);
+        sync_ghostty_wallpaper_colors(&t, win_op, cfg.fg_main_custom);
+    }
     t.apply_surface_style(cfg.bar_opacity, cfg.widget_opacity, cfg.widget_tone);
     t.apply_border_color(cfg.border_custom_color, cfg.border_hue, cfg.border_sat);
     t

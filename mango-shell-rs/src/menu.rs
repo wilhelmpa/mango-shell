@@ -142,6 +142,7 @@ pub enum MenuHitAction {
     ToggleBlur,
     ToggleWindowBlur,
     ToggleWindowSyncBar,
+    ToggleWidgetBlack,
     ToggleWidgetWhite,
     ToggleOverlayBorder,
     ToggleInnerBorder,
@@ -151,7 +152,7 @@ pub enum MenuHitAction {
     SelectFgMainPreset(u16, u8, u8),
     SetFgMutedAuto,
     SelectFgMutedPreset(u16, u8, u8),
-    SelectColorPreset(u16, u8),
+    SelectColorPreset(u16, u8, i8),
     SetFontWeight(u16),
     SetBarEdge(BarEdge),
     SetWallpaperTab(WallpaperTab),
@@ -272,6 +273,8 @@ pub struct MenuState {
     pub hue_dragging: bool,
     pub sat_slider: Option<SliderRect>,
     pub sat_dragging: bool,
+    pub bar_tone_slider: Option<SliderRect>,
+    pub bar_tone_dragging: bool,
     pub border_hue_slider: Option<SliderRect>,
     pub border_hue_dragging: bool,
     pub opacity_slider: Option<SliderRect>,
@@ -363,6 +366,8 @@ impl MenuState {
             hue_dragging: false,
             sat_slider: None,
             sat_dragging: false,
+            bar_tone_slider: None,
+            bar_tone_dragging: false,
             border_hue_slider: None,
             border_hue_dragging: false,
             opacity_slider: None,
@@ -503,6 +508,7 @@ impl MenuState {
             || self.night_dragging
             || self.hue_dragging
             || self.sat_dragging
+            || self.bar_tone_dragging
             || self.border_hue_dragging
             || self.opacity_dragging
             || self.blur_dragging
@@ -526,6 +532,7 @@ impl MenuState {
         self.night_dragging = false;
         self.hue_dragging = false;
         self.sat_dragging = false;
+        self.bar_tone_dragging = false;
         self.border_hue_dragging = false;
         self.opacity_dragging = false;
         self.blur_dragging = false;
@@ -686,6 +693,7 @@ impl MenuState {
         self.night_slider = None;
         self.hue_slider = None;
         self.sat_slider = None;
+        self.bar_tone_slider = None;
         self.border_hue_slider = None;
         self.opacity_slider = None;
         self.blur_slider = None;
@@ -2607,43 +2615,45 @@ impl MenuState {
                     action: MenuHitAction::ToggleTonalWallpaper,
                 });
 
-                // Presets + Hue Rainbow
+                // Presets (Schwarz, Grau, Weiß + 6 Farbtöne) + Hue Rainbow
                 let row_hue_y = c1_y + 38.0;
                 let row_hue_cy = row_hue_y + 12.0;
-                let presets: [(u16, u8, Rgba); 8] = [
-                    (0, 0, Rgba::new(0x70, 0x70, 0x70, 255)),
-                    (212, 70, hls_to_rgba(212.0, 0.56, 0.72, 255)),
-                    (238, 68, hls_to_rgba(238.0, 0.58, 0.70, 255)),
-                    (275, 65, hls_to_rgba(275.0, 0.58, 0.68, 255)),
-                    (338, 65, hls_to_rgba(338.0, 0.58, 0.70, 255)),
-                    (32, 75, hls_to_rgba(32.0, 0.56, 0.76, 255)),
-                    (152, 62, hls_to_rgba(152.0, 0.50, 0.64, 255)),
-                    (184, 68, hls_to_rgba(184.0, 0.50, 0.68, 255)),
+                let presets: [(u16, u8, i8, Rgba); 9] = [
+                    (0, 0, -100, Rgba::new(0x0a, 0x0a, 0x0a, 255)),
+                    (0, 0, 0, Rgba::new(0x70, 0x70, 0x70, 255)),
+                    (0, 0, 100, Rgba::new(0xf2, 0xf2, 0xf2, 255)),
+                    (212, 70, 0, hls_to_rgba(212.0, 0.56, 0.72, 255)),
+                    (275, 65, 0, hls_to_rgba(275.0, 0.58, 0.68, 255)),
+                    (338, 65, 0, hls_to_rgba(338.0, 0.58, 0.70, 255)),
+                    (32, 75, 0, hls_to_rgba(32.0, 0.56, 0.76, 255)),
+                    (152, 62, 0, hls_to_rgba(152.0, 0.50, 0.64, 255)),
+                    (184, 68, 0, hls_to_rgba(184.0, 0.50, 0.68, 255)),
                 ];
-                for (si, (ph, ps, col)) in presets.iter().enumerate() {
-                    let sx = in_x + 9.0 + (si as f32) * 21.0;
+                for (si, (ph, ps, pbt, col)) in presets.iter().enumerate() {
+                    let sx = in_x + 9.0 + (si as f32) * 19.0;
                     let hidx = self.hits.len();
                     let hov = self.hover_hit == Some(hidx);
                     let sel = !tonal_on
                         && self.shell_config.custom_sat == *ps
+                        && self.shell_config.bar_tone == *pbt
                         && (*ps == 0 || self.shell_config.custom_hue == *ph);
                     if sel || hov {
                         let rcol = if sel { theme.active_bg } else { theme.fg_muted };
-                        canvas.fill_circle(sx, row_hue_cy, 8.8, rcol);
-                        canvas.fill_circle(sx, row_hue_cy, 7.2, theme.dialog);
+                        canvas.fill_circle(sx, row_hue_cy, 8.6, rcol);
+                        canvas.fill_circle(sx, row_hue_cy, 7.0, theme.dialog);
                     }
-                    canvas.fill_circle(sx, row_hue_cy, 5.8, *col);
+                    canvas.fill_circle(sx, row_hue_cy, 5.6, *col);
                     self.hits.push(MenuHit {
-                        x: sx - 10.0,
+                        x: sx - 9.5,
                         y: row_hue_y,
-                        w: 20.0,
+                        w: 19.0,
                         h: 24.0,
                         list_idx: None,
-                        action: MenuHitAction::SelectColorPreset(*ph, *ps),
+                        action: MenuHitAction::SelectColorPreset(*ph, *ps, *pbt),
                     });
                 }
 
-                let hue_x = in_x + 8.0 * 21.0 + 10.0;
+                let hue_x = in_x + 9.0 * 19.0 + 10.0;
                 let hue_w = (in_x + in_w) - hue_x - 4.0;
                 let segs = 48usize;
                 let seg_w = hue_w / (segs as f32);
@@ -2674,7 +2684,7 @@ impl MenuState {
 
                 let sat_pct = self.shell_config.custom_sat.min(100);
                 let sat_lbl = if tonal_on {
-                    format!("{sat_pct}% (Wallpaper)")
+                    format!("{sat_pct}% (Auto)")
                 } else {
                     format!("{sat_pct}%")
                 };
@@ -2683,11 +2693,37 @@ impl MenuState {
                     text,
                     in_x,
                     c1_y + 74.0,
-                    in_w,
+                    half_w,
                     "Farbintensität",
                     &sat_lbl,
                     (sat_pct as f32) / 100.0,
                     !tonal_on,
+                    theme,
+                ));
+
+                let bt = self.shell_config.bar_tone.clamp(-100, 100);
+                let bt_lbl = if bt <= -100 {
+                    "Schwarz".to_string()
+                } else if bt >= 100 {
+                    "Weiß".to_string()
+                } else if bt > 0 {
+                    format!("+{bt}%")
+                } else {
+                    format!("{bt}%")
+                };
+                let bt_frac = ((bt as f32) + 100.0) / 200.0;
+                let bt_mid_x = col2_x + 4.0 + (half_w - 8.0) * 0.5;
+                canvas.fill_rect(bt_mid_x - 0.5, c1_y + 74.0 + 21.0, 1.0, 8.0, theme.fg_muted);
+                self.bar_tone_slider = Some(Self::draw_design_slider(
+                    &mut canvas,
+                    text,
+                    col2_x,
+                    c1_y + 74.0,
+                    half_w,
+                    "Bar-Ton",
+                    &bt_lbl,
+                    bt_frac,
+                    true,
                     theme,
                 ));
 
@@ -2726,16 +2762,19 @@ impl MenuState {
 
                 let wt_row_y = c2_y + 68.0;
                 let wt = self.shell_config.widget_tone.clamp(-100, 100);
+                let black_on = wt <= -100;
                 let white_on = wt >= 100;
-                let wt_lbl = if white_on {
-                    "Weiß (+100%)".to_string()
+                let wt_lbl = if black_on {
+                    "Schwarz".to_string()
+                } else if white_on {
+                    "Weiß".to_string()
                 } else if wt > 0 {
                     format!("+{wt}%")
                 } else {
                     format!("{wt}%")
                 };
                 let wt_frac = ((wt as f32) + 100.0) / 200.0;
-                let side_btn_w = 84.0f32;
+                let side_btn_w = 88.0f32;
                 let side_btn_h = 26.0f32;
                 let side_slider_w = in_w - side_btn_w - 10.0;
                 // Subtle center 0% tick behind the slider
@@ -2785,9 +2824,10 @@ impl MenuState {
                 ));
 
                 let side_btn_x = in_x + in_w - side_btn_w;
-                for (by, blabel, bactive, bact) in [
-                    (wt_row_y + 10.0, "Weiß", white_on, MenuHitAction::ToggleWidgetWhite),
-                    (win_row_y + 10.0, "Sync Bar", sync_on, MenuHitAction::ToggleWindowSyncBar),
+                for (bx, by, bw, blabel, bfont, bactive, bact) in [
+                    (side_btn_x, wt_row_y + 10.0, 48.0f32, "Schwarz", 10.5f32, black_on, MenuHitAction::ToggleWidgetBlack),
+                    (side_btn_x + 52.0, wt_row_y + 10.0, 36.0, "Weiß", 10.5, white_on, MenuHitAction::ToggleWidgetWhite),
+                    (side_btn_x, win_row_y + 10.0, side_btn_w, "Sync Bar", 11.5, sync_on, MenuHitAction::ToggleWindowSyncBar),
                 ] {
                     let bidx = self.hits.len();
                     let bhov = self.hover_hit == Some(bidx);
@@ -2799,23 +2839,23 @@ impl MenuState {
                         theme.popover
                     };
                     let bfg = if bactive { theme.fg_dark } else { theme.fg_soft };
-                    canvas.fill_rounded_rect(side_btn_x, by, side_btn_w, side_btn_h, 7.0, bbg);
+                    canvas.fill_rounded_rect(bx, by, bw, side_btn_h, 7.0, bbg);
                     if self.shell_config.inner_border {
-                        canvas.stroke_rounded_rect(side_btn_x, by, side_btn_w, side_btn_h, 7.0, 1.0, theme.border);
+                        canvas.stroke_rounded_rect(bx, by, bw, side_btn_h, 7.0, 1.0, theme.border);
                     }
                     canvas.draw_text_center(
                         text,
                         blabel,
-                        side_btn_x + side_btn_w * 0.5,
+                        bx + bw * 0.5,
                         by + side_btn_h * 0.5,
-                        11.5,
+                        bfont,
                         bfg,
                         None,
                     );
                     self.hits.push(MenuHit {
-                        x: side_btn_x,
+                        x: bx,
                         y: by,
-                        w: side_btn_w,
+                        w: bw,
                         h: side_btn_h,
                         list_idx: None,
                         action: bact,
@@ -3600,6 +3640,7 @@ impl MenuState {
             for (rect_opt, flag) in [
                 (self.hue_slider, &mut self.hue_dragging),
                 (self.sat_slider, &mut self.sat_dragging),
+                (self.bar_tone_slider, &mut self.bar_tone_dragging),
                 (self.border_hue_slider, &mut self.border_hue_dragging),
                 (self.opacity_slider, &mut self.opacity_dragging),
                 (self.widget_opacity_slider, &mut self.widget_opacity_dragging),
@@ -3661,10 +3702,13 @@ impl MenuState {
                 let frac = ((x - real_x) / real_w).clamp(0.0, 1.0);
                 let h = (frac * 360.0).round() as u16;
                 let was_tonal = self.shell_config.tonal_from_wallpaper;
-                if was_tonal || self.shell_config.custom_hue != h {
+                if was_tonal || self.shell_config.custom_hue != h || self.shell_config.bar_tone.abs() >= 95 {
                     self.shell_config.custom_hue = h;
                     if self.shell_config.custom_sat < 10 {
                         self.shell_config.custom_sat = 65;
+                    }
+                    if self.shell_config.bar_tone.abs() >= 95 {
+                        self.shell_config.bar_tone = 0;
                     }
                     if was_tonal {
                         self.shell_config.tonal_from_wallpaper = false;
@@ -3685,10 +3729,32 @@ impl MenuState {
                 let was_tonal = self.shell_config.tonal_from_wallpaper;
                 if was_tonal || self.shell_config.custom_sat != s {
                     self.shell_config.custom_sat = s;
+                    if self.shell_config.bar_tone.abs() >= 95 && s > 0 {
+                        self.shell_config.bar_tone = 0;
+                    }
                     if was_tonal {
                         self.shell_config.tonal_from_wallpaper = false;
                         set_wallpaper_theme_enabled(false, &self.current_wp);
                     }
+                    save_shell_config(&self.shell_config);
+                    return MenuEventResult::ApplyTheme;
+                }
+            }
+            return MenuEventResult::None;
+        }
+        if self.bar_tone_dragging {
+            if let Some(btsl) = self.bar_tone_slider {
+                let real_x = btsl.x + 6.0;
+                let real_w = (btsl.w - 12.0).max(1.0);
+                let frac = ((x - real_x) / real_w).clamp(0.0, 1.0);
+                let raw = (-100.0 + frac * 200.0).round() as i8;
+                let bt = if (-2..=2).contains(&raw) {
+                    0
+                } else {
+                    raw.clamp(-100, 100)
+                };
+                if self.shell_config.bar_tone != bt {
+                    self.shell_config.bar_tone = bt;
                     save_shell_config(&self.shell_config);
                     return MenuEventResult::ApplyTheme;
                 }
@@ -4146,6 +4212,15 @@ impl MenuState {
                 save_shell_config(&self.shell_config);
                 MenuEventResult::ApplyTheme
             }
+            MenuHitAction::ToggleWidgetBlack => {
+                self.shell_config.widget_tone = if self.shell_config.widget_tone <= -100 {
+                    0
+                } else {
+                    -100
+                };
+                save_shell_config(&self.shell_config);
+                MenuEventResult::ApplyTheme
+            }
             MenuHitAction::ToggleWidgetWhite => {
                 self.shell_config.widget_tone = if self.shell_config.widget_tone >= 100 { 0 } else { 100 };
                 save_shell_config(&self.shell_config);
@@ -4229,10 +4304,11 @@ impl MenuState {
                 }
                 MenuEventResult::None
             }
-            MenuHitAction::SelectColorPreset(hue, sat) => {
+            MenuHitAction::SelectColorPreset(hue, sat, bar_tone) => {
                 self.shell_config.tonal_from_wallpaper = false;
                 self.shell_config.custom_hue = hue;
                 self.shell_config.custom_sat = sat;
+                self.shell_config.bar_tone = bar_tone;
                 save_shell_config(&self.shell_config);
                 set_wallpaper_theme_enabled(false, &self.current_wp);
                 MenuEventResult::ApplyTheme

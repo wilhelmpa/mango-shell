@@ -42,7 +42,7 @@ use wayland_protocols_wlr::screencopy::v1::client::{
     zwlr_screencopy_frame_v1::{self, ZwlrScreencopyFrameV1},
     zwlr_screencopy_manager_v1::{self, ZwlrScreencopyManagerV1},
 };
-use crate::theme::{load_effective_theme, MenuBlurBackdrop, Theme};
+use crate::theme::{load_effective_theme, load_effective_theme_with_sync, MenuBlurBackdrop, Theme};
 use crate::tracker::MinimizePositionTracker;
 
 use calloop::channel::{self, Sender as CalloopSender};
@@ -1857,10 +1857,11 @@ impl AppState {
                 self.text.set_font_scale_pct(self.menu.shell_config.font_scale);
                 self.text.set_font_weight(self.menu.shell_config.font_weight);
                 crate::icons::set_icon_scale_pct(self.menu.shell_config.icon_scale);
-                self.theme = load_effective_theme(&self.menu.shell_config);
+                let dragging = self.menu.is_dragging_slider();
+                self.theme = load_effective_theme_with_sync(&self.menu.shell_config, !dragging);
                 self.mark_all_bars_dirty();
                 self.redraw_dirty_bars();
-                if !self.menu.is_dragging_slider() {
+                if !dragging {
                     self.request_desktop_redraw();
                 }
                 if let Some(ref mut mo) = self.menu_overlay {
@@ -1877,10 +1878,11 @@ impl AppState {
                 self.redraw_menu();
             }
             MenuEventResult::ApplyBlur => {
-                self.theme = load_effective_theme(&self.menu.shell_config);
+                let dragging = self.menu.is_dragging_slider();
+                self.theme = load_effective_theme_with_sync(&self.menu.shell_config, !dragging);
                 self.mark_all_bars_dirty();
                 self.redraw_dirty_bars();
-                if !self.menu.is_dragging_slider() {
+                if !dragging {
                     self.request_desktop_redraw();
                 }
                 if let Some(ref mut mo) = self.menu_overlay {
@@ -3083,6 +3085,7 @@ impl PointerHandler for AppState {
                         let was_gap_drag = self.menu.gap_inner_dragging || self.menu.gap_outer_dragging;
                         self.menu.stop_slider_drag();
                         if was_slider_drag {
+                            self.theme = load_effective_theme(&self.menu.shell_config);
                             self.request_desktop_redraw();
                         }
                         if was_blur_drag {
