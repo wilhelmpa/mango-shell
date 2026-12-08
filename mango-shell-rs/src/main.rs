@@ -2065,6 +2065,25 @@ impl AppState {
                 }
                 self.redraw_menu();
             }
+            MenuEventResult::PickWallpaperDir => {
+                let target_conn = (!self.menu.target_connector.is_empty())
+                    .then(|| self.menu.target_connector.clone());
+                self.close_menu();
+                let tx = self.bg_tx.clone();
+                let initial_dir = crate::system::active_wallpaper_dir_path();
+                let script = script_path("pick-folder.py");
+                thread::spawn(move || {
+                    let picked = Command::new(&script)
+                        .arg(initial_dir)
+                        .output()
+                        .ok()
+                        .filter(|out| out.status.success())
+                        .and_then(|out| String::from_utf8(out.stdout).ok())
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty() && std::path::Path::new(s).is_dir());
+                    let _ = tx.send(BgMessage::WallpaperDirPicked(picked, target_conn));
+                });
+            }
             MenuEventResult::ApplyAllDesign => {
                 self.text.set_font_scale_pct(self.menu.shell_config.font_scale);
                 self.text.set_font_weight(self.menu.shell_config.font_weight);
@@ -2979,7 +2998,8 @@ impl AppState {
     fn activate_notification(&mut self, desktop_entry: &str, app_name: &str, summary: &str) {
         self.close_menu();
         if let Some(url) = crate::system::extract_first_url(summary) {
-            if !url.to_lowercase().contains("mail.google.com") {
+            let ulow = url.to_lowercase();
+            if !ulow.contains("mail.google.com") && !ulow.contains("web.whatsapp.com") {
                 crate::system::spawn_detached("xdg-open", &[&url]);
                 return;
             }
@@ -2989,6 +3009,16 @@ impl AppState {
             Some(("brave-mail.google.com__-default", "gmail-webapp"))
         } else if combined_low.contains("whatsapp") {
             Some(("brave-web.whatsapp.com__-default", "whatsapp-webapp"))
+        } else if combined_low.contains("docs.google.com/spreadsheets")
+            || combined_low.contains("google sheets")
+        {
+            Some(("brave-docs.google.com__spreadsheets-default", "google-sheets-webapp"))
+        } else if combined_low.contains("docs.google.com/presentation")
+            || combined_low.contains("google slides")
+        {
+            Some(("brave-docs.google.com__presentation-default", "google-slides-webapp"))
+        } else if combined_low.contains("docs.google.com") || combined_low.contains("google docs") {
+            Some(("brave-docs.google.com__document-default", "google-docs-webapp"))
         } else {
             None
         };
@@ -4279,6 +4309,14 @@ fn handle_bg_message(msg: BgMessage, state: &mut AppState) {
                 || state.menu.thumbs_pending.is_empty()
             {
                 state.redraw_menu();
+            }
+        }
+        BgMessage::WallpaperDirPicked(picked, target_conn) => {
+            if let Some(dir) = picked {
+                crate::system::set_custom_wallpaper_dir(Some(&dir));
+                state.menu.thumbs.clear();
+                state.menu.thumbs_pending.clear();
+                state.open_menu(MenuKind::Wallpaper, target_conn.as_deref());
             }
         }
         BgMessage::FanChanged => {

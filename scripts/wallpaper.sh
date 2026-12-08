@@ -4,8 +4,20 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MANGO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 STATE_FILE="$MANGO_DIR/current-wallpaper"
+DIR_FILE="$MANGO_DIR/wallpaper-dir"
+CUSTOM_WP_DIR=""
+if [ -f "$DIR_FILE" ]; then
+    CUSTOM_WP_DIR="$(tr -d '\r\n' < "$DIR_FILE")"
+    if [ "$CUSTOM_WP_DIR" = "~" ]; then
+        CUSTOM_WP_DIR="$HOME"
+    elif [[ "$CUSTOM_WP_DIR" == "~/"* ]]; then
+        CUSTOM_WP_DIR="$HOME/${CUSTOM_WP_DIR:2}"
+    fi
+fi
 if [ -n "${MANGO_WALLPAPER_DIR:-}" ]; then
     WALLPAPER_DIR="$MANGO_WALLPAPER_DIR"
+elif [ -n "$CUSTOM_WP_DIR" ] && [ -d "$CUSTOM_WP_DIR" ]; then
+    WALLPAPER_DIR="$CUSTOM_WP_DIR"
 elif [ -d "$HOME/Bilder/Wallpaper" ]; then
     WALLPAPER_DIR="$HOME/Bilder/Wallpaper"
 elif [ -d "$HOME/Pictures/Wallpaper" ]; then

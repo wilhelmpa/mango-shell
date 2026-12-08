@@ -15,5 +15,6 @@ scripts/setup-keyring-autologin.sh
 pre-cleanup-packages.txt
 theme-backup/
 current-wallpaper
+wallpaper-dir
 desktop-positions.json
 disable-wallpaper-theme
