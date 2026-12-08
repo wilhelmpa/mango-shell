@@ -1501,6 +1501,7 @@ pub fn toggle_stream_mute(id: i64) {
 pub struct NotifItem {
     #[allow(dead_code)]
     pub id: u32,
+    pub desktop_entry: String,
     pub app_name: String,
     pub summary: String,
 }
@@ -1533,13 +1534,17 @@ pub fn list_mako_history() -> Vec<NotifItem> {
                 let id = id_s.trim().parse::<u32>().unwrap_or(0);
                 cur = Some(NotifItem {
                     id,
+                    desktop_entry: String::new(),
                     app_name: String::new(),
                     summary: summary.trim().to_string(),
                 });
             }
         } else if let Some(ref mut it) = cur {
-            if let Some(app) = line.trim().strip_prefix("App name:") {
+            let tl = line.trim();
+            if let Some(app) = tl.strip_prefix("App name:") {
                 it.app_name = app.trim().to_string();
+            } else if let Some(de) = tl.strip_prefix("Desktop entry:") {
+                it.desktop_entry = de.trim().to_string();
             }
         }
     }
@@ -1992,6 +1997,24 @@ pub struct CalendarEvent {
     pub end_hhmm: Option<String>,
     pub title: String,
     pub all_day: bool,
+    pub url: Option<String>,
+}
+
+pub fn extract_first_url(s: &str) -> Option<String> {
+    let idx = match (s.find("https://"), s.find("http://")) {
+        (Some(a), Some(b)) => a.min(b),
+        (Some(a), None) => a,
+        (None, Some(b)) => b,
+        (None, None) => return None,
+    };
+    let rest = &s[idx..];
+    let end = rest.find(|c: char| c.is_whitespace()).unwrap_or(rest.len());
+    let cleaned = rest[..end].trim_end_matches(|c: char| matches!(c, '.' | ',' | ';' | ')' | '>' | ']' | '"' | '\''));
+    if cleaned.len() > 8 {
+        Some(cleaned.to_string())
+    } else {
+        None
+    }
 }
 
 fn unfold_ics_lines(raw: &str) -> Vec<String> {
@@ -2075,6 +2098,9 @@ fn parse_ics_events(raw: &str, win_start: NaiveDate, win_end: NaiveDate) -> Vec<
     let mut dtstart_raw = String::new();
     let mut dtend_raw = String::new();
     let mut rrule_raw = String::new();
+    let mut url_raw = String::new();
+    let mut location_raw = String::new();
+    let mut desc_raw = String::new();
     let mut exdates: HashSet<NaiveDate> = HashSet::new();
 
     for line in lines {
@@ -2085,6 +2111,9 @@ fn parse_ics_events(raw: &str, win_start: NaiveDate, win_end: NaiveDate) -> Vec<
             dtstart_raw.clear();
             dtend_raw.clear();
             rrule_raw.clear();
+            url_raw.clear();
+            location_raw.clear();
+            desc_raw.clear();
             exdates.clear();
             continue;
         }
@@ -2234,6 +2263,9 @@ fn parse_ics_events(raw: &str, win_start: NaiveDate, win_end: NaiveDate) -> Vec<
                         }
                     }
 
+                    let event_url = extract_first_url(&url_raw)
+                        .or_else(|| extract_first_url(&location_raw))
+                        .or_else(|| extract_first_url(&desc_raw));
                     for occ in occ_starts {
                         if exdates.contains(&occ) {
                             continue;
@@ -2247,6 +2279,7 @@ fn parse_ics_events(raw: &str, win_start: NaiveDate, win_end: NaiveDate) -> Vec<
                                     end_hhmm: if all_day { None } else { end_hhmm.clone() },
                                     title: summary.clone(),
                                     all_day,
+                                    url: event_url.clone(),
                                 });
                             }
                         }
@@ -2268,6 +2301,9 @@ fn parse_ics_events(raw: &str, win_start: NaiveDate, win_end: NaiveDate) -> Vec<
             "DTSTART" => dtstart_raw = val.trim().to_string(),
             "DTEND" => dtend_raw = val.trim().to_string(),
             "RRULE" => rrule_raw = val.trim().to_string(),
+            "URL" => url_raw = unescape_ics_text(val),
+            "LOCATION" => location_raw = unescape_ics_text(val),
+            "DESCRIPTION" => desc_raw = unescape_ics_text(val),
             "EXDATE" => {
                 for tok in val.split(',') {
                     if let Some((ed, _, _)) = parse_ics_dt(tok) {

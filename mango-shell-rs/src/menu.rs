@@ -109,6 +109,8 @@ pub enum MenuHitAction {
     LaunchApp(usize),
     CopyText(String),
     OpenPath(String),
+    OpenUrl(String),
+    ActivateNotif(String, String, String),
     TogglePinApp(String),
     LaunchDesktopId(String),
     FocusClient(i64, Option<i32>),
@@ -210,6 +212,7 @@ pub enum MenuEventResult {
     ApplyBarLayout,
     ApplyAllDesign,
     MediaAction(&'static str),
+    ActivateNotif(String, String, String),
     DesktopOpen(Option<PathBuf>),
     DesktopCopy(Option<PathBuf>),
     DesktopCut(Option<PathBuf>),
@@ -1651,7 +1654,16 @@ impl MenuState {
         } else {
             for (ei, ev) in day_events.iter().take(shown_events).enumerate() {
                 let ry = cur_y + (ei as f32) * (ev_row_h + ev_gap);
-                canvas.fill_rounded_rect(pad_x, ry, grid_w, ev_row_h, 8.0, theme.popover);
+                let hit_idx = self.hits.len();
+                let hov = self.hover_hit == Some(hit_idx);
+                canvas.fill_rounded_rect(
+                    pad_x,
+                    ry,
+                    grid_w,
+                    ev_row_h,
+                    8.0,
+                    if hov { theme.hover_btn } else { theme.popover },
+                );
                 let time_lbl = if ev.all_day {
                     "Ganztägig".to_string()
                 } else {
@@ -1677,9 +1689,35 @@ impl MenuState {
                     title_x,
                     ry + ev_row_h * 0.5,
                     12.5,
-                    theme.fg_main,
-                    Some(w - pad_x - title_x - 10.0),
+                    if hov { theme.fg_main } else { theme.fg_soft },
+                    Some(w - pad_x - title_x - 24.0),
                 );
+                if hov || ev.url.is_some() {
+                    canvas.draw_text_right(
+                        text,
+                        "↗",
+                        w - pad_x - 9.0,
+                        ry + ev_row_h * 0.5,
+                        11.5,
+                        if hov { theme.active_bg } else { theme.fg_muted },
+                    );
+                }
+                let target_url = ev.url.clone().unwrap_or_else(|| {
+                    format!(
+                        "https://calendar.google.com/calendar/u/0/r/day/{}/{}/{}",
+                        ev.date.year(),
+                        ev.date.month(),
+                        ev.date.day()
+                    )
+                });
+                self.hits.push(MenuHit {
+                    x: pad_x,
+                    y: ry,
+                    w: grid_w,
+                    h: ev_row_h,
+                    list_idx: None,
+                    action: MenuHitAction::OpenUrl(target_url),
+                });
             }
             cur_y += ev_body_h;
         }
@@ -1823,10 +1861,44 @@ impl MenuState {
                 if ry + row_h <= 0.0 || ry >= notif_view_h {
                     continue;
                 }
-                view.fill_rounded_rect(pad_x, ry, item_w, row_h, 8.0, theme.popover);
+                let hit_idx = self.hits.len();
+                let hov = self.hover_hit == Some(hit_idx);
+                view.fill_rounded_rect(
+                    pad_x,
+                    ry,
+                    item_w,
+                    row_h,
+                    8.0,
+                    if hov { theme.hover_btn } else { theme.popover },
+                );
                 let app_lbl = if n.app_name.is_empty() { "System" } else { &n.app_name };
-                view.draw_text_left(text, app_lbl, pad_x + 10.0, ry + 11.5, 11.5, theme.fg_muted, Some(item_w - 20.0));
-                view.draw_text_left(text, &n.summary, pad_x + 10.0, ry + 26.5, 12.5, theme.fg_soft, Some(item_w - 20.0));
+                view.draw_text_left(text, app_lbl, pad_x + 10.0, ry + 11.5, 11.5, theme.fg_muted, Some(item_w - 28.0));
+                view.draw_text_left(
+                    text,
+                    &n.summary,
+                    pad_x + 10.0,
+                    ry + 26.5,
+                    12.5,
+                    if hov { theme.fg_main } else { theme.fg_soft },
+                    Some(item_w - 28.0),
+                );
+                if hov {
+                    view.draw_text_right(text, "↗", pad_x + item_w - 9.0, ry + 19.0, 11.5, theme.active_bg);
+                }
+                let vy0 = (view_top + ry).max(view_top);
+                let vy1 = (view_top + ry + row_h).min(view_top + notif_view_h);
+                self.hits.push(MenuHit {
+                    x: pad_x,
+                    y: vy0,
+                    w: item_w,
+                    h: (vy1 - vy0).max(0.0),
+                    list_idx: Some(i),
+                    action: MenuHitAction::ActivateNotif(
+                        n.desktop_entry.clone(),
+                        n.app_name.clone(),
+                        n.summary.clone(),
+                    ),
+                });
             }
         }
         canvas.blit_canvas(0.0, view_top, &view);
@@ -4178,6 +4250,11 @@ impl MenuState {
                 spawn_detached("xdg-open", &[&p]);
                 MenuEventResult::Close
             }
+            MenuHitAction::OpenUrl(url) => {
+                spawn_detached("xdg-open", &[&url]);
+                MenuEventResult::Close
+            }
+            MenuHitAction::ActivateNotif(de, app, sum) => MenuEventResult::ActivateNotif(de, app, sum),
             MenuHitAction::TogglePinApp(did) => {
                 let conn = self.target_connector.clone();
                 let list = self.shell_config.pinned_for_monitor_mut(&conn);

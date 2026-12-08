@@ -2085,6 +2085,9 @@ impl AppState {
             MenuEventResult::MediaAction(act) => {
                 self.trigger_media_action(act);
             }
+            MenuEventResult::ActivateNotif(desktop_entry, app_name, summary) => {
+                self.activate_notification(&desktop_entry, &app_name, &summary);
+            }
             MenuEventResult::DesktopOpen(p) => {
                 self.close_menu();
                 self.prepare_desktop_launch();
@@ -2970,6 +2973,93 @@ impl AppState {
             }
             Some(PointerTarget::Capture) => CursorIcon::Crosshair,
             _ => CursorIcon::Default,
+        }
+    }
+
+    fn activate_notification(&mut self, desktop_entry: &str, app_name: &str, summary: &str) {
+        self.close_menu();
+        if let Some(url) = crate::system::extract_first_url(summary) {
+            if !url.to_lowercase().contains("mail.google.com") {
+                crate::system::spawn_detached("xdg-open", &[&url]);
+                return;
+            }
+        }
+        let combined_low = format!("{desktop_entry} {app_name} {summary}").to_lowercase();
+        let pref = if combined_low.contains("mail.google") || combined_low.contains("gmail") {
+            Some(("brave-mail.google.com__-default", "gmail-webapp"))
+        } else if combined_low.contains("whatsapp") {
+            Some(("brave-web.whatsapp.com__-default", "whatsapp-webapp"))
+        } else {
+            None
+        };
+        let de_low = desktop_entry.trim().to_lowercase();
+        let app_low = app_name.trim().to_lowercase();
+
+        let matched_client = self
+            .clients
+            .iter()
+            .find(|c| {
+                let ca = c.appid.to_lowercase();
+                if let Some((pref_aid, _)) = pref {
+                    if ca == pref_aid {
+                        return true;
+                    }
+                }
+                if !de_low.is_empty() && (ca == de_low || ca.contains(&de_low)) {
+                    return true;
+                }
+                false
+            })
+            .or_else(|| {
+                if app_low.is_empty() {
+                    return None;
+                }
+                self.clients.iter().find(|c| {
+                    let ca = c.appid.to_lowercase();
+                    let ct = c.title.to_lowercase();
+                    ca == app_low || ca.contains(&app_low) || ct.contains(&app_low)
+                })
+            })
+            .cloned();
+
+        if let Some(c) = matched_client {
+            if c.is_minimized {
+                self.restore_minimized_keep_cursor(Some(c.id));
+            } else {
+                let cid = c.id;
+                let mon = c.monitor.clone();
+                let tag_opt = c.tags.first().copied();
+                thread::spawn(move || {
+                    if !mon.is_empty() {
+                        mmsg_dispatch_sync(&[&format!("focusmon,{mon}")]);
+                    }
+                    if let Some(t) = tag_opt {
+                        mmsg_dispatch_sync(&[&format!("view,{t}")]);
+                    }
+                    mmsg_dispatch_sync(&[&format!("focusid,{cid}")]);
+                });
+            }
+            return;
+        }
+
+        let matched_app = self
+            .menu
+            .apps_cache
+            .iter()
+            .find(|a| {
+                let did = a.desktop_id.to_lowercase();
+                let an = a.name.to_lowercase();
+                if let Some((_, pref_did)) = pref {
+                    if did == pref_did {
+                        return true;
+                    }
+                }
+                (!de_low.is_empty() && did == de_low)
+                    || (!app_low.is_empty() && (an == app_low || did == app_low))
+            })
+            .cloned();
+        if let Some(app) = matched_app {
+            launch_app(&app);
         }
     }
 
