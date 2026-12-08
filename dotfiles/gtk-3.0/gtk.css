@@ -63,6 +63,10 @@ button.minimize.titlebutton:not(.suggested-action):not(.destructive-action),
 button.maximize.titlebutton:not(.suggested-action):not(.destructive-action),
 button.close.titlebutton:not(.suggested-action):not(.destructive-action) {
   background-color: rgba(255, 255, 255, 0.30);
+  background-image: none;
+  border: none;
+  box-shadow: none;
+  outline: none;
   color: transparent;
 }
 
@@ -70,6 +74,10 @@ button.minimize.titlebutton:hover:not(.suggested-action):not(.destructive-action
 button.maximize.titlebutton:hover:not(.suggested-action):not(.destructive-action),
 button.close.titlebutton:hover:not(.suggested-action):not(.destructive-action) {
   background-color: rgba(255, 255, 255, 0.85);
+  background-image: none;
+  border: none;
+  box-shadow: none;
+  outline: none;
   color: #000000;
 }
 
@@ -77,6 +85,10 @@ button.minimize.titlebutton:active:not(.suggested-action):not(.destructive-actio
 button.maximize.titlebutton:active:not(.suggested-action):not(.destructive-action),
 button.close.titlebutton:active:not(.suggested-action):not(.destructive-action) {
   background-color: rgba(255, 255, 255, 0.65);
+  background-image: none;
+  border: none;
+  box-shadow: none;
+  outline: none;
   color: #000000;
 }
 
@@ -84,6 +96,10 @@ button.minimize.titlebutton:backdrop:not(.suggested-action):not(.destructive-act
 button.maximize.titlebutton:backdrop:not(.suggested-action):not(.destructive-action),
 button.close.titlebutton:backdrop:not(.suggested-action):not(.destructive-action) {
   background-color: rgba(255, 255, 255, 0.14);
+  background-image: none;
+  border: none;
+  box-shadow: none;
+  outline: none;
   color: transparent;
 }
 
@@ -91,5 +107,9 @@ button.minimize.titlebutton:backdrop:hover:not(.suggested-action):not(.destructi
 button.maximize.titlebutton:backdrop:hover:not(.suggested-action):not(.destructive-action),
 button.close.titlebutton:backdrop:hover:not(.suggested-action):not(.destructive-action) {
   background-color: rgba(255, 255, 255, 0.55);
+  background-image: none;
+  border: none;
+  box-shadow: none;
+  outline: none;
   color: #000000;
 }

@@ -126,10 +126,56 @@
   }
 
   /* Minimalist monochrome glass window control dots */
+  windowcontrols > button.minimize,
+  windowcontrols > button.minimize:hover,
+  windowcontrols > button.minimize:active,
+  windowcontrols > button.minimize:focus,
+  windowcontrols > button.minimize:focus-visible,
+  windowcontrols > button.minimize:backdrop,
+  windowcontrols > button.minimize:backdrop:hover,
+  windowcontrols > button.maximize,
+  windowcontrols > button.maximize:hover,
+  windowcontrols > button.maximize:active,
+  windowcontrols > button.maximize:focus,
+  windowcontrols > button.maximize:focus-visible,
+  windowcontrols > button.maximize:backdrop,
+  windowcontrols > button.maximize:backdrop:hover,
+  windowcontrols > button.close,
+  windowcontrols > button.close:hover,
+  windowcontrols > button.close:active,
+  windowcontrols > button.close:focus,
+  windowcontrols > button.close:focus-visible,
+  windowcontrols > button.close:backdrop,
+  windowcontrols > button.close:backdrop:hover,
+  .content-pane headerbar windowcontrols > button.image-button.minimize,
+  .content-pane headerbar windowcontrols > button.image-button.minimize:hover,
+  .content-pane headerbar windowcontrols > button.image-button.minimize:active,
+  .content-pane headerbar windowcontrols > button.image-button.minimize:backdrop,
+  .content-pane headerbar windowcontrols > button.image-button.minimize:backdrop:hover,
+  .content-pane headerbar windowcontrols > button.image-button.maximize,
+  .content-pane headerbar windowcontrols > button.image-button.maximize:hover,
+  .content-pane headerbar windowcontrols > button.image-button.maximize:active,
+  .content-pane headerbar windowcontrols > button.image-button.maximize:backdrop,
+  .content-pane headerbar windowcontrols > button.image-button.maximize:backdrop:hover,
+  .content-pane headerbar windowcontrols > button.image-button.close,
+  .content-pane headerbar windowcontrols > button.image-button.close:hover,
+  .content-pane headerbar windowcontrols > button.image-button.close:active,
+  .content-pane headerbar windowcontrols > button.image-button.close:backdrop,
+  .content-pane headerbar windowcontrols > button.image-button.close:backdrop:hover {
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    outline: none;
+  }
+
   windowcontrols > button.minimize:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque) > image,
   windowcontrols > button.maximize:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque) > image,
   windowcontrols > button.close:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque) > image {
     background-color: rgba(255, 255, 255, 0.30);
+    border: none;
+    box-shadow: none;
+    outline: none;
   }
 
   windowcontrols > button.minimize:hover:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque) > image,
@@ -137,6 +183,9 @@
   windowcontrols > button.close:hover:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque) > image {
     background-color: rgba(255, 255, 255, 0.85);
     color: #000000;
+    border: none;
+    box-shadow: none;
+    outline: none;
   }
 
   windowcontrols > button.minimize:active:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque) > image,
@@ -144,6 +193,9 @@
   windowcontrols > button.close:active:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque) > image {
     background-color: rgba(255, 255, 255, 0.65);
     color: #000000;
+    border: none;
+    box-shadow: none;
+    outline: none;
   }
 
   windowcontrols > button.minimize:hover:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque),
@@ -192,6 +244,9 @@
   .content-pane headerbar windowcontrols > button:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque).image-button.maximize:backdrop > image,
   .content-pane headerbar windowcontrols > button:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque).image-button.close:backdrop > image {
     background-color: rgba(255, 255, 255, 0.14);
+    border: none;
+    box-shadow: none;
+    outline: none;
   }
 
   toolbarview > .top-bar headerbar windowcontrols > button.minimize:backdrop:hover > image,
@@ -211,6 +266,9 @@
   .content-pane headerbar windowcontrols > button:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque).image-button.close:backdrop:hover > image {
     background-color: rgba(255, 255, 255, 0.55);
     color: #000000;
+    border: none;
+    box-shadow: none;
+    outline: none;
   }
 
   toolbarview > .top-bar headerbar windowcontrols > button.minimize:backdrop:hover,
