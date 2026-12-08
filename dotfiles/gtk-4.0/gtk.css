@@ -1,0 +1,244 @@
+/* Unified Opaque Single-Surface Design (#141414 Dark / #f5f5f5 Light)
+ * - Zero GTK blur & zero transparency (0% GPU overhead, full Wayland opaque_region culling)
+ * - Titlebar, Sidebar & Main Content in the exact same seamless color across all apps
+ * - Backup of original file: ~/.local/state/k12-blur-backup/gtk4.css.bak */
+
+@media (prefers-color-scheme: dark) {
+  @import url("colloid-grey-nord/dark.css");
+  @import url("mango-wallpaper-colors.css");
+
+  @define-color window_bg_color @wp_win_bg;
+  @define-color view_bg_color transparent;
+  @define-color headerbar_bg_color transparent;
+  @define-color headerbar_backdrop_color transparent;
+  @define-color headerbar_border_color transparent;
+  @define-color headerbar_shade_color transparent;
+  @define-color sidebar_bg_color transparent;
+  @define-color sidebar_backdrop_color transparent;
+  @define-color sidebar_border_color transparent;
+  @define-color sidebar_shade_color transparent;
+  @define-color secondary_sidebar_bg_color transparent;
+  @define-color secondary_sidebar_backdrop_color transparent;
+  @define-color secondary_sidebar_border_color transparent;
+  @define-color secondary_sidebar_shade_color transparent;
+  @define-color card_bg_color @wp_card_bg;
+  @define-color dialog_bg_color @wp_dialog;
+  @define-color popover_bg_color @wp_popover;
+  @define-color thumbnail_bg_color @wp_thumb;
+  @define-color window_fg_color @wp_fg_main;
+  @define-color view_fg_color @wp_fg_main;
+  @define-color headerbar_fg_color @wp_fg_main;
+  @define-color card_fg_color @wp_fg_main;
+  @define-color dialog_fg_color @wp_fg_main;
+  @define-color popover_fg_color @wp_fg_main;
+
+  /* Brave / Chromium: recessed @wp_bg tabstrip frame, elevated @wp_elevated active tab & toolbar */
+  window.background.chromium {
+    background-color: @wp_elevated;
+    background-image: none;
+    box-shadow: none;
+    border-color: transparent;
+    backdrop-filter: none;
+  }
+
+  window.background.chromium > headerbar.header-bar.titlebar,
+  window.background.chromium > headerbar.header-bar.titlebar:backdrop {
+    background-color: @wp_bg;
+    background-image: none;
+    box-shadow: none;
+    border-color: transparent;
+    backdrop-filter: none;
+  }
+
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium),
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium):backdrop {
+    background-color: @wp_win_bg;
+    backdrop-filter: none;
+  }
+
+  /* Seamless single surface: Titlebar, Sidebar & Views share one uniform @wp_win_bg surface with zero seams */
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) .sidebar-pane,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) .sidebar-pane:backdrop,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) .content-pane,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) overlay-split-view,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) navigation-split-view,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) nautilus-window,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) placessidebar,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) stacksidebar,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) .navigation-sidebar,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) headerbar,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) headerbar:backdrop,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) toolbarview > .top-bar,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) toolbarview > .bottom-bar,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) searchbar > revealer > box,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) actionbar > revealer > box,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) tabbar .box,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) .view,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) view,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) iconview,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) listview,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) gridview,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) columnview,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) columnview > header,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) columnview > header > button,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) treeview.view > header > button,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) textview,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) textview > text,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) notebook > stack,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) scrolledwindow,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) viewport,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) list:not(.boxed-list):not(.content),
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) paned > separator {
+    background: transparent;
+    background-color: transparent;
+    background-image: none;
+    box-shadow: none;
+    border: none;
+    border-color: transparent;
+  }
+
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) list.boxed-list,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) list.content,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) .card,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) card {
+    background-color: @wp_card_bg;
+  }
+
+  dialog-host > dialog sheet {
+    background-color: @wp_dialog;
+    backdrop-filter: none;
+  }
+  popover.background > contents,
+  popover.background > arrow {
+    background-color: @wp_popover;
+    backdrop-filter: none;
+  }
+
+  .display-container > mathdisplay,
+  .display-container .history-view {
+    background-color: rgba(255, 255, 255, 0.04);
+  }
+
+  .dim-label,
+  .dimmed {
+    color: @wp_fg_muted;
+    opacity: 1;
+  }
+}
+
+@media (prefers-color-scheme: light) {
+  @import url("colloid-grey-nord/light.css");
+
+  @define-color window_bg_color #f5f5f5;
+  @define-color view_bg_color #f5f5f5;
+  @define-color headerbar_bg_color #f5f5f5;
+  @define-color headerbar_backdrop_color #f5f5f5;
+  @define-color headerbar_border_color transparent;
+  @define-color headerbar_shade_color transparent;
+  @define-color sidebar_bg_color #f5f5f5;
+  @define-color sidebar_backdrop_color #f5f5f5;
+  @define-color sidebar_border_color transparent;
+  @define-color sidebar_shade_color transparent;
+  @define-color secondary_sidebar_bg_color #f5f5f5;
+  @define-color secondary_sidebar_backdrop_color #f5f5f5;
+  @define-color secondary_sidebar_border_color transparent;
+  @define-color secondary_sidebar_shade_color transparent;
+  @define-color card_bg_color #ffffff;
+  @define-color dialog_bg_color #ffffff;
+  @define-color popover_bg_color #ffffff;
+  @define-color thumbnail_bg_color #ffffff;
+
+  /* Brave / Chromium: recessed #e8e8e8 tabstrip frame, elevated #ffffff active tab & toolbar */
+  window.background.chromium {
+    background-color: #ffffff;
+    background-image: none;
+    box-shadow: none;
+    border-color: transparent;
+    backdrop-filter: none;
+  }
+
+  window.background.chromium > headerbar.header-bar.titlebar,
+  window.background.chromium > headerbar.header-bar.titlebar:backdrop {
+    background-color: #e8e8e8;
+    background-image: none;
+    box-shadow: none;
+    border-color: transparent;
+    backdrop-filter: none;
+  }
+
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium),
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium):backdrop {
+    background-color: #f5f5f5;
+    backdrop-filter: none;
+  }
+
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) .sidebar-pane,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) .sidebar-pane:backdrop,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) placessidebar,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) stacksidebar,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) .navigation-sidebar,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) .content-pane,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) headerbar,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) headerbar:backdrop,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) toolbarview > .top-bar,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) toolbarview > .bottom-bar,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) searchbar > revealer > box,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) actionbar > revealer > box,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) tabbar .box,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) .view,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) view,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) iconview,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) listview,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) gridview,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) columnview,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) columnview > header,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) columnview > header > button,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) treeview.view > header > button,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) textview,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) textview > text,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) notebook > stack,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) scrolledwindow,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) viewport,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) list:not(.boxed-list):not(.content),
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) paned > separator {
+    background: transparent;
+    background-color: transparent;
+    background-image: none;
+    box-shadow: none;
+    border: none;
+    border-color: transparent;
+  }
+
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) list.boxed-list,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) list.content,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) .card,
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium) card {
+    background-color: #ffffff;
+  }
+
+  dialog-host > dialog sheet,
+  popover.background > contents,
+  popover.background > arrow {
+    background-color: #ffffff;
+    backdrop-filter: none;
+  }
+
+  .display-container > mathdisplay,
+  .display-container .history-view {
+    background-color: #ffffff;
+  }
+}
+
+window.background.csd > headerbar.header-bar.titlebar {
+  padding: 0 12px;
+}
+
+.nautilus-list-view listview.view > row:nth-child(odd):not(:disabled) {
+  background-image: none;
+}
+
+@media (prefers-contrast: more) {
+  .display-container .history-view {
+    border-bottom-color: @borders;
+  }
+}

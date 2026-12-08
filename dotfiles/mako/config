@@ -1,0 +1,19 @@
+font=Adwaita Sans 11
+background-color=#1d2129e6
+text-color=#eceff4
+border-color=#81a1c199
+border-size=2
+border-radius=12
+padding=12,16
+margin=12
+width=340
+default-timeout=5000
+layer=overlay
+anchor=top-right
+
+[urgency=high]
+border-color=#bf616aff
+default-timeout=0
+
+[mode=do-not-disturb]
+invisible=1

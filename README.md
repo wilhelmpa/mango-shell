@@ -68,8 +68,8 @@ Das Design-Panel (`Super + W` oder Klick auf die Design-/Wallpaper-Pill) bietet 
 
 Das mitgelieferte `shell-config.json` enthält die aktuellen Standardwerte für Bar, Typografie, Glas-Effekte und Fensterabstände (private Kalender-URLs werden getrennt und lokal in `calendar-urls.local.json` gespeichert und per `.gitignore` ausgeschlossen):
 - **Bar & Layout:** `bar_edge: "bottom"`, `dock_size: 25`, `dock_workspace_isolated: true`, `widget_padding: 7` (`Padding H`), `widget_padding_v: 5` (`Rand V`), `window_gap_inner: 8`, `window_gap_outer: 8`.
-- **Typografie & Icons:** `font_scale: 100`, `icon_scale: 100`, `font_weight: 500`, `fg_main_custom: false`, `fg_muted_custom: false`.
-- **Farben & Glas:** `tonal_from_wallpaper: true`, `bar_opacity: 50`, `widget_opacity: 50`, `widget_tone: 50`, `window_opacity: 50`, `window_sync_bar: false`, `blur_enabled: true`, `window_blur_enabled: true`, `blur_strength: 15`, `overlay_border: false`, `inner_border: false`.
+- **Typografie & Icons:** `font_scale: 100`, `icon_scale: 100`, `font_weight: 500`, `fg_main_custom: true` (`#ffffff`), `fg_muted_custom: true` (`#bdbdbd`).
+- **Farben & Glas:** `tonal_from_wallpaper: false`, `bar_tone: -100`, `bar_opacity: 60`, `widget_tone: 100`, `widget_opacity: 10`, `window_sync_bar: true`, `blur_enabled: true`, `window_blur_enabled: true`, `blur_strength: 15`, `overlay_border: false`, `inner_border: false`.
 
 ---
 
@@ -80,10 +80,17 @@ Das mitgelieferte `shell-config.json` enthält die aktuellen Standardwerte für 
 ├── config.conf                  # MangoWM-Hauptkonfiguration (Keybinds, Layer-Rules, Blur, Gaps, Schatten)
 ├── shell-config.json            # Persistiertes Default-Preset für Bar, Design-Panel, Blur & Abstände
 ├── theme.json                   # Aktuelle Wallpaper-abgeleitete Farbpalette
+├── dotfiles/                    # Komplettes GTK4/GTK3-, Ghostty- & Mako-Setup für 1:1-Wiederherstellung
+│   ├── gtk-4.0/                 # gtk.css, mango-wallpaper-colors.css, settings.ini & colloid-grey-nord/
+│   ├── gtk-3.0/                 # gtk.css & settings.ini
+│   ├── themes/                  # Colloid-Grey-Dark-Nord GTK-Theme
+│   ├── ghostty/                 # config.ghostty & themes/ (Neutral Dark / Neutral Light)
+│   └── mako/                    # Benachrichtigungs-Daemon-Konfiguration (config)
 ├── scripts/
 │   ├── mango-shell              # CLI / Daemon-Wrapper (daemon, restart, toggle, open, capture, show-desktop, close, quit)
 │   ├── mango-bar                # Symlink/Wrapper -> mango-shell
 │   ├── mango-menu               # Wrapper -> mango-shell
+│   ├── restore-theme.sh         # Stellt GTK4/GTK3-Theme, Ghostty, Mako & gsettings 1:1 wieder her
 │   ├── brightness.sh            # Hintergrundbeleuchtung (ddcutil / backlight)
 │   ├── fan-status.sh            # Lüfter-/Temperaturprofil-Abfrage & Steuerung
 │   ├── power-profile.sh         # powerprofilesctl-Wrapper
@@ -163,12 +170,24 @@ cd ~/.config/mango/mango-shell-rs
 cargo build --release
 ```
 
-### 4. Monitore & Wallpaper anpassen
+### 4. GTK4/GTK3-Theme, Ghostty & Mako wiederherstellen
+
+Mit dem beiliegenden Restore-Skript wird das komplette visuelle Setup (`GTK4` inkl. `colloid-grey-nord`, `GTK3`, `Colloid-Grey-Dark-Nord`, `Ghostty`, `Mako` sowie passende `gsettings`) 1:1 installiert:
+
+```bash
+~/.config/mango/scripts/restore-theme.sh
+```
+
+`mango-shell-rs` aktualisiert danach bei jedem Farb-, Blur-, Opacity- oder Rahmenwechsel automatisch:
+- `~/.config/gtk-4.0/mango-wallpaper-colors.css` (`@wp_bg`, `@wp_win_bg`, `@wp_card_bg`, `@wp_dialog`, `@wp_fg_main`, `@wp_fg_muted` usw.)
+- `~/.config/ghostty/themes/Neutral Dark` sowie `background-opacity` in `~/.config/ghostty/config.ghostty` (Live-Reload per `SIGUSR2`)
+
+### 5. Monitore & Wallpaper anpassen
 
 - **Monitore:** In [`config.conf`](config.conf) die `monitor_rule`-Zeilen (und ggf. die Output-Namen in [`scripts/idle.sh`](scripts/idle.sh)) an die eigenen Anschlüsse anpassen (ermittelbar über `wlr-randr` oder `mmsg -g -o`).
 - **Wallpaper:** Eigene Hintergrundbilder in `~/Pictures/Wallpaper`, `~/Bilder/Wallpaper` oder `~/Wallpapers` ablegen (alternativ `MANGO_WALLPAPER_DIR` setzen).
 
-### 5. Starten & Konfig neu laden
+### 6. Starten & Konfig neu laden
 
 ```bash
 # MangoWM-Konfiguration neu laden (oder MangoWM neu starten)
@@ -177,11 +196,3 @@ mmsg dispatch reload_config
 # Shell-Daemon starten bzw. neu starten
 ~/.config/mango/scripts/mango-shell restart
 ```
-
-### Optional: GTK4/GTK3 & Ghostty Glas-Integration
-
-`mango-shell-rs` schreibt bei jedem Wallpaper-/Farbwechsel automatisch:
-- `~/.config/gtk-4.0/mango-wallpaper-colors.css` (definiert u. a. `@wp_win_bg` — je nach **`Fenster`**-Blur-Schalter halbtransparent oder deckend)
-- `~/.config/ghostty/themes/Neutral Dark` (und passt `background-opacity` in `~/.config/ghostty/config.ghostty` inkl. Live-Reload per `SIGUSR2` an)
-
-Um das Glas-Theme in GTK4/GTK3-Apps zu nutzen, einfach `@import url("mango-wallpaper-colors.css");` in `~/.config/gtk-4.0/gtk.css` bzw. `@import url("../gtk-4.0/mango-wallpaper-colors.css");` in `~/.config/gtk-3.0/gtk.css` einbinden und die Hintergrundfarben über `@wp_win_bg` setzen. In Ghostty genügt `theme = Neutral Dark`.
