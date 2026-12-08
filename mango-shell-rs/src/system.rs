@@ -861,23 +861,19 @@ fn default_true() -> bool {
 }
 
 fn default_night_temp() -> u32 {
-    4500
-}
-
-fn default_custom_hue() -> u16 {
-    210
-}
-
-fn default_custom_sat() -> u8 {
-    65
+    3500
 }
 
 fn default_bar_opacity() -> u8 {
-    100
+    60
+}
+
+fn default_bar_tone() -> i8 {
+    -100
 }
 
 fn default_blur_strength() -> u8 {
-    6
+    15
 }
 
 fn default_font_scale() -> u8 {
@@ -889,6 +885,10 @@ fn default_dock_size() -> u8 {
 }
 
 fn default_widget_opacity() -> u8 {
+    10
+}
+
+fn default_widget_tone() -> i8 {
     100
 }
 
@@ -901,27 +901,23 @@ fn default_font_weight() -> u16 {
 }
 
 fn default_border_hue() -> u16 {
-    210
+    360
 }
 
 fn default_widget_padding() -> u8 {
-    9
+    7
 }
 
 fn default_widget_padding_v() -> u8 {
-    6
+    5
 }
 
 fn default_window_gap() -> u8 {
     8
 }
 
-fn default_window_blur_enabled() -> bool {
-    true
-}
-
 fn default_window_opacity() -> u8 {
-    58
+    50
 }
 
 fn default_fg_main_light() -> u8 {
@@ -929,7 +925,7 @@ fn default_fg_main_light() -> u8 {
 }
 
 fn default_fg_muted_light() -> u8 {
-    58
+    74
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -986,17 +982,17 @@ pub struct ShellConfig {
     pub night_light_enabled: bool,
     #[serde(default = "default_night_temp")]
     pub night_light_temp: u32,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub tonal_from_wallpaper: bool,
-    #[serde(default = "default_custom_hue")]
+    #[serde(default)]
     pub custom_hue: u16,
-    #[serde(default = "default_custom_sat")]
+    #[serde(default)]
     pub custom_sat: u8,
     #[serde(default = "default_bar_opacity")]
     pub bar_opacity: u8,
-    #[serde(default)]
+    #[serde(default = "default_bar_tone")]
     pub bar_tone: i8,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub blur_enabled: bool,
     #[serde(default = "default_blur_strength")]
     pub blur_strength: u8,
@@ -1016,7 +1012,7 @@ pub struct ShellConfig {
     pub widget_opacity: u8,
     #[serde(default, skip_serializing)]
     pub widget_bg_mode: WidgetBgMode,
-    #[serde(default)]
+    #[serde(default = "default_widget_tone")]
     pub widget_tone: i8,
     #[serde(default = "default_icon_scale")]
     pub icon_scale: u8,
@@ -1036,13 +1032,13 @@ pub struct ShellConfig {
     pub window_gap_inner: u8,
     #[serde(default = "default_window_gap")]
     pub window_gap_outer: u8,
-    #[serde(default = "default_window_blur_enabled")]
+    #[serde(default = "default_true")]
     pub window_blur_enabled: bool,
     #[serde(default = "default_window_opacity")]
     pub window_opacity: u8,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub window_sync_bar: bool,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub fg_main_custom: bool,
     #[serde(default)]
     pub fg_main_hue: u16,
@@ -1050,7 +1046,7 @@ pub struct ShellConfig {
     pub fg_main_sat: u8,
     #[serde(default = "default_fg_main_light")]
     pub fg_main_light: u8,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub fg_muted_custom: bool,
     #[serde(default)]
     pub fg_muted_hue: u16,
@@ -1066,44 +1062,94 @@ impl Default for ShellConfig {
             pinned_apps: Vec::new(),
             dock_workspace_isolated: true,
             night_light_enabled: false,
-            night_light_temp: 4500,
-            tonal_from_wallpaper: true,
-            custom_hue: 210,
-            custom_sat: 65,
-            bar_opacity: 100,
-            bar_tone: 0,
-            blur_enabled: false,
-            blur_strength: 6,
+            night_light_temp: 3500,
+            tonal_from_wallpaper: false,
+            custom_hue: 0,
+            custom_sat: 0,
+            bar_opacity: 60,
+            bar_tone: -100,
+            blur_enabled: true,
+            blur_strength: 15,
             font_scale: 100,
             dock_size: 25,
             bar_edge: BarEdge::Bottom,
             calendar_ics_urls: Vec::new(),
             overlay_border: false,
             inner_border: false,
-            widget_opacity: 100,
+            widget_opacity: 10,
             widget_bg_mode: WidgetBgMode::Default,
-            widget_tone: 0,
+            widget_tone: 100,
             icon_scale: 100,
             font_weight: 500,
             border_custom_color: false,
-            border_hue: 210,
+            border_hue: 360,
             border_sat: 0,
-            widget_padding: 9,
-            widget_padding_v: 6,
+            widget_padding: 7,
+            widget_padding_v: 5,
             window_gap_inner: 8,
             window_gap_outer: 8,
             window_blur_enabled: true,
-            window_opacity: 58,
-            window_sync_bar: false,
-            fg_main_custom: false,
+            window_opacity: 50,
+            window_sync_bar: true,
+            fg_main_custom: true,
             fg_main_hue: 0,
             fg_main_sat: 0,
             fg_main_light: 100,
-            fg_muted_custom: false,
+            fg_muted_custom: true,
             fg_muted_hue: 0,
             fg_muted_sat: 0,
-            fg_muted_light: 58,
+            fg_muted_light: 74,
         }
+    }
+}
+
+impl ShellConfig {
+    pub fn reset_design_to_default(&mut self) {
+        let mut def = Self::default();
+        def.pinned_apps = std::mem::take(&mut self.pinned_apps);
+        def.dock_workspace_isolated = self.dock_workspace_isolated;
+        def.night_light_enabled = self.night_light_enabled;
+        def.night_light_temp = self.night_light_temp;
+        def.calendar_ics_urls = std::mem::take(&mut self.calendar_ics_urls);
+        *self = def;
+    }
+
+    pub fn is_default_design(&self) -> bool {
+        let d = Self::default();
+        self.tonal_from_wallpaper == d.tonal_from_wallpaper
+            && self.custom_hue == d.custom_hue
+            && self.custom_sat == d.custom_sat
+            && self.bar_opacity == d.bar_opacity
+            && self.bar_tone == d.bar_tone
+            && self.blur_enabled == d.blur_enabled
+            && self.blur_strength == d.blur_strength
+            && self.font_scale == d.font_scale
+            && self.dock_size == d.dock_size
+            && self.bar_edge == d.bar_edge
+            && self.overlay_border == d.overlay_border
+            && self.inner_border == d.inner_border
+            && self.widget_opacity == d.widget_opacity
+            && self.widget_tone == d.widget_tone
+            && self.icon_scale == d.icon_scale
+            && self.font_weight == d.font_weight
+            && self.border_custom_color == d.border_custom_color
+            && self.border_hue == d.border_hue
+            && self.border_sat == d.border_sat
+            && self.widget_padding == d.widget_padding
+            && self.widget_padding_v == d.widget_padding_v
+            && self.window_gap_inner == d.window_gap_inner
+            && self.window_gap_outer == d.window_gap_outer
+            && self.window_blur_enabled == d.window_blur_enabled
+            && self.window_opacity == d.window_opacity
+            && self.window_sync_bar == d.window_sync_bar
+            && self.fg_main_custom == d.fg_main_custom
+            && self.fg_main_hue == d.fg_main_hue
+            && self.fg_main_sat == d.fg_main_sat
+            && self.fg_main_light == d.fg_main_light
+            && self.fg_muted_custom == d.fg_muted_custom
+            && self.fg_muted_hue == d.fg_muted_hue
+            && self.fg_muted_sat == d.fg_muted_sat
+            && self.fg_muted_light == d.fg_muted_light
     }
 }
 

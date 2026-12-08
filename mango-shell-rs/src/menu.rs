@@ -139,6 +139,7 @@ pub enum MenuHitAction {
     ToggleNightLight,
     SetNightTempPreset(u32),
     ToggleTonalWallpaper,
+    ResetDesignDefaults,
     ToggleBlur,
     ToggleWindowBlur,
     ToggleWindowSyncBar,
@@ -205,6 +206,7 @@ pub enum MenuEventResult {
     ApplyTheme,
     ApplyBlur,
     ApplyBarLayout,
+    ApplyAllDesign,
     MediaAction(&'static str),
     DesktopOpen(Option<PathBuf>),
     DesktopCopy(Option<PathBuf>),
@@ -2395,7 +2397,10 @@ impl MenuState {
 
         // --- Header ---
         canvas.draw_text_left(text, "Design & Wallpaper", pad_x + 2.0, pad_y + 13.0, 13.0, theme.fg_main, None);
-        if self.wp_tab == WallpaperTab::Wallpapers {
+        let sbtn_w = 96.0f32;
+        let sbtn_h = 26.0f32;
+        let sbtn_y = pad_y;
+        let sbtn_x = if self.wp_tab == WallpaperTab::Wallpapers {
             let rbtn_w = 96.0f32;
             let rbtn_h = 26.0f32;
             let rbtn_x = w - pad_x - rbtn_w;
@@ -2432,17 +2437,19 @@ impl MenuState {
                 list_idx: None,
                 action: MenuHitAction::RandomWallpaper,
             });
+            rbtn_x - 6.0 - sbtn_w
         } else {
+            let sx = w - pad_x - sbtn_w;
             let status_txt = match self.wp_tab {
                 WallpaperTab::Colors => {
                     if self.shell_config.blur_enabled || self.shell_config.window_blur_enabled {
                         format!(
-                            "{}% Deckkraft · Blur {} px",
+                            "{}% · Blur {} px",
                             self.shell_config.bar_opacity,
                             self.shell_config.blur_strength.clamp(1, 15)
                         )
                     } else {
-                        format!("{}% Deckkraft · 0% GPU-Blur", self.shell_config.bar_opacity)
+                        format!("{}% · 0% GPU-Blur", self.shell_config.bar_opacity)
                     }
                 }
                 WallpaperTab::Layout => {
@@ -2456,8 +2463,49 @@ impl MenuState {
                 }
                 WallpaperTab::Wallpapers => String::new(),
             };
-            canvas.draw_text_right(text, &status_txt, w - pad_x - 2.0, pad_y + 13.0, 11.0, theme.fg_muted);
+            canvas.draw_text_right(text, &status_txt, sx - 10.0, pad_y + 13.0, 11.0, theme.fg_muted);
+            sx
+        };
+
+        let s_is_def = self.shell_config.is_default_design();
+        let s_hit_idx = self.hits.len();
+        let s_hov = self.hover_hit == Some(s_hit_idx);
+        let s_col = if s_hov {
+            theme.fg_main
+        } else if s_is_def {
+            theme.fg_muted
+        } else {
+            theme.fg_soft
+        };
+        canvas.fill_rounded_rect(
+            sbtn_x,
+            sbtn_y,
+            sbtn_w,
+            sbtn_h,
+            8.0,
+            if s_hov { theme.hover_btn } else { theme.popover },
+        );
+        if self.shell_config.inner_border {
+            canvas.stroke_rounded_rect(
+                sbtn_x,
+                sbtn_y,
+                sbtn_w,
+                sbtn_h,
+                8.0,
+                1.0,
+                if s_hov { theme.scrollbar_hover } else { theme.border_strong },
+            );
         }
+        draw_icon(&mut canvas, UiIcon::Refresh, sbtn_x + 15.0, sbtn_y + sbtn_h * 0.5, 12.0, s_col);
+        canvas.draw_text_left(text, "Standard", sbtn_x + 27.0, sbtn_y + sbtn_h * 0.5, 11.5, s_col, None);
+        self.hits.push(MenuHit {
+            x: sbtn_x,
+            y: sbtn_y,
+            w: sbtn_w,
+            h: sbtn_h,
+            list_idx: None,
+            action: MenuHitAction::ResetDesignDefaults,
+        });
 
         // --- Segmented 3-Tab Switcher ---
         canvas.fill_rounded_rect(pad_x, tab_y, inner_w, tab_h, 9.0, theme.dialog);
@@ -4188,6 +4236,12 @@ impl MenuState {
                 save_shell_config(&self.shell_config);
                 set_wallpaper_theme_enabled(next, &self.current_wp);
                 MenuEventResult::ApplyTheme
+            }
+            MenuHitAction::ResetDesignDefaults => {
+                self.shell_config.reset_design_to_default();
+                save_shell_config(&self.shell_config);
+                set_wallpaper_theme_enabled(self.shell_config.tonal_from_wallpaper, &self.current_wp);
+                MenuEventResult::ApplyAllDesign
             }
             MenuHitAction::ToggleBlur => {
                 let next = !self.shell_config.blur_enabled;

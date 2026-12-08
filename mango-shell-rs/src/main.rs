@@ -1915,6 +1915,22 @@ impl AppState {
                     self.sync_mango_window_style();
                 }
             }
+            MenuEventResult::ApplyAllDesign => {
+                self.text.set_font_scale_pct(self.menu.shell_config.font_scale);
+                self.text.set_font_weight(self.menu.shell_config.font_weight);
+                crate::icons::set_icon_scale_pct(self.menu.shell_config.icon_scale);
+                self.theme = load_effective_theme(&self.menu.shell_config);
+                self.reconfigure_all_bars();
+                self.request_desktop_redraw();
+                if let Some(ref mut mo) = self.menu_overlay {
+                    mo.dirty = true;
+                }
+                self.redraw_menu();
+                self.sync_mango_window_style();
+                let gi = self.menu.shell_config.window_gap_inner;
+                let go = self.menu.shell_config.window_gap_outer;
+                thread::spawn(move || apply_mango_gaps_config(gi, go));
+            }
             MenuEventResult::MediaAction(act) => {
                 self.trigger_media_action(act);
             }

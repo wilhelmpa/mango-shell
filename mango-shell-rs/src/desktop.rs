@@ -21,6 +21,8 @@ const TARGET_CELL_W: f32 = 94.0;
 const TARGET_CELL_H: f32 = 102.0;
 const GRID_MARGIN: f32 = 12.0;
 const ICON_SZ: f32 = 44.0;
+const LABEL_FONT_SZ: f32 = 13.0;
+const LABEL_LINE_H: f32 = 16.0;
 
 #[repr(C)]
 struct PollFd {
@@ -723,7 +725,7 @@ impl DesktopState {
 
         let icon_target_px = (ICON_SZ as u32 * scale.max(1) as u32).max(32);
         let ix = (cw - ICON_SZ) * 0.5;
-        let iy = 10.0;
+        let iy = 9.0;
         let pstr = e.path.to_string_lossy().to_string();
         if e.is_image {
             if let Some(th) = self.thumbs.get(&pstr) {
@@ -738,12 +740,12 @@ impl DesktopState {
             draw_icon(&mut canvas, fb, cw * 0.5, iy + ICON_SZ * 0.5, 30.0, theme.fg_main);
         }
 
-        let lines = wrap_two_lines(text, &e.label, 11.5, cw - 10.0);
+        let lines = wrap_two_lines(text, &e.label, LABEL_FONT_SZ, cw - 8.0);
         let shadow = Rgba::new(0, 0, 0, 195);
         for (li, ltxt) in lines.iter().enumerate() {
-            let ly = iy + ICON_SZ + 13.5 + (li as f32) * 14.0;
-            canvas.draw_text_center(text, ltxt, cw * 0.5 + 0.8, ly + 0.8, 11.5, shadow, None);
-            canvas.draw_text_center(text, ltxt, cw * 0.5, ly, 11.5, theme.fg_main, None);
+            let ly = iy + ICON_SZ + 14.5 + (li as f32) * LABEL_LINE_H;
+            canvas.draw_text_center(text, ltxt, cw * 0.5 + 0.8, ly + 0.8, LABEL_FONT_SZ, shadow, None);
+            canvas.draw_text_center(text, ltxt, cw * 0.5, ly, LABEL_FONT_SZ, theme.fg_main, None);
         }
         Some(canvas)
     }
@@ -779,7 +781,7 @@ impl DesktopState {
             }
 
             let ix = cx + (cw - ICON_SZ) * 0.5;
-            let iy = cy + 10.0;
+            let iy = cy + 9.0;
             let is_cut = self.cut_paths.contains(&e.path);
             let icon_alpha = if lifted_idx == Some(i) {
                 0.35
@@ -807,12 +809,12 @@ impl DesktopState {
             }
 
             // 2-line wrapped centered label with dark shadow for contrast over any wallpaper
-            let lines = wrap_two_lines(text, &e.label, 11.5, cw - 10.0);
+            let lines = wrap_two_lines(text, &e.label, LABEL_FONT_SZ, cw - 8.0);
             let shadow = Rgba::new(0, 0, 0, 195);
             for (li, ltxt) in lines.iter().enumerate() {
-                let ly = iy + ICON_SZ + 13.5 + (li as f32) * 14.0;
-                canvas.draw_text_center(text, ltxt, cx + cw * 0.5 + 0.8, ly + 0.8, 11.5, shadow, None);
-                canvas.draw_text_center(text, ltxt, cx + cw * 0.5, ly, 11.5, theme.fg_main, None);
+                let ly = iy + ICON_SZ + 14.5 + (li as f32) * LABEL_LINE_H;
+                canvas.draw_text_center(text, ltxt, cx + cw * 0.5 + 0.8, ly + 0.8, LABEL_FONT_SZ, shadow, None);
+                canvas.draw_text_center(text, ltxt, cx + cw * 0.5, ly, LABEL_FONT_SZ, theme.fg_main, None);
             }
         }
 
