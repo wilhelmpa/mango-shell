@@ -4192,6 +4192,9 @@ impl MenuState {
             MenuHitAction::ToggleBlur => {
                 let next = !self.shell_config.blur_enabled;
                 self.shell_config.blur_enabled = next;
+                if self.shell_config.window_sync_bar {
+                    self.shell_config.window_blur_enabled = next;
+                }
                 if next && self.shell_config.bar_opacity >= 96 {
                     self.shell_config.bar_opacity = 82;
                 }
@@ -4200,6 +4203,7 @@ impl MenuState {
             }
             MenuHitAction::ToggleWindowBlur => {
                 self.shell_config.window_blur_enabled = !self.shell_config.window_blur_enabled;
+                self.shell_config.window_sync_bar = false;
                 save_shell_config(&self.shell_config);
                 MenuEventResult::ApplyBlur
             }
@@ -4208,9 +4212,10 @@ impl MenuState {
                 self.shell_config.window_sync_bar = next;
                 if next {
                     self.shell_config.window_opacity = self.shell_config.bar_opacity;
+                    self.shell_config.window_blur_enabled = self.shell_config.blur_enabled;
                 }
                 save_shell_config(&self.shell_config);
-                MenuEventResult::ApplyTheme
+                MenuEventResult::ApplyBlur
             }
             MenuHitAction::ToggleWidgetBlack => {
                 self.shell_config.widget_tone = if self.shell_config.widget_tone <= -100 {
@@ -4229,7 +4234,11 @@ impl MenuState {
             MenuHitAction::ToggleOverlayBorder => {
                 self.shell_config.overlay_border = !self.shell_config.overlay_border;
                 save_shell_config(&self.shell_config);
-                MenuEventResult::ApplyTheme
+                if self.shell_config.window_sync_bar {
+                    MenuEventResult::ApplyBlur
+                } else {
+                    MenuEventResult::ApplyTheme
+                }
             }
             MenuHitAction::ToggleInnerBorder => {
                 self.shell_config.inner_border = !self.shell_config.inner_border;
@@ -4240,7 +4249,11 @@ impl MenuState {
                 if self.shell_config.border_custom_color {
                     self.shell_config.border_custom_color = false;
                     save_shell_config(&self.shell_config);
-                    return MenuEventResult::ApplyTheme;
+                    return if self.shell_config.window_sync_bar {
+                        MenuEventResult::ApplyBlur
+                    } else {
+                        MenuEventResult::ApplyTheme
+                    };
                 }
                 MenuEventResult::None
             }
@@ -4252,7 +4265,11 @@ impl MenuState {
                 self.shell_config.border_hue = hue;
                 self.shell_config.border_sat = sat;
                 save_shell_config(&self.shell_config);
-                MenuEventResult::ApplyTheme
+                if self.shell_config.window_sync_bar {
+                    MenuEventResult::ApplyBlur
+                } else {
+                    MenuEventResult::ApplyTheme
+                }
             }
             MenuHitAction::SetFgMainAuto => {
                 if self.shell_config.fg_main_custom {

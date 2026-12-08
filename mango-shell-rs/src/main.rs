@@ -24,7 +24,7 @@ use crate::menu::{
 };
 use crate::render::{Canvas, TextEngine};
 use crate::system::{
-    apply_mango_blur_config, apply_mango_gaps_config, bar_thickness, control_media, format_de_clock,
+    apply_mango_gaps_config, apply_mango_window_style, bar_thickness, control_media, format_de_clock,
     get_all_clients,
     get_all_monitors, is_dnd_enabled, launch_app, load_desktop_apps, match_app_for_client,
     mmsg_dispatch, mmsg_dispatch_sync, read_audio_label, read_fan_state, read_media_status,
@@ -1010,6 +1010,25 @@ impl AppState {
         }
     }
 
+    fn sync_mango_window_style(&self) {
+        let cfg = &self.menu.shell_config;
+        let blur_en = if cfg.window_sync_bar {
+            cfg.blur_enabled
+        } else {
+            cfg.window_blur_enabled
+        };
+        let strength = cfg.blur_strength;
+        let sync_border = cfg.window_sync_bar;
+        let border_on = cfg.overlay_border;
+        let b = self.theme.border;
+        let f = self.theme.border_focus;
+        let border_rgba = [b.r, b.g, b.b, b.a];
+        let focus_rgba = [f.r, f.g, f.b, f.a];
+        thread::spawn(move || {
+            apply_mango_window_style(blur_en, strength, sync_border, border_on, border_rgba, focus_rgba)
+        });
+    }
+
     fn mark_all_bars_dirty(&mut self) {
         for b in &mut self.bars {
             b.dirty = true;
@@ -1868,6 +1887,9 @@ impl AppState {
                     mo.dirty = true;
                 }
                 self.redraw_menu();
+                if !dragging && self.menu.shell_config.window_sync_bar {
+                    self.sync_mango_window_style();
+                }
             }
             MenuEventResult::ApplyBarLayout => {
                 self.reconfigure_all_bars();
@@ -1889,9 +1911,9 @@ impl AppState {
                     mo.dirty = true;
                 }
                 self.redraw_menu();
-                let win_en = self.menu.shell_config.window_blur_enabled;
-                let str_px = self.menu.shell_config.blur_strength;
-                thread::spawn(move || apply_mango_blur_config(win_en, str_px));
+                if !dragging {
+                    self.sync_mango_window_style();
+                }
             }
             MenuEventResult::MediaAction(act) => {
                 self.trigger_media_action(act);
@@ -2022,6 +2044,9 @@ impl AppState {
                 self.mark_all_bars_dirty();
                 self.redraw_dirty_bars();
                 self.request_desktop_redraw();
+                if self.menu.shell_config.window_sync_bar {
+                    self.sync_mango_window_style();
+                }
                 if self.menu_overlay.is_some() {
                     if let Some(ref mut mo) = self.menu_overlay {
                         mo.dirty = true;
@@ -3082,16 +3107,15 @@ impl PointerHandler for AppState {
                     if button == BTN_LEFT {
                         let was_slider_drag = self.menu.is_dragging_slider();
                         let was_blur_drag = self.menu.blur_dragging;
+                        let was_border_drag = self.menu.border_hue_dragging;
                         let was_gap_drag = self.menu.gap_inner_dragging || self.menu.gap_outer_dragging;
                         self.menu.stop_slider_drag();
                         if was_slider_drag {
                             self.theme = load_effective_theme(&self.menu.shell_config);
                             self.request_desktop_redraw();
                         }
-                        if was_blur_drag {
-                            let win_en = self.menu.shell_config.window_blur_enabled;
-                            let str_px = self.menu.shell_config.blur_strength;
-                            thread::spawn(move || apply_mango_blur_config(win_en, str_px));
+                        if was_blur_drag || (was_border_drag && self.menu.shell_config.window_sync_bar) {
+                            self.sync_mango_window_style();
                         }
                         if was_gap_drag {
                             let gi = self.menu.shell_config.window_gap_inner;

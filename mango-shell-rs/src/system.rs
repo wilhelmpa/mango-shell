@@ -1133,22 +1133,39 @@ pub fn set_wallpaper_theme_enabled(enabled: bool, current_wp: &str) {
 
 static MANGO_CONF_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
-pub fn apply_mango_blur_config(enabled: bool, strength: u8) {
+pub fn apply_mango_window_style(
+    blur_enabled: bool,
+    blur_strength: u8,
+    sync_border: bool,
+    border_on: bool,
+    border_rgba: [u8; 4],
+    focus_rgba: [u8; 4],
+) {
     let _guard = MANGO_CONF_LOCK.get_or_init(|| Mutex::new(())).lock();
     let cfg_path = home_dir().join(".config/mango/config.conf");
     let Ok(raw) = fs::read_to_string(&cfg_path) else {
         return;
     };
-    let s = strength.clamp(1, 15);
+    let s = blur_strength.clamp(1, 15);
     // Keep scenefx Kawase passes/radius bounded while delivering silky window blur (bar uses native blur)
     let (passes, radius) = match s {
-        1..=3 => (1u8, s + 1),
-        4..=6 => (2, 3),
-        7..=9 => (3, 4),
-        10..=12 => (3, 5),
-        _ => (3, 6),
+        1..=2 => (1u8, 2u8),
+        3..=5 => (2, 3),
+        6..=8 => (2, 4),
+        9..=11 => (3, 5),
+        12..=14 => (3, 6),
+        _ => (4, 6),
     };
-    let b_val = if enabled { "1" } else { "0" };
+    let b_val = if blur_enabled { "1" } else { "0" };
+    let border_px = if border_on { "1" } else { "0" };
+    let border_hex = format!(
+        "0x{:02x}{:02x}{:02x}{:02x}",
+        border_rgba[0], border_rgba[1], border_rgba[2], border_rgba[3]
+    );
+    let focus_hex = format!(
+        "0x{:02x}{:02x}{:02x}{:02x}",
+        focus_rgba[0], focus_rgba[1], focus_rgba[2], focus_rgba[3]
+    );
 
     let mut out = String::with_capacity(raw.len() + 32);
     for line in raw.lines() {
@@ -1163,6 +1180,12 @@ pub fn apply_mango_blur_config(enabled: bool, strength: u8) {
             out.push_str(&format!("blur_params_radius = {radius}\n"));
         } else if t.starts_with("blur_params_num_passes") {
             out.push_str(&format!("blur_params_num_passes = {passes}\n"));
+        } else if sync_border && t.starts_with("border_px=") {
+            out.push_str(&format!("border_px={border_px}\n"));
+        } else if sync_border && t.starts_with("border_color=") {
+            out.push_str(&format!("border_color={border_hex}\n"));
+        } else if sync_border && t.starts_with("focus_color=") {
+            out.push_str(&format!("focus_color={focus_hex}\n"));
         } else if (t.contains("layer_name:^mango-bar$") || t.contains("layer_name:^mango-menu$"))
             && t.contains("no_blur:0")
         {
@@ -1172,6 +1195,14 @@ pub fn apply_mango_blur_config(enabled: bool, strength: u8) {
             out.push_str(line);
             out.push('\n');
         }
+    }
+    let norm_raw = if raw.ends_with('\n') {
+        raw
+    } else {
+        format!("{raw}\n")
+    };
+    if out == norm_raw {
+        return;
     }
     let tmp = cfg_path.with_extension("conf.tmp");
     if fs::write(&tmp, out).is_ok() {
