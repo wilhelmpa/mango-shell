@@ -1078,6 +1078,59 @@ impl AppState {
         wd.last_dim = Some(dim);
     }
 
+    fn create_wallpaper_dim_for_output(&mut self, output: &wl_output::WlOutput) {
+        let Some(ref vp_mgr) = self.viewporter else {
+            return;
+        };
+        let qh = self.qh.clone();
+        let dsurf = self.compositor_state.create_surface(&qh);
+        if let Ok(empty_region) = Region::new(&self.compositor_state) {
+            dsurf.set_input_region(Some(empty_region.wl_region()));
+        }
+        let dlayer = self.layer_shell.create_layer_surface(
+            &qh,
+            dsurf,
+            Layer::Background,
+            Some("mango-wallpaper-dim"),
+            Some(output),
+        );
+        dlayer.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
+        dlayer.set_margin(0, 0, 0, 0);
+        dlayer.set_exclusive_zone(-1);
+        dlayer.set_keyboard_interactivity(KeyboardInteractivity::None);
+        dlayer.set_size(0, 0);
+        let viewport = vp_mgr.get_viewport(dlayer.wl_surface(), &qh, ());
+        dlayer.commit();
+        self.wallpaper_dims.push(WallpaperDimOverlay {
+            output: output.clone(),
+            layer: dlayer,
+            viewport,
+            width: 0,
+            height: 0,
+            configured: false,
+            last_dim: None,
+            buf: None,
+        });
+    }
+
+    fn recreate_wallpaper_dims(&mut self) {
+        let mut outputs: Vec<wl_output::WlOutput> = Vec::with_capacity(self.bars.len());
+        for b in &self.bars {
+            if !outputs.iter().any(|o| o.id() == b.output.id()) {
+                outputs.push(b.output.clone());
+            }
+        }
+        for mut wd in self.wallpaper_dims.drain(..) {
+            if let Some(b) = wd.buf.take() {
+                b.destroy();
+            }
+            wd.viewport.destroy();
+        }
+        for out in outputs {
+            self.create_wallpaper_dim_for_output(&out);
+        }
+    }
+
     fn update_wallpaper_dims(&mut self) {
         for i in 0..self.wallpaper_dims.len() {
             self.apply_wallpaper_dim_to_index(i, false);
@@ -2123,6 +2176,7 @@ impl AppState {
             "reload-theme" => {
                 self.menu.current_wp = crate::system::get_current_wallpaper();
                 self.theme = load_effective_theme(&self.menu.shell_config);
+                self.recreate_wallpaper_dims();
                 self.mark_all_bars_dirty();
                 self.redraw_dirty_bars();
                 self.request_desktop_redraw();
@@ -2326,36 +2380,7 @@ impl OutputHandler for AppState {
 
         self.gamma.add_output(&output, qh);
 
-        if let Some(ref vp_mgr) = self.viewporter {
-            let dsurf = self.compositor_state.create_surface(qh);
-            if let Ok(empty_region) = Region::new(&self.compositor_state) {
-                dsurf.set_input_region(Some(empty_region.wl_region()));
-            }
-            let dlayer = self.layer_shell.create_layer_surface(
-                qh,
-                dsurf,
-                Layer::Bottom,
-                Some("mango-wallpaper-dim"),
-                Some(&output),
-            );
-            dlayer.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
-            dlayer.set_margin(0, 0, 0, 0);
-            dlayer.set_exclusive_zone(-1);
-            dlayer.set_keyboard_interactivity(KeyboardInteractivity::None);
-            dlayer.set_size(0, 0);
-            let viewport = vp_mgr.get_viewport(dlayer.wl_surface(), qh, ());
-            dlayer.commit();
-            self.wallpaper_dims.push(WallpaperDimOverlay {
-                output: output.clone(),
-                layer: dlayer,
-                viewport,
-                width: 0,
-                height: 0,
-                configured: false,
-                last_dim: None,
-                buf: None,
-            });
-        }
+        self.create_wallpaper_dim_for_output(&output);
 
         let want_desktop = connector == "DP-3"
             || (!self.monitors_data.contains_key("DP-3") && self.desktop.is_none());
