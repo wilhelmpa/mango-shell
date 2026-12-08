@@ -150,6 +150,8 @@ struct BarSurface {
     fullscreen_revealed: bool,
     reveal_hide_at: Option<Instant>,
     trigger: Option<BarTriggerSurface>,
+    frame_pending: bool,
+    frame_sent_at: Option<Instant>,
 }
 
 struct MenuOverlay {
@@ -160,6 +162,8 @@ struct MenuOverlay {
     scale: i32,
     configured: bool,
     dirty: bool,
+    frame_pending: bool,
+    frame_sent_at: Option<Instant>,
 }
 
 struct BackdropOverlay {
@@ -1025,6 +1029,13 @@ impl AppState {
             if !edge.is_vertical() && bar.height >= bar.width {
                 continue;
             }
+            if bar.frame_pending
+                && bar
+                    .frame_sent_at
+                    .map_or(false, |t| t.elapsed() < Duration::from_millis(80))
+            {
+                continue;
+            }
             bar.dirty = false;
             let mon_data = self
                 .monitors_data
@@ -1103,7 +1114,10 @@ impl AppState {
             surf.set_buffer_scale(bar.scale);
             let _ = buf.attach_to(surf);
             surf.damage_buffer(0, 0, pw, ph);
+            surf.frame(&self.qh, surf.clone());
             surf.commit();
+            bar.frame_pending = true;
+            bar.frame_sent_at = Some(Instant::now());
         }
     }
 
@@ -1324,6 +1338,8 @@ impl AppState {
                 scale,
                 configured: false,
                 dirty: true,
+                frame_pending: false,
+                frame_sent_at: None,
             });
         }
     }
@@ -1740,6 +1756,14 @@ impl AppState {
             mo.dirty = true;
             return;
         }
+        if mo.frame_pending
+            && mo
+                .frame_sent_at
+                .map_or(false, |t| t.elapsed() < Duration::from_millis(80))
+        {
+            mo.dirty = true;
+            return;
+        }
         mo.dirty = false;
         let Some(canvas) = self.menu.render(mo.scale, &self.theme, &mut self.text) else {
             return;
@@ -1761,7 +1785,10 @@ impl AppState {
         surf.set_buffer_scale(mo.scale);
         let _ = buf.attach_to(surf);
         surf.damage_buffer(0, 0, pw, ph);
+        surf.frame(&self.qh, surf.clone());
         surf.commit();
+        mo.frame_pending = true;
+        mo.frame_sent_at = Some(Instant::now());
     }
 
     fn redraw_backdrop(bo: &mut BackdropOverlay) {
@@ -1833,7 +1860,9 @@ impl AppState {
                 self.theme = load_effective_theme(&self.menu.shell_config);
                 self.mark_all_bars_dirty();
                 self.redraw_dirty_bars();
-                self.request_desktop_redraw();
+                if !self.menu.is_dragging_slider() {
+                    self.request_desktop_redraw();
+                }
                 if let Some(ref mut mo) = self.menu_overlay {
                     mo.dirty = true;
                 }
@@ -1851,7 +1880,9 @@ impl AppState {
                 self.theme = load_effective_theme(&self.menu.shell_config);
                 self.mark_all_bars_dirty();
                 self.redraw_dirty_bars();
-                self.request_desktop_redraw();
+                if !self.menu.is_dragging_slider() {
+                    self.request_desktop_redraw();
+                }
                 if let Some(ref mut mo) = self.menu_overlay {
                     mo.dirty = true;
                 }
@@ -2091,6 +2122,39 @@ impl CompositorHandler for AppState {
                 if co.dirty {
                     self.redraw_capture();
                 }
+                return;
+            }
+        }
+        let mut redraw_menu = false;
+        let mut matched_menu = false;
+        if let Some(ref mut mo) = self.menu_overlay {
+            if mo.layer.wl_surface().id().protocol_id() == sid {
+                matched_menu = true;
+                mo.frame_pending = false;
+                mo.frame_sent_at = None;
+                redraw_menu = mo.dirty;
+            }
+        }
+        if matched_menu {
+            if redraw_menu {
+                self.redraw_menu();
+            }
+            return;
+        }
+        let mut redraw_bars = false;
+        let mut matched_bar = false;
+        for bar in &mut self.bars {
+            if bar.layer.wl_surface().id().protocol_id() == sid {
+                matched_bar = true;
+                bar.frame_pending = false;
+                bar.frame_sent_at = None;
+                redraw_bars = bar.dirty;
+                break;
+            }
+        }
+        if matched_bar {
+            if redraw_bars {
+                self.redraw_dirty_bars();
             }
         }
     }
@@ -2206,6 +2270,8 @@ impl OutputHandler for AppState {
             fullscreen_revealed: false,
             reveal_hide_at: None,
             trigger: None,
+            frame_pending: false,
+            frame_sent_at: None,
         });
         self.rebuild_all_docks();
         self.sync_fullscreen_triggers();
@@ -3012,9 +3078,13 @@ impl PointerHandler for AppState {
                 }
                 PointerEventKind::Release { button, .. } => {
                     if button == BTN_LEFT {
+                        let was_slider_drag = self.menu.is_dragging_slider();
                         let was_blur_drag = self.menu.blur_dragging;
                         let was_gap_drag = self.menu.gap_inner_dragging || self.menu.gap_outer_dragging;
                         self.menu.stop_slider_drag();
+                        if was_slider_drag {
+                            self.request_desktop_redraw();
+                        }
                         if was_blur_drag {
                             let win_en = self.menu.shell_config.window_blur_enabled;
                             let str_px = self.menu.shell_config.blur_strength;
@@ -3771,7 +3841,11 @@ fn main() {
 
     let wayland_src = WaylandSource::new(conn, event_queue);
     let _ = loop_handle.insert_source(wayland_src, |_, queue, state| {
-        queue.dispatch_pending(state)
+        let res = queue.dispatch_pending(state);
+        if res.is_err() {
+            state.loop_signal.stop();
+        }
+        res
     });
 
     let _ = loop_handle.insert_source(ev_rx, |event, _, state| {

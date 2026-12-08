@@ -2,6 +2,7 @@ use crate::system::{get_current_wallpaper, BarEdge, ShellConfig};
 use image::imageops::FilterType;
 use serde::Deserialize;
 use std::fs;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use wayland_client::protocol::wl_shm;
 
@@ -384,7 +385,8 @@ impl Theme {
 
 static LAST_GTK_CSS: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 static LAST_GHOSTTY_BG: OnceLock<Mutex<Option<String>>> = OnceLock::new();
-static GHOSTTY_SYNC_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+static GHOSTTY_PENDING: OnceLock<Mutex<Option<(String, String, String, String)>>> = OnceLock::new();
+static GHOSTTY_WORKER_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 pub fn effective_window_opacity(cfg: &ShellConfig) -> u8 {
     if !cfg.window_blur_enabled {
@@ -465,8 +467,42 @@ fn sync_ghostty_wallpaper_colors(t: &Theme, win_opacity_pct: u8, fg_main_custom:
     *guard = Some(key);
     drop(guard);
 
-    std::thread::spawn(move || {
-        let _lock = GHOSTTY_SYNC_LOCK.get_or_init(|| Mutex::new(())).lock();
+    let pending = GHOSTTY_PENDING.get_or_init(|| Mutex::new(None));
+    if let Ok(mut pguard) = pending.lock() {
+        *pguard = Some((bg_hex, fg_hex, sel_hex, op_str));
+    }
+
+    if GHOSTTY_WORKER_ACTIVE
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_millis(180));
+        let item = GHOSTTY_PENDING
+            .get_or_init(|| Mutex::new(None))
+            .lock()
+            .ok()
+            .and_then(|mut g| g.take());
+        let Some((bg_hex, fg_hex, sel_hex, op_str)) = item else {
+            GHOSTTY_WORKER_ACTIVE.store(false, Ordering::Release);
+            let has_more = GHOSTTY_PENDING
+                .get_or_init(|| Mutex::new(None))
+                .lock()
+                .map(|g| g.is_some())
+                .unwrap_or(false);
+            if has_more
+                && GHOSTTY_WORKER_ACTIVE
+                    .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                    .is_ok()
+            {
+                continue;
+            }
+            break;
+        };
+
         let home = crate::system::home_dir();
         let mut changed = false;
 
