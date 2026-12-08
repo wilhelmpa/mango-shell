@@ -851,7 +851,7 @@ pub fn list_wallpapers() -> Vec<WallpaperItem> {
                 .and_then(|s| s.to_str())
                 .map(|s| s.to_lowercase())
                 .unwrap_or_default();
-            if !matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp") {
+            if !matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp" | "svg") {
                 continue;
             }
             let real = fs::canonicalize(&p).unwrap_or(p);
@@ -909,6 +909,50 @@ pub struct ThumbRgba {
     pub data: Vec<u8>,
 }
 
+pub fn load_wallpaper_dynamic_image(
+    src_path: &str,
+    max_w: u32,
+    max_h: u32,
+) -> Option<image::DynamicImage> {
+    let p = Path::new(src_path);
+    let ext = p
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_lowercase())
+        .unwrap_or_default();
+    if ext == "svg" || ext == "svgz" {
+        let bytes = fs::read(p).ok()?;
+        let mut opt = resvg::usvg::Options::default();
+        if let Some(parent) = p.parent() {
+            opt.resources_dir = Some(parent.to_path_buf());
+        }
+        let tree = resvg::usvg::Tree::from_data(&bytes, &opt).ok()?;
+        let size = tree.size();
+        let sw = size.width().max(1.0);
+        let sh = size.height().max(1.0);
+        let scale = (max_w.max(64) as f32 / sw).min(max_h.max(64) as f32 / sh);
+        let out_w = (sw * scale).round().max(1.0) as u32;
+        let out_h = (sh * scale).round().max(1.0) as u32;
+        let sx = out_w as f32 / sw;
+        let sy = out_h as f32 / sh;
+        let mut pm = resvg::tiny_skia::Pixmap::new(out_w, out_h)?;
+        let tf = resvg::tiny_skia::Transform::from_scale(sx, sy);
+        resvg::render(&tree, tf, &mut pm.as_mut());
+        let mut raw = pm.take();
+        for ch in raw.chunks_exact_mut(4) {
+            let a = ch[3] as u16;
+            if a > 0 && a < 255 {
+                ch[0] = ((ch[0] as u16 * 255 + a / 2) / a).min(255) as u8;
+                ch[1] = ((ch[1] as u16 * 255 + a / 2) / a).min(255) as u8;
+                ch[2] = ((ch[2] as u16 * 255 + a / 2) / a).min(255) as u8;
+            }
+        }
+        let rgba = image::RgbaImage::from_raw(out_w, out_h, raw)?;
+        return Some(image::DynamicImage::ImageRgba8(rgba));
+    }
+    image::open(src_path).ok()
+}
+
 pub fn load_or_build_thumb_rgba(src_path: &str, target_w: u32, target_h: u32) -> Option<ThumbRgba> {
     let cache = thumb_cache_path(src_path)?;
     if cache.is_file() {
@@ -927,7 +971,7 @@ pub fn load_or_build_thumb_rgba(src_path: &str, target_w: u32, target_h: u32) ->
         }
     }
 
-    let img = image::open(src_path).ok()?;
+    let img = load_wallpaper_dynamic_image(src_path, target_w.max(492), target_h.max(288))?;
     let thumb = img.resize_to_fill(target_w, target_h, FilterType::Triangle);
     if let Some(parent) = cache.parent() {
         let _ = fs::create_dir_all(parent);

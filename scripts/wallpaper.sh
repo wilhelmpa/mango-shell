@@ -75,7 +75,7 @@ first_fallback_wp() {
         return 0
     fi
     find "$WALLPAPER_DIR" -maxdepth 1 -type f \
-        \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' \) \
+        \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' -o -iname '*.svg' \) \
         | sort | head -n 1
 }
 
@@ -113,7 +113,7 @@ case "$cmd" in
         fi
         mapfile -t candidates < <(
             find "$WALLPAPER_DIR" -maxdepth 1 -type f \
-                \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' \) \
+                \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' -o -iname '*.svg' \) \
                 | sort
         )
         if [ "${#candidates[@]}" -eq 0 ]; then

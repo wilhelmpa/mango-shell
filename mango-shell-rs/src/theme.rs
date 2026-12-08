@@ -671,7 +671,7 @@ fn load_cached_wallpaper(path: &str) -> Option<Arc<CachedWallpaper>> {
             }
         }
     }
-    let img = image::open(path).ok()?;
+    let img = crate::system::load_wallpaper_dynamic_image(path, 1024, 1024)?;
     let w = img.width().max(1);
     let h = img.height().max(1);
     let max_dim = w.max(h);
