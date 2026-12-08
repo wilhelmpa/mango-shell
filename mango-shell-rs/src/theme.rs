@@ -653,6 +653,7 @@ struct BarBlurKey {
     bar_h: u32,
     edge: BarEdge,
     strength: u8,
+    dim_pct: u8,
 }
 
 static WALLPAPER_CACHE: OnceLock<Mutex<Option<Arc<CachedWallpaper>>>> = OnceLock::new();
@@ -823,11 +824,13 @@ pub fn get_bar_blur_strip(
     bar_h: u32,
     edge: BarEdge,
     strength: u8,
+    dim_pct: u8,
 ) -> Option<Arc<BarBlurStrip>> {
     if wp_path.is_empty() || mon_w == 0 || mon_h == 0 || bar_w == 0 || bar_h == 0 {
         return None;
     }
     let s_clamped = strength.clamp(1, 15);
+    let dim_clamped = dim_pct.min(85);
     let key = BarBlurKey {
         path: wp_path.to_string(),
         mon_w,
@@ -836,6 +839,7 @@ pub fn get_bar_blur_strip(
         bar_h,
         edge,
         strength: s_clamped,
+        dim_pct: dim_clamped,
     };
     let cache = BAR_BLUR_CACHE.get_or_init(|| Mutex::new(None));
     if let Ok(guard) = cache.lock() {
@@ -896,6 +900,7 @@ pub fn get_bar_blur_strip(
     let mut a = vec![0.0f32; len];
     let mut b = vec![0.0f32; len];
     let mut tmp = vec![0.0f32; len];
+    let dim_mul = 1.0 - (dim_clamped as f32) / 100.0;
     for py in 0..buf_h {
         let mon_y = ly0 + ((py as f32 + 0.5) / (buf_h as f32)) * lh;
         let fy = vis_y0 + (mon_y / mh) * vis_h;
@@ -904,9 +909,9 @@ pub fn get_bar_blur_strip(
             let fx = vis_x0 + (mon_x / mw) * vis_w;
             let c = sample_rgb_bilinear(&cw.rgb, cw.iw, cw.ih, fx, fy);
             let idx = (py * buf_w + px) * 3;
-            a[idx] = c[0];
-            a[idx + 1] = c[1];
-            a[idx + 2] = c[2];
+            a[idx] = c[0] * dim_mul;
+            a[idx + 1] = c[1] * dim_mul;
+            a[idx + 2] = c[2] * dim_mul;
         }
     }
 

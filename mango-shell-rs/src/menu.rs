@@ -205,6 +205,7 @@ pub enum MenuEventResult {
     ApplyNightLight,
     ApplyTheme,
     ApplyBlur,
+    ApplyWallpaperDim,
     ApplyBarLayout,
     ApplyAllDesign,
     MediaAction(&'static str),
@@ -283,6 +284,8 @@ pub struct MenuState {
     pub opacity_dragging: bool,
     pub blur_slider: Option<SliderRect>,
     pub blur_dragging: bool,
+    pub wallpaper_dim_slider: Option<SliderRect>,
+    pub wallpaper_dim_dragging: bool,
     pub font_scale_slider: Option<SliderRect>,
     pub font_scale_dragging: bool,
     pub dock_size_slider: Option<SliderRect>,
@@ -376,6 +379,8 @@ impl MenuState {
             opacity_dragging: false,
             blur_slider: None,
             blur_dragging: false,
+            wallpaper_dim_slider: None,
+            wallpaper_dim_dragging: false,
             font_scale_slider: None,
             font_scale_dragging: false,
             dock_size_slider: None,
@@ -514,6 +519,7 @@ impl MenuState {
             || self.border_hue_dragging
             || self.opacity_dragging
             || self.blur_dragging
+            || self.wallpaper_dim_dragging
             || self.font_scale_dragging
             || self.dock_size_dragging
             || self.widget_padding_dragging
@@ -538,6 +544,7 @@ impl MenuState {
         self.border_hue_dragging = false;
         self.opacity_dragging = false;
         self.blur_dragging = false;
+        self.wallpaper_dim_dragging = false;
         self.font_scale_dragging = false;
         self.dock_size_dragging = false;
         self.widget_padding_dragging = false;
@@ -699,6 +706,7 @@ impl MenuState {
         self.border_hue_slider = None;
         self.opacity_slider = None;
         self.blur_slider = None;
+        self.wallpaper_dim_slider = None;
         self.font_scale_slider = None;
         self.dock_size_slider = None;
         self.widget_padding_slider = None;
@@ -2347,7 +2355,7 @@ impl MenuState {
         let pad_x = 14.0f32;
         let pad_y = 12.0f32;
         let inner_w = w - 2.0 * pad_x;
-        let total_h: u32 = 562;
+        let total_h: u32 = if self.wp_tab == WallpaperTab::Colors { 604 } else { 562 };
 
         let tab_y = pad_y + 34.0;
         let tab_h = 30.0f32;
@@ -2777,7 +2785,7 @@ impl MenuState {
 
                 // Card 2: FLÄCHEN & TRANSPARENZ (y = 222, h = 154)
                 let c2_y = c1_y + c1_h + 10.0;
-                let c2_h = 154.0f32;
+                let c2_h = 196.0f32;
                 Self::draw_section_card(&mut canvas, text, pad_x, c2_y, inner_w, c2_h, "FLÄCHEN & TRANSPARENZ", theme, card_bd);
 
                 let op_pct = self.shell_config.bar_opacity.min(100);
@@ -2910,7 +2918,27 @@ impl MenuState {
                     });
                 }
 
-                // Card 3: EFFEKTE & RAHMEN (y = 386, h = 146)
+                let wd_row_y = c2_y + 152.0;
+                let wd_pct = self.shell_config.wallpaper_dim.min(85);
+                let wd_lbl = if wd_pct == 0 {
+                    "Aus".to_string()
+                } else {
+                    format!("{wd_pct}%")
+                };
+                self.wallpaper_dim_slider = Some(Self::draw_design_slider(
+                    &mut canvas,
+                    text,
+                    in_x,
+                    wd_row_y,
+                    in_w,
+                    "Wallpaper abdunkeln",
+                    &wd_lbl,
+                    (wd_pct as f32) / 85.0,
+                    true,
+                    theme,
+                ));
+
+                // Card 3: EFFEKTE & RAHMEN (y = 428, h = 146)
                 let c3_y = c2_y + c2_h + 10.0;
                 let c3_h = (total_h as f32) - pad_y - c3_y; // 146.0
                 Self::draw_section_card(&mut canvas, text, pad_x, c3_y, inner_w, c3_h, "EFFEKTE & RAHMEN", theme, card_bd);
@@ -3695,6 +3723,7 @@ impl MenuState {
                 (self.window_opacity_slider, &mut self.window_opacity_dragging),
                 (self.widget_tone_slider, &mut self.widget_tone_dragging),
                 (self.blur_slider, &mut self.blur_dragging),
+                (self.wallpaper_dim_slider, &mut self.wallpaper_dim_dragging),
                 (self.font_scale_slider, &mut self.font_scale_dragging),
                 (self.icon_scale_slider, &mut self.icon_scale_dragging),
                 (self.fg_main_hue_slider, &mut self.fg_main_hue_dragging),
@@ -4041,6 +4070,20 @@ impl MenuState {
                     self.shell_config.window_gap_outer = go;
                     save_shell_config(&self.shell_config);
                     return MenuEventResult::Redraw;
+                }
+            }
+            return MenuEventResult::None;
+        }
+        if self.wallpaper_dim_dragging {
+            if let Some(wdsl) = self.wallpaper_dim_slider {
+                let real_x = wdsl.x + 6.0;
+                let real_w = (wdsl.w - 12.0).max(1.0);
+                let frac = ((x - real_x) / real_w).clamp(0.0, 1.0);
+                let v = (frac * 85.0).round() as u8;
+                if self.shell_config.wallpaper_dim != v {
+                    self.shell_config.wallpaper_dim = v;
+                    save_shell_config(&self.shell_config);
+                    return MenuEventResult::ApplyWallpaperDim;
                 }
             }
             return MenuEventResult::None;

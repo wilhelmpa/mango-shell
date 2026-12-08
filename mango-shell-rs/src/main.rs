@@ -38,6 +38,13 @@ use wayland_protocols_wlr::virtual_pointer::v1::client::{
     zwlr_virtual_pointer_manager_v1::{self, ZwlrVirtualPointerManagerV1},
     zwlr_virtual_pointer_v1::{self, ZwlrVirtualPointerV1},
 };
+use wayland_protocols::wp::single_pixel_buffer::v1::client::wp_single_pixel_buffer_manager_v1::{
+    self, WpSinglePixelBufferManagerV1,
+};
+use wayland_protocols::wp::viewporter::client::{
+    wp_viewport::{self, WpViewport},
+    wp_viewporter::{self, WpViewporter},
+};
 use wayland_protocols_wlr::screencopy::v1::client::{
     zwlr_screencopy_frame_v1::{self, ZwlrScreencopyFrameV1},
     zwlr_screencopy_manager_v1::{self, ZwlrScreencopyManagerV1},
@@ -216,6 +223,18 @@ struct RecordingProc {
 }
 
 struct ScreencopyBufData;
+struct SinglePixelBufData;
+
+struct WallpaperDimOverlay {
+    output: wl_output::WlOutput,
+    layer: LayerSurface,
+    viewport: WpViewport,
+    width: u32,
+    height: u32,
+    configured: bool,
+    last_dim: Option<u8>,
+    buf: Option<wl_buffer::WlBuffer>,
+}
 
 struct PendingMenuCapture {
     gen_id: u64,
@@ -266,6 +285,7 @@ struct AppState {
     monitors_data: HashMap<String, MonitorState>,
     clients: Vec<ClientInfo>,
     bars: Vec<BarSurface>,
+    wallpaper_dims: Vec<WallpaperDimOverlay>,
     hot_corners: Vec<HotCornerSurface>,
     last_hot_corner: Instant,
     show_desktop_tags: HashMap<String, (Vec<i32>, i32, bool, Instant)>,
@@ -296,6 +316,8 @@ struct AppState {
     vpointer_mgr: Option<ZwlrVirtualPointerManagerV1>,
     vpointer: Option<ZwlrVirtualPointerV1>,
     screencopy_mgr: Option<ZwlrScreencopyManagerV1>,
+    viewporter: Option<WpViewporter>,
+    single_pixel_mgr: Option<WpSinglePixelBufferManagerV1>,
     pending_menu_capture: Option<PendingMenuCapture>,
     capture_gen: u64,
 }
@@ -1029,6 +1051,39 @@ impl AppState {
         });
     }
 
+    fn apply_wallpaper_dim_to_index(&mut self, idx: usize, force: bool) {
+        let dim = self.menu.shell_config.wallpaper_dim.min(85);
+        let Some(ref sp_mgr) = self.single_pixel_mgr else {
+            return;
+        };
+        let Some(wd) = self.wallpaper_dims.get_mut(idx) else {
+            return;
+        };
+        if !wd.configured || wd.width == 0 || wd.height == 0 {
+            return;
+        }
+        if !force && wd.last_dim == Some(dim) {
+            return;
+        }
+        let alpha_u32 = (((dim as f64) / 100.0) * (u32::MAX as f64)).round() as u32;
+        let new_buf = sp_mgr.create_u32_rgba_buffer(0, 0, 0, alpha_u32, &self.qh, SinglePixelBufData);
+        wd.viewport.set_destination(wd.width as i32, wd.height as i32);
+        let surf = wd.layer.wl_surface();
+        surf.attach(Some(&new_buf), 0, 0);
+        surf.damage_buffer(0, 0, 1, 1);
+        surf.commit();
+        if let Some(old) = wd.buf.replace(new_buf) {
+            old.destroy();
+        }
+        wd.last_dim = Some(dim);
+    }
+
+    fn update_wallpaper_dims(&mut self) {
+        for i in 0..self.wallpaper_dims.len() {
+            self.apply_wallpaper_dim_to_index(i, false);
+        }
+    }
+
     fn mark_all_bars_dirty(&mut self) {
         for b in &mut self.bars {
             b.dirty = true;
@@ -1089,6 +1144,7 @@ impl AppState {
                     bar.height,
                     edge,
                     self.menu.shell_config.blur_strength,
+                    self.menu.shell_config.wallpaper_dim,
                 )
             } else {
                 None
@@ -1915,11 +1971,21 @@ impl AppState {
                     self.sync_mango_window_style();
                 }
             }
+            MenuEventResult::ApplyWallpaperDim => {
+                self.update_wallpaper_dims();
+                self.mark_all_bars_dirty();
+                self.redraw_dirty_bars();
+                if let Some(ref mut mo) = self.menu_overlay {
+                    mo.dirty = true;
+                }
+                self.redraw_menu();
+            }
             MenuEventResult::ApplyAllDesign => {
                 self.text.set_font_scale_pct(self.menu.shell_config.font_scale);
                 self.text.set_font_weight(self.menu.shell_config.font_weight);
                 crate::icons::set_icon_scale_pct(self.menu.shell_config.icon_scale);
                 self.theme = load_effective_theme(&self.menu.shell_config);
+                self.update_wallpaper_dims();
                 self.reconfigure_all_bars();
                 self.request_desktop_redraw();
                 if let Some(ref mut mo) = self.menu_overlay {
@@ -2260,6 +2326,37 @@ impl OutputHandler for AppState {
 
         self.gamma.add_output(&output, qh);
 
+        if let Some(ref vp_mgr) = self.viewporter {
+            let dsurf = self.compositor_state.create_surface(qh);
+            if let Ok(empty_region) = Region::new(&self.compositor_state) {
+                dsurf.set_input_region(Some(empty_region.wl_region()));
+            }
+            let dlayer = self.layer_shell.create_layer_surface(
+                qh,
+                dsurf,
+                Layer::Bottom,
+                Some("mango-wallpaper-dim"),
+                Some(&output),
+            );
+            dlayer.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
+            dlayer.set_margin(0, 0, 0, 0);
+            dlayer.set_exclusive_zone(-1);
+            dlayer.set_keyboard_interactivity(KeyboardInteractivity::None);
+            dlayer.set_size(0, 0);
+            let viewport = vp_mgr.get_viewport(dlayer.wl_surface(), qh, ());
+            dlayer.commit();
+            self.wallpaper_dims.push(WallpaperDimOverlay {
+                output: output.clone(),
+                layer: dlayer,
+                viewport,
+                width: 0,
+                height: 0,
+                configured: false,
+                last_dim: None,
+                buf: None,
+            });
+        }
+
         let want_desktop = connector == "DP-3"
             || (!self.monitors_data.contains_key("DP-3") && self.desktop.is_none());
         if want_desktop && self.desktop.as_ref().map(|d| d.connector.as_str()) != Some("DP-3") {
@@ -2351,6 +2448,18 @@ impl OutputHandler for AppState {
         let oid = output.id().protocol_id();
         self.gamma.remove_output(oid);
         self.bars.retain(|b| b.output.id().protocol_id() != oid);
+        let mut i = 0;
+        while i < self.wallpaper_dims.len() {
+            if self.wallpaper_dims[i].output.id().protocol_id() == oid {
+                let mut wd = self.wallpaper_dims.remove(i);
+                if let Some(b) = wd.buf.take() {
+                    b.destroy();
+                }
+                wd.viewport.destroy();
+            } else {
+                i += 1;
+            }
+        }
         self.sync_hot_corners();
     }
 }
@@ -2397,6 +2506,18 @@ impl LayerShellHandler for AppState {
                 b.trigger = None;
                 return;
             }
+        }
+        if let Some(pos) = self
+            .wallpaper_dims
+            .iter()
+            .position(|wd| wd.layer.wl_surface().id().protocol_id() == sid)
+        {
+            let mut wd = self.wallpaper_dims.remove(pos);
+            if let Some(b) = wd.buf.take() {
+                b.destroy();
+            }
+            wd.viewport.destroy();
+            return;
         }
         self.hot_corners.retain(|hc| hc.layer.wl_surface().id().protocol_id() != sid);
         self.bars.retain(|b| b.layer.wl_surface().id().protocol_id() != sid);
@@ -2446,6 +2567,17 @@ impl LayerShellHandler for AppState {
                     Self::redraw_trigger(tr);
                     return;
                 }
+            }
+        }
+        for i in 0..self.wallpaper_dims.len() {
+            if self.wallpaper_dims[i].layer.wl_surface().id().protocol_id() == sid {
+                if configure.new_size.0 > 0 && configure.new_size.1 > 0 {
+                    self.wallpaper_dims[i].width = configure.new_size.0;
+                    self.wallpaper_dims[i].height = configure.new_size.1;
+                }
+                self.wallpaper_dims[i].configured = true;
+                self.apply_wallpaper_dim_to_index(i, true);
+                return;
             }
         }
         for hc in &mut self.hot_corners {
@@ -3397,6 +3529,54 @@ impl wayland_client::Dispatch<wl_buffer::WlBuffer, ScreencopyBufData> for AppSta
     }
 }
 
+impl wayland_client::Dispatch<wl_buffer::WlBuffer, SinglePixelBufData> for AppState {
+    fn event(
+        _state: &mut Self,
+        _proxy: &wl_buffer::WlBuffer,
+        _event: wl_buffer::Event,
+        _data: &SinglePixelBufData,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl wayland_client::Dispatch<WpViewporter, ()> for AppState {
+    fn event(
+        _state: &mut Self,
+        _proxy: &WpViewporter,
+        _event: wp_viewporter::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl wayland_client::Dispatch<WpViewport, ()> for AppState {
+    fn event(
+        _state: &mut Self,
+        _proxy: &WpViewport,
+        _event: wp_viewport::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl wayland_client::Dispatch<WpSinglePixelBufferManagerV1, ()> for AppState {
+    fn event(
+        _state: &mut Self,
+        _proxy: &WpSinglePixelBufferManagerV1,
+        _event: wp_single_pixel_buffer_manager_v1::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+    }
+}
+
 impl AppState {
     fn submit_screencopy_copy(&mut self, gen_id: u64) {
         let qh = self.qh.clone();
@@ -3820,6 +4000,12 @@ fn main() {
     let screencopy_mgr = globals
         .bind::<ZwlrScreencopyManagerV1, _, _>(&qh, 1..=3, ())
         .ok();
+    let viewporter = globals
+        .bind::<WpViewporter, _, _>(&qh, 1..=1, ())
+        .ok();
+    let single_pixel_mgr = globals
+        .bind::<WpSinglePixelBufferManagerV1, _, _>(&qh, 1..=1, ())
+        .ok();
 
     let mut init_status = BarSharedStatus::default();
     init_status.dnd_enabled = is_dnd_enabled();
@@ -3846,6 +4032,7 @@ fn main() {
         monitors_data: initial_monitors,
         clients: initial_clients,
         bars: Vec::new(),
+        wallpaper_dims: Vec::new(),
         hot_corners: Vec::new(),
         last_hot_corner: Instant::now() - Duration::from_secs(10),
         show_desktop_tags: HashMap::new(),
@@ -3871,6 +4058,8 @@ fn main() {
         vpointer_mgr,
         vpointer,
         screencopy_mgr,
+        viewporter,
+        single_pixel_mgr,
         pending_menu_capture: None,
         capture_gen: 0,
     };

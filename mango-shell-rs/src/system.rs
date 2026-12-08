@@ -1032,6 +1032,8 @@ pub struct ShellConfig {
     pub window_gap_inner: u8,
     #[serde(default = "default_window_gap")]
     pub window_gap_outer: u8,
+    #[serde(default)]
+    pub wallpaper_dim: u8,
     #[serde(default = "default_true")]
     pub window_blur_enabled: bool,
     #[serde(default = "default_window_opacity")]
@@ -1088,6 +1090,7 @@ impl Default for ShellConfig {
             widget_padding_v: 5,
             window_gap_inner: 8,
             window_gap_outer: 8,
+            wallpaper_dim: 0,
             window_blur_enabled: true,
             window_opacity: 50,
             window_sync_bar: true,
@@ -1139,6 +1142,7 @@ impl ShellConfig {
             && self.widget_padding_v == d.widget_padding_v
             && self.window_gap_inner == d.window_gap_inner
             && self.window_gap_outer == d.window_gap_outer
+            && self.wallpaper_dim == d.wallpaper_dim
             && self.window_blur_enabled == d.window_blur_enabled
             && self.window_opacity == d.window_opacity
             && self.window_sync_bar == d.window_sync_bar
