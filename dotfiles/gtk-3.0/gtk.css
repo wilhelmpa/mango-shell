@@ -57,3 +57,39 @@ tooltip.background {
   color: @wp_fg_muted;
   opacity: 1;
 }
+
+/* Minimalist monochrome glass window control dots */
+button.minimize.titlebutton:not(.suggested-action):not(.destructive-action),
+button.maximize.titlebutton:not(.suggested-action):not(.destructive-action),
+button.close.titlebutton:not(.suggested-action):not(.destructive-action) {
+  background-color: rgba(255, 255, 255, 0.30);
+  color: transparent;
+}
+
+button.minimize.titlebutton:hover:not(.suggested-action):not(.destructive-action),
+button.maximize.titlebutton:hover:not(.suggested-action):not(.destructive-action),
+button.close.titlebutton:hover:not(.suggested-action):not(.destructive-action) {
+  background-color: rgba(255, 255, 255, 0.85);
+  color: #141414;
+}
+
+button.minimize.titlebutton:active:not(.suggested-action):not(.destructive-action),
+button.maximize.titlebutton:active:not(.suggested-action):not(.destructive-action),
+button.close.titlebutton:active:not(.suggested-action):not(.destructive-action) {
+  background-color: rgba(255, 255, 255, 0.65);
+  color: #141414;
+}
+
+button.minimize.titlebutton:backdrop:not(.suggested-action):not(.destructive-action),
+button.maximize.titlebutton:backdrop:not(.suggested-action):not(.destructive-action),
+button.close.titlebutton:backdrop:not(.suggested-action):not(.destructive-action) {
+  background-color: rgba(255, 255, 255, 0.14);
+  color: transparent;
+}
+
+button.minimize.titlebutton:backdrop:hover:not(.suggested-action):not(.destructive-action),
+button.maximize.titlebutton:backdrop:hover:not(.suggested-action):not(.destructive-action),
+button.close.titlebutton:backdrop:hover:not(.suggested-action):not(.destructive-action) {
+  background-color: rgba(255, 255, 255, 0.55);
+  color: #141414;
+}

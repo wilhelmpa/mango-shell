@@ -124,6 +124,79 @@
     color: @wp_fg_muted;
     opacity: 1;
   }
+
+  /* Minimalist monochrome glass window control dots */
+  windowcontrols > button.minimize:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque) > image,
+  windowcontrols > button.maximize:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque) > image,
+  windowcontrols > button.close:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque) > image {
+    background-color: rgba(255, 255, 255, 0.30);
+  }
+
+  windowcontrols > button.minimize:hover:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque) > image,
+  windowcontrols > button.maximize:hover:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque) > image,
+  windowcontrols > button.close:hover:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque) > image {
+    background-color: rgba(255, 255, 255, 0.85);
+  }
+
+  windowcontrols > button.minimize:active:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque) > image,
+  windowcontrols > button.maximize:active:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque) > image,
+  windowcontrols > button.close:active:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque) > image {
+    background-color: rgba(255, 255, 255, 0.65);
+  }
+
+  windowcontrols > button.minimize:hover:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque),
+  windowcontrols > button.minimize:active:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque),
+  windowcontrols > button.maximize:hover:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque),
+  windowcontrols > button.maximize:active:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque),
+  windowcontrols > button.close:hover:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque),
+  windowcontrols > button.close:active:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque) {
+    color: #141414;
+  }
+
+  toolbarview > .top-bar headerbar windowcontrols > button.minimize:backdrop > image,
+  toolbarview > .bottom-bar headerbar windowcontrols > button.minimize:backdrop > image,
+  headerbar.flat windowcontrols > button.minimize:backdrop > image,
+  windowcontrols > button.minimize:backdrop:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque) > image,
+  toolbarview > .top-bar headerbar windowcontrols > button.maximize:backdrop > image,
+  toolbarview > .bottom-bar headerbar windowcontrols > button.maximize:backdrop > image,
+  headerbar.flat windowcontrols > button.maximize:backdrop > image,
+  windowcontrols > button.maximize:backdrop:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque) > image,
+  toolbarview > .top-bar headerbar windowcontrols > button.close:backdrop > image,
+  toolbarview > .bottom-bar headerbar windowcontrols > button.close:backdrop > image,
+  headerbar.flat windowcontrols > button.close:backdrop > image,
+  windowcontrols > button.close:backdrop:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque) > image {
+    background-color: rgba(255, 255, 255, 0.14);
+  }
+
+  toolbarview > .top-bar headerbar windowcontrols > button.minimize:backdrop:hover > image,
+  toolbarview > .bottom-bar headerbar windowcontrols > button.minimize:backdrop:hover > image,
+  headerbar.flat windowcontrols > button.minimize:backdrop:hover > image,
+  windowcontrols > button.minimize:backdrop:hover:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque) > image,
+  toolbarview > .top-bar headerbar windowcontrols > button.maximize:backdrop:hover > image,
+  toolbarview > .bottom-bar headerbar windowcontrols > button.maximize:backdrop:hover > image,
+  headerbar.flat windowcontrols > button.maximize:backdrop:hover > image,
+  windowcontrols > button.maximize:backdrop:hover:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque) > image,
+  toolbarview > .top-bar headerbar windowcontrols > button.close:backdrop:hover > image,
+  toolbarview > .bottom-bar headerbar windowcontrols > button.close:backdrop:hover > image,
+  headerbar.flat windowcontrols > button.close:backdrop:hover > image,
+  windowcontrols > button.close:backdrop:hover:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque) > image {
+    background-color: rgba(255, 255, 255, 0.55);
+  }
+
+  toolbarview > .top-bar headerbar windowcontrols > button.minimize:backdrop:hover,
+  toolbarview > .bottom-bar headerbar windowcontrols > button.minimize:backdrop:hover,
+  headerbar.flat windowcontrols > button.minimize:backdrop:hover,
+  windowcontrols > button.minimize:backdrop:hover:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque),
+  toolbarview > .top-bar headerbar windowcontrols > button.maximize:backdrop:hover,
+  toolbarview > .bottom-bar headerbar windowcontrols > button.maximize:backdrop:hover,
+  headerbar.flat windowcontrols > button.maximize:backdrop:hover,
+  windowcontrols > button.maximize:backdrop:hover:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque),
+  toolbarview > .top-bar headerbar windowcontrols > button.close:backdrop:hover,
+  toolbarview > .bottom-bar headerbar windowcontrols > button.close:backdrop:hover,
+  headerbar.flat windowcontrols > button.close:backdrop:hover,
+  windowcontrols > button.close:backdrop:hover:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque) {
+    color: #141414;
+  }
 }
 
 @media (prefers-color-scheme: light) {
