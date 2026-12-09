@@ -1510,6 +1510,8 @@ pub struct ShellConfig {
     pub fg_muted_light: u8,
     #[serde(default)]
     pub workspace_names: BTreeMap<String, String>,
+    #[serde(default)]
+    pub workspace_order_by_monitor: BTreeMap<String, Vec<i32>>,
     #[serde(default = "default_true")]
     pub workspace_show_numbers: bool,
     #[serde(default = "default_true")]
@@ -1570,6 +1572,7 @@ impl Default for ShellConfig {
             fg_muted_sat: 0,
             fg_muted_light: 74,
             workspace_names: BTreeMap::new(),
+            workspace_order_by_monitor: BTreeMap::new(),
             workspace_show_numbers: true,
             workspace_show_layout: true,
             auto_restore_session: false,
@@ -1587,6 +1590,7 @@ impl ShellConfig {
         def.night_light_temp = self.night_light_temp;
         def.calendar_ics_urls = std::mem::take(&mut self.calendar_ics_urls);
         def.workspace_names = std::mem::take(&mut self.workspace_names);
+        def.workspace_order_by_monitor = std::mem::take(&mut self.workspace_order_by_monitor);
         def.workspace_show_numbers = self.workspace_show_numbers;
         def.workspace_show_layout = self.workspace_show_layout;
         def.auto_restore_session = self.auto_restore_session;
@@ -1626,6 +1630,55 @@ impl ShellConfig {
         } else {
             self.workspace_names.insert(key, clean);
         }
+    }
+
+    fn normalize_workspace_order(raw: &[i32]) -> Vec<i32> {
+        let mut out = Vec::with_capacity(9);
+        for &tag in raw {
+            if (1..=9).contains(&tag) && !out.contains(&tag) {
+                out.push(tag);
+            }
+        }
+        for tag in 1..=9 {
+            if !out.contains(&tag) {
+                out.push(tag);
+            }
+        }
+        out
+    }
+
+    pub fn workspace_order_for_monitor(&self, connector: &str) -> Vec<i32> {
+        let key = if connector.is_empty() { "_default" } else { connector };
+        if let Some(raw) = self.workspace_order_by_monitor.get(key) {
+            Self::normalize_workspace_order(raw)
+        } else {
+            (1..=9).collect()
+        }
+    }
+
+    pub fn reorder_workspace(&mut self, connector: &str, from_tag: i32, to_tag: i32) -> bool {
+        if from_tag == to_tag || !(1..=9).contains(&from_tag) || !(1..=9).contains(&to_tag) {
+            return false;
+        }
+        let mut order = self.workspace_order_for_monitor(connector);
+        let Some(from_pos) = order.iter().position(|&t| t == from_tag) else {
+            return false;
+        };
+        let Some(to_pos) = order.iter().position(|&t| t == to_tag) else {
+            return false;
+        };
+        if from_pos == to_pos {
+            return false;
+        }
+        let moved = order.remove(from_pos);
+        order.insert(to_pos, moved);
+        let key = if connector.is_empty() { "_default" } else { connector };
+        if order == [1, 2, 3, 4, 5, 6, 7, 8, 9] {
+            self.workspace_order_by_monitor.remove(key);
+        } else {
+            self.workspace_order_by_monitor.insert(key.to_string(), order);
+        }
+        true
     }
 
     pub fn pinned_for_monitor(&self, connector: &str) -> &[String] {
@@ -3215,5 +3268,50 @@ mod tests {
         assert!(!parsed.workspace_show_layout);
         assert!(parsed.auto_restore_session);
         assert_eq!(parsed.workspace_name("DP-3", 2), cfg.workspace_name("DP-3", 2));
+    }
+
+    #[test]
+    fn test_workspace_order_reorder_roundtrip() {
+        use super::ShellConfig;
+        let mut cfg = ShellConfig::default();
+        assert_eq!(
+            cfg.workspace_order_for_monitor("DP-3"),
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9]
+        );
+        assert!(cfg.reorder_workspace("DP-3", 1, 3));
+        assert_eq!(
+            cfg.workspace_order_for_monitor("DP-3"),
+            vec![2, 3, 1, 4, 5, 6, 7, 8, 9]
+        );
+
+        let json = serde_json::to_string(&cfg).expect("serialize ShellConfig");
+        let mut parsed: ShellConfig = serde_json::from_str(&json).expect("deserialize ShellConfig");
+        assert_eq!(
+            parsed.workspace_order_for_monitor("DP-3"),
+            vec![2, 3, 1, 4, 5, 6, 7, 8, 9]
+        );
+
+        parsed.reset_design_to_default();
+        assert_eq!(
+            parsed.workspace_order_for_monitor("DP-3"),
+            vec![2, 3, 1, 4, 5, 6, 7, 8, 9]
+        );
+
+        // Moving 1 back to 2's slot restores [1..=9] and cleans up custom map entry
+        assert!(parsed.reorder_workspace("DP-3", 1, 2));
+        assert_eq!(
+            parsed.workspace_order_for_monitor("DP-3"),
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9]
+        );
+        assert!(!parsed.workspace_order_by_monitor.contains_key("DP-3"));
+
+        // Invalid or duplicate order in JSON is normalized cleanly
+        let dirty: ShellConfig =
+            serde_json::from_str(r#"{"workspace_order_by_monitor":{"DP-2":[9,9,99,0,2,1]}}"#)
+                .expect("dirty order json");
+        assert_eq!(
+            dirty.workspace_order_for_monitor("DP-2"),
+            vec![9, 2, 1, 3, 4, 5, 6, 7, 8]
+        );
     }
 }

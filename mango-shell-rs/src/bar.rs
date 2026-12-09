@@ -120,7 +120,7 @@ fn lookup_workspace_name<'a>(
     names.get(&fb).map(|v| v.trim()).filter(|s| !s.is_empty())
 }
 
-fn collect_visible_tags(mon: &MonitorState) -> Vec<TagState> {
+pub fn collect_visible_tags(mon: &MonitorState, workspace_order: &[i32]) -> Vec<TagState> {
     let mut visible: Vec<_> = mon
         .tags
         .iter()
@@ -136,6 +136,12 @@ fn collect_visible_tags(mon: &MonitorState) -> Vec<TagState> {
             client_count: 0,
         });
     }
+    visible.sort_by_key(|t| {
+        workspace_order
+            .iter()
+            .position(|&id| id == t.index)
+            .unwrap_or(100 + t.index.max(0) as usize)
+    });
     visible
 }
 
@@ -510,6 +516,7 @@ pub fn render_bar(
     icon_resolver: &mut IconResolver,
     mon: &MonitorState,
     workspace_names: &std::collections::BTreeMap<String, String>,
+    workspace_order: &[i32],
     workspace_show_numbers: bool,
     workspace_show_layout: bool,
     dock_items: &[DockItem],
@@ -517,6 +524,7 @@ pub fn render_bar(
     hover_idx: Option<usize>,
     show_desktop_tag: Option<i32>,
     dragging_dock: Option<usize>,
+    dragging_ws: Option<i32>,
 ) -> Option<RenderedBar> {
     if edge.is_vertical() {
         return render_bar_vertical(
@@ -537,6 +545,7 @@ pub fn render_bar(
             icon_resolver,
             mon,
             workspace_names,
+            workspace_order,
             workspace_show_numbers,
             workspace_show_layout,
             dock_items,
@@ -544,6 +553,7 @@ pub fn render_bar(
             hover_idx,
             show_desktop_tag,
             dragging_dock,
+            dragging_ws,
         );
     }
     render_bar_horizontal(
@@ -564,6 +574,7 @@ pub fn render_bar(
         icon_resolver,
         mon,
         workspace_names,
+        workspace_order,
         workspace_show_numbers,
         workspace_show_layout,
         dock_items,
@@ -571,6 +582,7 @@ pub fn render_bar(
         hover_idx,
         show_desktop_tag,
         dragging_dock,
+        dragging_ws,
     )
 }
 
@@ -593,6 +605,7 @@ fn render_bar_horizontal(
     icon_resolver: &mut IconResolver,
     mon: &MonitorState,
     workspace_names: &std::collections::BTreeMap<String, String>,
+    workspace_order: &[i32],
     workspace_show_numbers: bool,
     workspace_show_layout: bool,
     dock_items: &[DockItem],
@@ -600,6 +613,7 @@ fn render_bar_horizontal(
     hover_idx: Option<usize>,
     show_desktop_tag: Option<i32>,
     dragging_dock: Option<usize>,
+    dragging_ws: Option<i32>,
 ) -> Option<RenderedBar> {
     let w = width_logical as f32;
     let h = height_logical as f32;
@@ -630,7 +644,7 @@ fn render_bar_horizontal(
         clk_w
     };
 
-    let visible_tags = collect_visible_tags(mon);
+    let visible_tags = collect_visible_tags(mon, workspace_order);
     let ws_entries: Vec<(String, f32)> = visible_tags
         .iter()
         .map(|t| {
@@ -745,12 +759,26 @@ fn render_bar_horizontal(
         let (ref lbl, entry_w) = ws_entries[i];
         let hit_idx = hits.len();
         let hovered = hover_idx == Some(hit_idx);
+        let is_dragged = dragging_ws == Some(t.index);
         if t.is_urgent {
             canvas.fill_rounded_rect(wx, ws_y, entry_w, ws_slot, slot_r, theme.alert_bg);
         } else if t.is_active {
             canvas.fill_rounded_rect(wx, ws_y, entry_w, ws_slot, slot_r, theme.active_bg);
+        } else if is_dragged {
+            canvas.fill_rounded_rect(wx, ws_y, entry_w, ws_slot, slot_r, theme.hover_btn);
         } else if hovered {
             canvas.fill_rounded_rect(wx, ws_y, entry_w, ws_slot, slot_r, theme.elevated);
+        }
+        if is_dragged {
+            canvas.stroke_rounded_rect(
+                wx + 0.5,
+                ws_y + 0.5,
+                entry_w - 1.0,
+                ws_slot - 1.0,
+                (slot_r - 0.5).max(0.0),
+                1.25,
+                theme.border_focus,
+            );
         }
         let fg = if t.is_urgent {
             theme.alert_fg
@@ -1072,6 +1100,7 @@ fn render_bar_vertical(
     icon_resolver: &mut IconResolver,
     mon: &MonitorState,
     _workspace_names: &std::collections::BTreeMap<String, String>,
+    workspace_order: &[i32],
     _workspace_show_numbers: bool,
     workspace_show_layout: bool,
     dock_items: &[DockItem],
@@ -1079,6 +1108,7 @@ fn render_bar_vertical(
     hover_idx: Option<usize>,
     show_desktop_tag: Option<i32>,
     dragging_dock: Option<usize>,
+    dragging_ws: Option<i32>,
 ) -> Option<RenderedBar> {
     let w = width_logical as f32;
     let h = height_logical as f32;
@@ -1104,7 +1134,7 @@ fn render_bar_vertical(
         clk_h
     };
 
-    let visible_tags = collect_visible_tags(mon);
+    let visible_tags = collect_visible_tags(mon, workspace_order);
     let lay_lbl = if mon.layout_symbol.is_empty() {
         "T"
     } else {
@@ -1196,12 +1226,26 @@ fn render_bar_vertical(
         let wy = cur_y;
         let hit_idx = hits.len();
         let hovered = hover_idx == Some(hit_idx);
+        let is_dragged = dragging_ws == Some(t.index);
         if t.is_urgent {
             canvas.fill_rounded_rect(ws_x, wy, ws_slot, ws_slot, slot_r, theme.alert_bg);
         } else if t.is_active {
             canvas.fill_rounded_rect(ws_x, wy, ws_slot, ws_slot, slot_r, theme.active_bg);
+        } else if is_dragged {
+            canvas.fill_rounded_rect(ws_x, wy, ws_slot, ws_slot, slot_r, theme.hover_btn);
         } else if hovered {
             canvas.fill_rounded_rect(ws_x, wy, ws_slot, ws_slot, slot_r, theme.elevated);
+        }
+        if is_dragged {
+            canvas.stroke_rounded_rect(
+                ws_x + 0.5,
+                wy + 0.5,
+                ws_slot - 1.0,
+                ws_slot - 1.0,
+                (slot_r - 0.5).max(0.0),
+                1.25,
+                theme.border_focus,
+            );
         }
         let fg = if t.is_urgent {
             theme.alert_fg

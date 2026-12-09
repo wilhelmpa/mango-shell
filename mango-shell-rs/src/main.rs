@@ -12,8 +12,8 @@ mod tracker;
 mod wp_anim;
 
 use crate::bar::{
-    handle_bar_click, handle_bar_scroll, handle_bar_workspace_scroll, render_bar,
-    BarSharedStatus, DockItem, DockState, HitRect, PillAction,
+    collect_visible_tags, handle_bar_click, handle_bar_scroll, handle_bar_workspace_scroll,
+    render_bar, BarSharedStatus, DockItem, DockState, HitRect, PillAction,
 };
 use crate::capture::{
     run_photo_capture, start_video_recording, stop_video_recording, CaptureEvent, CaptureKind,
@@ -237,6 +237,15 @@ struct DockDragState {
     reordered: bool,
 }
 
+struct WorkspaceDragState {
+    bar_sid: u32,
+    connector: String,
+    tag: i32,
+    start_pos: (f32, f32),
+    dragging: bool,
+    reordered: bool,
+}
+
 use crate::wp_anim::{render_anim_region, AnimRegionSpec};
 
 struct WallpaperAnimOverlay {
@@ -323,6 +332,7 @@ struct AppState {
     clients: Vec<ClientInfo>,
     bars: Vec<BarSurface>,
     dock_drag: Option<DockDragState>,
+    ws_drag: Option<WorkspaceDragState>,
     dock_unpinned_order: Vec<i64>,
     wallpaper_anims: Vec<WallpaperAnimOverlay>,
     anim_bgra_cache: Vec<(crate::wp_anim::AnimRegionKind, u32, u32, Vec<u8>, Vec<bool>)>,
@@ -1669,6 +1679,11 @@ impl AppState {
             .as_ref()
             .filter(|d| d.dragging)
             .map(|d| (d.bar_sid, d.cur_idx));
+        let ws_drag_state = self
+            .ws_drag
+            .as_ref()
+            .filter(|d| d.dragging)
+            .map(|d| (d.bar_sid, d.tag));
         for bar in &mut self.bars {
             if !bar.configured || !bar.dirty || bar.width == 0 || bar.height == 0 {
                 continue;
@@ -1732,9 +1747,17 @@ impl AppState {
             let blur_ref = blur_strip
                 .as_ref()
                 .map(|s| (s.width, s.height, s.premul_rgba.as_slice()));
+            let bar_sid = bar.layer.wl_surface().id().protocol_id();
             let dragging_dock = drag_state
-                .filter(|&(sid, _)| sid == bar.layer.wl_surface().id().protocol_id())
+                .filter(|&(sid, _)| sid == bar_sid)
                 .map(|(_, idx)| idx);
+            let dragging_ws = ws_drag_state
+                .filter(|&(sid, _)| sid == bar_sid)
+                .map(|(_, tag)| tag);
+            let ws_order = self
+                .menu
+                .shell_config
+                .workspace_order_for_monitor(&bar.connector);
             let Some(rendered) = render_bar(
                 bar.width,
                 bar.height,
@@ -1753,6 +1776,7 @@ impl AppState {
                 &mut self.menu.icon_resolver,
                 &mon_data,
                 &self.menu.shell_config.workspace_names,
+                &ws_order,
                 self.menu.shell_config.workspace_show_numbers,
                 self.menu.shell_config.workspace_show_layout,
                 &bar.dock_items,
@@ -1760,6 +1784,7 @@ impl AppState {
                 bar.hover_idx,
                 show_desk_tag,
                 dragging_dock,
+                dragging_ws,
             ) else {
                 continue;
             };
@@ -3632,6 +3657,10 @@ impl AppState {
                     .dock_drag
                     .as_ref()
                     .map_or(false, |d| d.dragging && d.bar_sid == sid)
+                    || self
+                        .ws_drag
+                        .as_ref()
+                        .map_or(false, |d| d.dragging && d.bar_sid == sid)
                 {
                     CursorIcon::Grabbing
                 } else if self
@@ -3963,6 +3992,93 @@ impl AppState {
         }
     }
 
+    fn handle_ws_drag_motion(&mut self, bsid: u32, px: f32, py: f32) {
+        let Some(ref mut drag) = self.ws_drag else {
+            return;
+        };
+        if drag.bar_sid != bsid {
+            return;
+        }
+        if !drag.dragging {
+            let dist = ((px - drag.start_pos.0).powi(2) + (py - drag.start_pos.1).powi(2)).sqrt();
+            if dist < 6.0 {
+                return;
+            }
+            drag.dragging = true;
+            self.mark_all_bars_dirty();
+            self.redraw_dirty_bars();
+        }
+        let Some((drag_conn, drag_tag)) = self
+            .ws_drag
+            .as_ref()
+            .map(|d| (d.connector.clone(), d.tag))
+        else {
+            return;
+        };
+        let vertical = self.menu.shell_config.bar_edge.is_vertical();
+        let coord = if vertical { py } else { px };
+
+        let Some(bar) = self
+            .bars
+            .iter()
+            .find(|b| b.layer.wl_surface().id().protocol_id() == bsid)
+        else {
+            return;
+        };
+
+        let group: Vec<(i32, f32, f32)> = bar
+            .hits
+            .iter()
+            .filter_map(|h| match h.action {
+                PillAction::Workspace(tag) => {
+                    let (s, e) = if vertical { (h.y, h.y + h.h) } else { (h.x, h.x + h.w) };
+                    Some((tag, s, e))
+                }
+                _ => None,
+            })
+            .collect();
+        if group.len() < 2 {
+            return;
+        }
+        let Some(drag_idx) = group.iter().position(|&(tag, _, _)| tag == drag_tag) else {
+            return;
+        };
+        let drag_w = (group[drag_idx].2 - group[drag_idx].1).max(1.0);
+
+        // Require crossing half of min(drag_w, target_w) from the outer edge to prevent oscillation between variable-width pills
+        let mut target_tag: Option<i32> = None;
+        for &(t_tag, t_s, t_e) in group[drag_idx + 1..].iter().rev() {
+            let threshold = t_e - drag_w.min((t_e - t_s).max(1.0)) * 0.5;
+            if coord >= threshold {
+                target_tag = Some(t_tag);
+                break;
+            }
+        }
+        if target_tag.is_none() {
+            for &(t_tag, t_s, t_e) in &group[..drag_idx] {
+                let threshold = t_s + drag_w.min((t_e - t_s).max(1.0)) * 0.5;
+                if coord <= threshold {
+                    target_tag = Some(t_tag);
+                    break;
+                }
+            }
+        }
+
+        if let Some(t_tag) = target_tag {
+            if self
+                .menu
+                .shell_config
+                .reorder_workspace(&drag_conn, drag_tag, t_tag)
+            {
+                if let Some(ref mut drag) = self.ws_drag {
+                    drag.reordered = true;
+                }
+                self.mark_all_bars_dirty();
+                self.redraw_dirty_bars();
+            }
+        }
+    }
+
     fn sync_cursor(&mut self, conn: &Connection, force: bool) {
         let want = self.desired_cursor();
         if force || want != self.current_cursor {
@@ -4069,6 +4185,9 @@ impl PointerHandler for AppState {
                         }
                         Some(PointerTarget::Bar(bsid)) if self.dock_drag.is_some() => {
                             self.handle_dock_drag_motion(bsid, self.pointer_pos.0, self.pointer_pos.1);
+                        }
+                        Some(PointerTarget::Bar(bsid)) if self.ws_drag.is_some() => {
+                            self.handle_ws_drag_motion(bsid, self.pointer_pos.0, self.pointer_pos.1);
                         }
                         Some(PointerTarget::Capture) => {
                             let need_redraw = self
@@ -4202,6 +4321,16 @@ impl PointerHandler for AppState {
                                                 }
                                                 self.trigger_media_action("next");
                                             }
+                                            PillAction::Workspace(tag) if left => {
+                                                self.ws_drag = Some(WorkspaceDragState {
+                                                    bar_sid: bsid,
+                                                    connector: conn.clone(),
+                                                    tag,
+                                                    start_pos: (px, py),
+                                                    dragging: false,
+                                                    reordered: false,
+                                                });
+                                            }
                                             PillAction::Dock(di) => {
                                                 if let Some(item) = bar.dock_items.get(di).cloned() {
                                                     if middle {
@@ -4309,6 +4438,25 @@ impl PointerHandler for AppState {
                                 self.activate_dock_item(&drag.connector, drag.item);
                             } else {
                                 if drag.reordered && drag.item.is_pinned {
+                                    save_shell_config(&self.menu.shell_config);
+                                }
+                                self.mark_all_bars_dirty();
+                                self.redraw_dirty_bars();
+                            }
+                        }
+                        if let Some(drag) = self.ws_drag.take() {
+                            if !drag.dragging {
+                                if self.menu.kind.is_some() {
+                                    self.close_menu();
+                                }
+                                let c = drag.connector;
+                                let t = drag.tag;
+                                thread::spawn(move || {
+                                    mmsg_dispatch_sync(&[&format!("focusmon,{c}")]);
+                                    mmsg_dispatch_sync(&[&format!("view,{t}")]);
+                                });
+                            } else {
+                                if drag.reordered {
                                     save_shell_config(&self.menu.shell_config);
                                 }
                                 self.mark_all_bars_dirty();
@@ -4444,7 +4592,44 @@ impl PointerHandler for AppState {
                                             let prev = self.ws_scroll_accum < 0.0;
                                             self.ws_scroll_accum = 0.0;
                                             self.last_ws_scroll = Instant::now();
-                                            handle_bar_workspace_scroll(&conn, prev);
+                                            let custom_order = self
+                                                .menu
+                                                .shell_config
+                                                .workspace_order_by_monitor
+                                                .contains_key(&conn);
+                                            if custom_order {
+                                                let next_tag = self.monitors_data.get(&conn).and_then(|mon| {
+                                                    let order = self
+                                                        .menu
+                                                        .shell_config
+                                                        .workspace_order_for_monitor(&conn);
+                                                    let visible = collect_visible_tags(mon, &order);
+                                                    if visible.len() <= 1 {
+                                                        return None;
+                                                    }
+                                                    let cur_idx = visible
+                                                        .iter()
+                                                        .position(|t| t.is_active)
+                                                        .unwrap_or(0);
+                                                    let next_idx = if prev {
+                                                        (cur_idx + visible.len() - 1) % visible.len()
+                                                    } else {
+                                                        (cur_idx + 1) % visible.len()
+                                                    };
+                                                    Some(visible[next_idx].index)
+                                                });
+                                                if let Some(target_tag) = next_tag {
+                                                    let c = conn.clone();
+                                                    thread::spawn(move || {
+                                                        mmsg_dispatch_sync(&[&format!("focusmon,{c}")]);
+                                                        mmsg_dispatch_sync(&[&format!("view,{target_tag}")]);
+                                                    });
+                                                } else {
+                                                    handle_bar_workspace_scroll(&conn, prev);
+                                                }
+                                            } else {
+                                                handle_bar_workspace_scroll(&conn, prev);
+                                            }
                                         }
                                     }
                                 }
@@ -5153,6 +5338,7 @@ fn main() {
         clients: initial_clients,
         bars: Vec::new(),
         dock_drag: None,
+        ws_drag: None,
         dock_unpinned_order: Vec::new(),
         wallpaper_anims: Vec::new(),
         anim_bgra_cache: Vec::new(),
