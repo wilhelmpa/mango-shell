@@ -2,10 +2,11 @@ use crate::icons::{draw_icon, IconResolver, UiIcon};
 use crate::render::{Canvas, TextEngine};
 use crate::system::{
     format_de_clock, mmsg_dispatch, script_path, spawn_detached, BarEdge, BarStyle, MediaStatus,
-    MonitorState,
+    MonitorState, TagState,
 };
 use crate::theme::{Rgba, Theme};
 use chrono::Local;
+use std::borrow::Cow;
 
 pub const BAR_HEIGHT: u32 = 38;
 const FONT_SIZE: f32 = 12.5;
@@ -20,7 +21,7 @@ pub enum DockState {
     Minimized,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DockItem {
     pub client_id: Option<i64>,
     pub desktop_id: Option<String>,
@@ -90,6 +91,199 @@ pub struct RenderedBar {
     pub canvas: Canvas,
     pub hits: Vec<HitRect>,
     pub capsule_rect: Option<(i32, i32, i32, i32)>,
+}
+
+struct StatusPillSpec<'a> {
+    icon: Option<UiIcon>,
+    label: Cow<'a, str>,
+    size_hint: f32,
+    bg: Rgba,
+    fg: Rgba,
+    action: PillAction,
+}
+
+fn collect_visible_tags(mon: &MonitorState) -> Vec<TagState> {
+    let mut visible: Vec<_> = mon
+        .tags
+        .iter()
+        .filter(|t| t.is_active || t.is_urgent || t.client_count > 0)
+        .cloned()
+        .collect();
+    if visible.is_empty() {
+        visible.push(TagState {
+            index: 1,
+            is_active: true,
+            is_urgent: false,
+            client_count: 0,
+        });
+    }
+    visible
+}
+
+fn dock_item_bg(item: &DockItem, hovered: bool, is_dragged: bool, theme: &Theme) -> Option<Rgba> {
+    if is_dragged {
+        Some(theme.hover_btn)
+    } else {
+        match (item.state, hovered) {
+            (DockState::Focused, true) => Some(theme.hover_btn),
+            (DockState::Focused, false) => Some(theme.elevated),
+            (_, true) => Some(theme.elevated),
+            (_, false) => None,
+        }
+    }
+}
+
+fn build_status_pills<'a>(
+    status: &'a BarSharedStatus,
+    theme: &Theme,
+    text: &mut TextEngine,
+    square_w: f32,
+    pad_x: f32,
+    icon_pill_w: f32,
+    vertical_tall_h: Option<f32>,
+) -> Vec<StatusPillSpec<'a>> {
+    let mut specs = Vec::with_capacity(7);
+    let icon_sz = vertical_tall_h.map(|_| square_w).unwrap_or(icon_pill_w);
+    let measure = |text: &mut TextEngine, ico: Option<UiIcon>, lbl: &str| -> f32 {
+        vertical_tall_h.unwrap_or_else(|| pill_width(text, ico, lbl, square_w, pad_x))
+    };
+
+    specs.push(StatusPillSpec {
+        icon: Some(UiIcon::Power),
+        label: Cow::Borrowed(""),
+        size_hint: icon_sz,
+        bg: theme.popover,
+        fg: theme.fg_main,
+        action: PillAction::Menu("power".into()),
+    });
+    let (aud_ico, aud_lbl) = parse_audio_pill(&status.audio);
+    specs.push(StatusPillSpec {
+        icon: Some(aud_ico),
+        label: Cow::Borrowed(aud_lbl),
+        size_hint: measure(text, Some(aud_ico), aud_lbl),
+        bg: theme.dialog,
+        fg: theme.fg_main,
+        action: PillAction::Audio,
+    });
+    let bri_lbl = strip_leading_symbol(&status.brightness);
+    let bri_bg = if status.night_light_enabled {
+        theme.popover
+    } else {
+        theme.dialog
+    };
+    specs.push(StatusPillSpec {
+        icon: Some(UiIcon::Brightness),
+        label: Cow::Borrowed(bri_lbl),
+        size_hint: measure(text, Some(UiIcon::Brightness), bri_lbl),
+        bg: bri_bg,
+        fg: theme.fg_main,
+        action: PillAction::Brightness,
+    });
+    let (pp_ico, pp_lbl) = parse_powerprofile_pill(&status.powerprofile);
+    let pp_shown = if vertical_tall_h.is_some() { "" } else { pp_lbl };
+    specs.push(StatusPillSpec {
+        icon: Some(pp_ico),
+        label: Cow::Borrowed(pp_shown),
+        size_hint: if vertical_tall_h.is_some() {
+            icon_sz
+        } else {
+            pill_width(text, Some(pp_ico), pp_lbl, square_w, pad_x)
+        },
+        bg: theme.dialog,
+        fg: theme.fg_main,
+        action: PillAction::PowerProfile,
+    });
+    let fan_lbl = strip_leading_symbol(&status.fan);
+    specs.push(StatusPillSpec {
+        icon: Some(UiIcon::Fan),
+        label: Cow::Borrowed(fan_lbl),
+        size_hint: measure(text, Some(UiIcon::Fan), fan_lbl),
+        bg: theme.dialog,
+        fg: theme.fg_main,
+        action: PillAction::Menu("fan".into()),
+    });
+    if let Some(secs) = status.recording_secs {
+        let rec_lbl = format!("{:02}:{:02}", secs / 60, secs % 60);
+        let sz = measure(text, Some(UiIcon::Stop), &rec_lbl);
+        specs.push(StatusPillSpec {
+            icon: Some(UiIcon::Stop),
+            label: Cow::Owned(rec_lbl),
+            size_hint: sz,
+            bg: theme.alert_bg,
+            fg: theme.alert_fg,
+            action: PillAction::StopRecording,
+        });
+    } else {
+        specs.push(StatusPillSpec {
+            icon: Some(UiIcon::Camera),
+            label: Cow::Borrowed(""),
+            size_hint: icon_sz,
+            bg: theme.dialog,
+            fg: theme.fg_main,
+            action: PillAction::Capture,
+        });
+    }
+    specs.push(StatusPillSpec {
+        icon: Some(UiIcon::Wallpaper),
+        label: Cow::Borrowed(""),
+        size_hint: icon_sz,
+        bg: theme.dialog,
+        fg: theme.fg_main,
+        action: PillAction::Wallpaper,
+    });
+    specs
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finalize_bar_capsule(
+    mut canvas: Canvas,
+    hits: &mut [HitRect],
+    cap_x: f32,
+    cap_y: f32,
+    cap_w: f32,
+    cap_h: f32,
+    full_w: u32,
+    full_h: u32,
+    bar_style: BarStyle,
+    bar_r: f32,
+    overlay_border: bool,
+    border_col: Rgba,
+    scale: i32,
+) -> Option<RenderedBar> {
+    if bar_style != BarStyle::Full {
+        canvas.clip_rounded_rect_aa(bar_r);
+        if overlay_border {
+            canvas.stroke_rounded_rect(
+                0.5,
+                0.5,
+                cap_w - 1.0,
+                cap_h - 1.0,
+                (bar_r - 0.5).max(0.0),
+                1.0,
+                border_col,
+            );
+        }
+    }
+    if bar_style == BarStyle::Dock {
+        let mut full = Canvas::new(full_w, full_h, scale)?;
+        full.blit_canvas(cap_x, cap_y, &canvas);
+        for hit in hits.iter_mut() {
+            hit.x += cap_x;
+            hit.y += cap_y;
+        }
+        let cw_i = (canvas.pixmap.width() as i32 / scale.max(1)).max(1);
+        let ch_i = (canvas.pixmap.height() as i32 / scale.max(1)).max(1);
+        return Some(RenderedBar {
+            canvas: full,
+            hits: hits.to_vec(),
+            capsule_rect: Some((cap_x.round() as i32, cap_y.round() as i32, cw_i, ch_i)),
+        });
+    }
+    Some(RenderedBar {
+        canvas,
+        hits: hits.to_vec(),
+        capsule_rect: None,
+    })
 }
 
 fn same_rgb(a: Rgba, b: Rgba) -> bool {
@@ -405,21 +599,7 @@ fn render_bar_horizontal(
         clk_w
     };
 
-    // Visible workspace tags + layout geometry
-    let mut visible_tags: Vec<_> = mon
-        .tags
-        .iter()
-        .filter(|t| t.is_active || t.is_urgent || t.client_count > 0)
-        .cloned()
-        .collect();
-    if visible_tags.is_empty() {
-        visible_tags.push(crate::system::TagState {
-            index: 1,
-            is_active: true,
-            is_urgent: false,
-            client_count: 0,
-        });
-    }
+    let visible_tags = collect_visible_tags(mon);
     let lay_lbl = if mon.layout_symbol.is_empty() {
         "T"
     } else {
@@ -450,87 +630,8 @@ fn render_bar_horizontal(
         + lay_slot_w
         + if has_tag_after_lay { div_w } else { 0.0 };
 
-    // --- Precompute Right-side specs so Dock width can be measured exactly ---
-    let mut right_specs: Vec<(Option<UiIcon>, String, f32, Rgba, Rgba, PillAction)> = Vec::new();
-    right_specs.push((
-        Some(UiIcon::Power),
-        String::new(),
-        icon_pill_w,
-        theme.popover,
-        theme.fg_main,
-        PillAction::Menu("power".into()),
-    ));
-    let (aud_ico, aud_lbl) = parse_audio_pill(&status.audio);
-    right_specs.push((
-        Some(aud_ico),
-        aud_lbl.to_string(),
-        pill_width(text, Some(aud_ico), aud_lbl, square_w, pad_x),
-        theme.dialog,
-        theme.fg_main,
-        PillAction::Audio,
-    ));
-    let bri_lbl = strip_leading_symbol(&status.brightness);
-    let (bri_bg, bri_fg) = if status.night_light_enabled {
-        (theme.popover, theme.fg_main)
-    } else {
-        (theme.dialog, theme.fg_main)
-    };
-    right_specs.push((
-        Some(UiIcon::Brightness),
-        bri_lbl.to_string(),
-        pill_width(text, Some(UiIcon::Brightness), bri_lbl, square_w, pad_x),
-        bri_bg,
-        bri_fg,
-        PillAction::Brightness,
-    ));
-    let (pp_ico, pp_lbl) = parse_powerprofile_pill(&status.powerprofile);
-    right_specs.push((
-        Some(pp_ico),
-        pp_lbl.to_string(),
-        pill_width(text, Some(pp_ico), pp_lbl, square_w, pad_x),
-        theme.dialog,
-        theme.fg_main,
-        PillAction::PowerProfile,
-    ));
-    let fan_lbl = strip_leading_symbol(&status.fan);
-    right_specs.push((
-        Some(UiIcon::Fan),
-        fan_lbl.to_string(),
-        pill_width(text, Some(UiIcon::Fan), fan_lbl, square_w, pad_x),
-        theme.dialog,
-        theme.fg_main,
-        PillAction::Menu("fan".into()),
-    ));
-    if let Some(secs) = status.recording_secs {
-        let rec_lbl = format!("{:02}:{:02}", secs / 60, secs % 60);
-        right_specs.push((
-            Some(UiIcon::Stop),
-            rec_lbl.clone(),
-            pill_width(text, Some(UiIcon::Stop), &rec_lbl, square_w, pad_x),
-            theme.alert_bg,
-            theme.alert_fg,
-            PillAction::StopRecording,
-        ));
-    } else {
-        right_specs.push((
-            Some(UiIcon::Camera),
-            String::new(),
-            icon_pill_w,
-            theme.dialog,
-            theme.fg_main,
-            PillAction::Capture,
-        ));
-    }
-    right_specs.push((
-        Some(UiIcon::Wallpaper),
-        String::new(),
-        icon_pill_w,
-        theme.dialog,
-        theme.fg_main,
-        PillAction::Wallpaper,
-    ));
-
-    let right_total_w = right_specs.iter().map(|s| s.2).sum::<f32>()
+    let right_specs = build_status_pills(status, theme, text, square_w, pad_x, icon_pill_w, None);
+    let right_total_w = right_specs.iter().map(|s| s.size_hint).sum::<f32>()
         + (right_specs.len().saturating_sub(1) as f32) * gap;
     let dock_gap = (gap - 1.0).max(3.0);
     let dock_step = dock_pill_w + dock_gap;
@@ -690,16 +791,7 @@ fn render_bar_horizontal(
             let hit_idx = hits.len();
             let hovered = hover_idx == Some(hit_idx);
             let is_dragged = dragging_dock == Some(di);
-            let bg_opt = if is_dragged {
-                Some(theme.hover_btn)
-            } else {
-                match (item.state, hovered) {
-                    (DockState::Focused, true) => Some(theme.hover_btn),
-                    (DockState::Focused, false) => Some(theme.elevated),
-                    (_, true) => Some(theme.elevated),
-                    (_, false) => None,
-                }
-            };
+            let bg_opt = dock_item_bg(item, hovered, is_dragged, theme);
             if let Some(bg) = bg_opt {
                 canvas.fill_rounded_rect(lx, pill_y, dock_pill_w, pill_h, pill_r, bg);
             }
@@ -832,8 +924,8 @@ fn render_bar_horizontal(
 
     // --- Right-to-left: Power, Audio, Brightness, PowerProfile, Fan, Capture, Wallpaper ---
     let mut rx = cap_w - 8.0;
-    for (ico, lbl, pw, bg, fg, act) in right_specs {
-        rx -= pw;
+    for sp in right_specs {
+        rx -= sp.size_hint;
         draw_pill(
             &mut canvas,
             text,
@@ -842,15 +934,15 @@ fn render_bar_horizontal(
             hover_idx,
             rx,
             pill_y,
-            pw,
+            sp.size_hint,
             pill_h,
             pill_r,
-            ico,
-            &lbl,
-            bg,
-            fg,
+            sp.icon,
+            &sp.label,
+            sp.bg,
+            sp.fg,
             inner_border,
-            act,
+            sp.action,
         );
         rx -= gap;
     }
@@ -901,40 +993,21 @@ fn render_bar_horizontal(
     }
 
     let bar_r = rad_px.min(cap_w * 0.5).min(h * 0.5);
-    if bar_style != BarStyle::Full {
-        canvas.clip_rounded_rect_aa(bar_r);
-        if overlay_border {
-            canvas.stroke_rounded_rect(
-                0.5,
-                0.5,
-                cap_w - 1.0,
-                h - 1.0,
-                (bar_r - 0.5).max(0.0),
-                1.0,
-                theme.border,
-            );
-        }
-    }
-
-    if bar_style == BarStyle::Dock {
-        let mut full = Canvas::new(width_logical, height_logical, scale)?;
-        full.blit_canvas(cap_x, 0.0, &canvas);
-        for hit in &mut hits {
-            hit.x += cap_x;
-        }
-        let cw_i = canvas.pixmap.width() as i32 / scale.max(1);
-        return Some(RenderedBar {
-            canvas: full,
-            hits,
-            capsule_rect: Some((cap_x.round() as i32, 0, cw_i.max(1), height_logical as i32)),
-        });
-    }
-
-    Some(RenderedBar {
+    finalize_bar_capsule(
         canvas,
-        hits,
-        capsule_rect: None,
-    })
+        &mut hits,
+        cap_x,
+        0.0,
+        cap_w,
+        h,
+        width_logical,
+        height_logical,
+        bar_style,
+        bar_r,
+        overlay_border,
+        theme.border,
+        scale,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -985,20 +1058,7 @@ fn render_bar_vertical(
         clk_h
     };
 
-    let mut visible_tags: Vec<_> = mon
-        .tags
-        .iter()
-        .filter(|t| t.is_active || t.is_urgent || t.client_count > 0)
-        .cloned()
-        .collect();
-    if visible_tags.is_empty() {
-        visible_tags.push(crate::system::TagState {
-            index: 1,
-            is_active: true,
-            is_urgent: false,
-            client_count: 0,
-        });
-    }
+    let visible_tags = collect_visible_tags(mon);
     let lay_lbl = if mon.layout_symbol.is_empty() {
         "T"
     } else {
@@ -1027,88 +1087,9 @@ fn render_bar_vertical(
         + lay_slot_h
         + if has_tag_after_lay { div_h } else { 0.0 };
 
-    // --- Precompute Bottom-to-top System Pills ---
     let tall_h = (pill_w + 10.0).max(36.0);
-    let mut bot_specs: Vec<(Option<UiIcon>, String, f32, Rgba, Rgba, PillAction)> = Vec::new();
-    bot_specs.push((
-        Some(UiIcon::Power),
-        String::new(),
-        pill_w,
-        theme.popover,
-        theme.fg_main,
-        PillAction::Menu("power".into()),
-    ));
-    let (aud_ico, aud_lbl) = parse_audio_pill(&status.audio);
-    bot_specs.push((
-        Some(aud_ico),
-        aud_lbl.to_string(),
-        tall_h,
-        theme.dialog,
-        theme.fg_main,
-        PillAction::Audio,
-    ));
-    let bri_lbl = strip_leading_symbol(&status.brightness);
-    let (bri_bg, bri_fg) = if status.night_light_enabled {
-        (theme.popover, theme.fg_main)
-    } else {
-        (theme.dialog, theme.fg_main)
-    };
-    bot_specs.push((
-        Some(UiIcon::Brightness),
-        bri_lbl.to_string(),
-        tall_h,
-        bri_bg,
-        bri_fg,
-        PillAction::Brightness,
-    ));
-    let (pp_ico, _) = parse_powerprofile_pill(&status.powerprofile);
-    bot_specs.push((
-        Some(pp_ico),
-        String::new(),
-        pill_w,
-        theme.dialog,
-        theme.fg_main,
-        PillAction::PowerProfile,
-    ));
-    let fan_lbl = strip_leading_symbol(&status.fan);
-    bot_specs.push((
-        Some(UiIcon::Fan),
-        fan_lbl.to_string(),
-        tall_h,
-        theme.dialog,
-        theme.fg_main,
-        PillAction::Menu("fan".into()),
-    ));
-    if let Some(secs) = status.recording_secs {
-        let rec_lbl = format!("{:02}:{:02}", secs / 60, secs % 60);
-        bot_specs.push((
-            Some(UiIcon::Stop),
-            rec_lbl,
-            tall_h,
-            theme.alert_bg,
-            theme.alert_fg,
-            PillAction::StopRecording,
-        ));
-    } else {
-        bot_specs.push((
-            Some(UiIcon::Camera),
-            String::new(),
-            pill_w,
-            theme.dialog,
-            theme.fg_main,
-            PillAction::Capture,
-        ));
-    }
-    bot_specs.push((
-        Some(UiIcon::Wallpaper),
-        String::new(),
-        pill_w,
-        theme.dialog,
-        theme.fg_main,
-        PillAction::Wallpaper,
-    ));
-
-    let bot_total_h = bot_specs.iter().map(|s| s.2).sum::<f32>()
+    let bot_specs = build_status_pills(status, theme, text, pill_w, pad, pill_w, Some(tall_h));
+    let bot_total_h = bot_specs.iter().map(|s| s.size_hint).sum::<f32>()
         + (bot_specs.len().saturating_sub(1) as f32) * gap;
     let dock_gap_v = 4.0f32;
     let dock_step_v = dock_pill_h + dock_gap_v;
@@ -1255,16 +1236,7 @@ fn render_bar_vertical(
             let hit_idx = hits.len();
             let hovered = hover_idx == Some(hit_idx);
             let is_dragged = dragging_dock == Some(di);
-            let bg_opt = if is_dragged {
-                Some(theme.hover_btn)
-            } else {
-                match (item.state, hovered) {
-                    (DockState::Focused, true) => Some(theme.hover_btn),
-                    (DockState::Focused, false) => Some(theme.elevated),
-                    (_, true) => Some(theme.elevated),
-                    (_, false) => None,
-                }
-            };
+            let bg_opt = dock_item_bg(item, hovered, is_dragged, theme);
             if let Some(bg) = bg_opt {
                 canvas.fill_rounded_rect(pill_x, ly, pill_w, dock_pill_h, pill_r, bg);
             }
@@ -1364,8 +1336,8 @@ fn render_bar_vertical(
 
     // --- Bottom-to-top: System Pills ---
     let mut by = cap_h - 8.0;
-    for (ico, lbl, ph, bg, fg, act) in bot_specs {
-        by -= ph;
+    for sp in bot_specs {
+        by -= sp.size_hint;
         draw_vertical_pill(
             &mut canvas,
             text,
@@ -1375,14 +1347,14 @@ fn render_bar_vertical(
             pill_x,
             by,
             pill_w,
-            ph,
+            sp.size_hint,
             pill_r,
-            ico,
-            &lbl,
-            bg,
-            fg,
+            sp.icon,
+            &sp.label,
+            sp.bg,
+            sp.fg,
             inner_border,
-            act,
+            sp.action,
         );
         by -= gap;
     }
@@ -1427,40 +1399,21 @@ fn render_bar_vertical(
     }
 
     let bar_r = rad_px.min(w * 0.5).min(cap_h * 0.5);
-    if bar_style != BarStyle::Full {
-        canvas.clip_rounded_rect_aa(bar_r);
-        if overlay_border {
-            canvas.stroke_rounded_rect(
-                0.5,
-                0.5,
-                w - 1.0,
-                cap_h - 1.0,
-                (bar_r - 0.5).max(0.0),
-                1.0,
-                theme.border,
-            );
-        }
-    }
-
-    if bar_style == BarStyle::Dock {
-        let mut full = Canvas::new(width_logical, height_logical, scale)?;
-        full.blit_canvas(0.0, cap_y, &canvas);
-        for hit in &mut hits {
-            hit.y += cap_y;
-        }
-        let ch_i = canvas.pixmap.height() as i32 / scale.max(1);
-        return Some(RenderedBar {
-            canvas: full,
-            hits,
-            capsule_rect: Some((0, cap_y.round() as i32, width_logical as i32, ch_i.max(1))),
-        });
-    }
-
-    Some(RenderedBar {
+    finalize_bar_capsule(
         canvas,
-        hits,
-        capsule_rect: None,
-    })
+        &mut hits,
+        0.0,
+        cap_y,
+        w,
+        cap_h,
+        width_logical,
+        height_logical,
+        bar_style,
+        bar_r,
+        overlay_border,
+        theme.border,
+        scale,
+    )
 }
 
 pub fn handle_bar_click(connector: &str, action: &PillAction, right_click: bool) -> Option<String> {

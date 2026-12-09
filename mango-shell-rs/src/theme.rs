@@ -659,7 +659,7 @@ struct BarBlurKey {
 }
 
 static WALLPAPER_CACHE: OnceLock<Mutex<Option<Arc<CachedWallpaper>>>> = OnceLock::new();
-static BAR_BLUR_CACHE: OnceLock<Mutex<Option<(BarBlurKey, Arc<BarBlurStrip>)>>> = OnceLock::new();
+static BAR_BLUR_CACHE: OnceLock<Mutex<Vec<(BarBlurKey, Arc<BarBlurStrip>)>>> = OnceLock::new();
 
 fn load_cached_wallpaper(path: &str) -> Option<Arc<CachedWallpaper>> {
     if path.is_empty() {
@@ -847,12 +847,10 @@ pub fn get_bar_blur_strip(
         strength: s_clamped,
         dim_pct: dim_clamped,
     };
-    let cache = BAR_BLUR_CACHE.get_or_init(|| Mutex::new(None));
+    let cache = BAR_BLUR_CACHE.get_or_init(|| Mutex::new(Vec::new()));
     if let Ok(guard) = cache.lock() {
-        if let Some((ref k, ref strip)) = *guard {
-            if *k == key {
-                return Some(Arc::clone(strip));
-            }
+        if let Some((_, strip)) = guard.iter().find(|(k, _)| *k == key) {
+            return Some(Arc::clone(strip));
         }
     }
 
@@ -936,7 +934,11 @@ pub fn get_bar_blur_strip(
         premul_rgba,
     });
     if let Ok(mut guard) = cache.lock() {
-        *guard = Some((key, Arc::clone(&strip)));
+        guard.retain(|(k, _)| *k != key);
+        if guard.len() >= 8 {
+            guard.remove(0);
+        }
+        guard.push((key, Arc::clone(&strip)));
     }
     Some(strip)
 }

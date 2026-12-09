@@ -137,7 +137,7 @@ pub fn list_minimized_clients() -> Vec<ClientInfo> {
         .collect()
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct TagState {
     pub index: i32,
     #[serde(default)]
@@ -149,7 +149,7 @@ pub struct TagState {
     pub client_count: i32,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct MonitorState {
     pub name: String,
     #[serde(default)]
@@ -1048,13 +1048,15 @@ fn parse_hex_color(hex: &str) -> Option<(u8, u8, u8)> {
     }
 }
 
-pub fn recolor_svg_content(svg: &str, hue_deg: u16, sat_pct: u8) -> String {
+fn map_svg_hex_colors<F>(svg: &str, mut map_rgb: F) -> String
+where
+    F: FnMut(u8, u8, u8) -> Option<(u8, u8, u8)>,
+{
     let bytes = svg.as_bytes();
     let len = bytes.len();
     let mut out = String::with_capacity(len + 64);
     let mut last_copy = 0usize;
     let mut i = 0usize;
-    let new_h = (hue_deg % 360) as f32;
 
     while i < len {
         if bytes[i] != b'#' {
@@ -1091,30 +1093,7 @@ pub fn recolor_svg_content(svg: &str, hue_deg: u16, sat_pct: u8) -> String {
             || !(bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_' || bytes[j] == b'-');
         if after_ok && (hex_len == 6 || hex_len == 3) {
             if let Some((r, g, b)) = parse_hex_color(&svg[i + 1..j]) {
-                let rf = r as f32 / 255.0;
-                let gf = g as f32 / 255.0;
-                let bf = b as f32 / 255.0;
-                let max = rf.max(gf).max(bf);
-                let min = rf.min(gf).min(bf);
-                let l = (max + min) * 0.5;
-                if l > 0.004 && l < 0.996 {
-                    let d = max - min;
-                    let orig_s = if d < 1e-6 {
-                        0.0
-                    } else if l > 0.5 {
-                        d / (2.0 - max - min)
-                    } else {
-                        d / (max + min)
-                    };
-                    let new_s = if sat_pct == 0 {
-                        0.0
-                    } else {
-                        let target_s = (sat_pct as f32 / 100.0).clamp(0.0, 1.0);
-                        let mid_curve = (1.0 - (2.0 * l - 1.0).abs()).clamp(0.0, 1.0).powf(0.65);
-                        let base_chroma = (orig_s * 1.15).max(0.32 * mid_curve);
-                        (base_chroma * (target_s / 0.65)).clamp(0.0, 0.88)
-                    };
-                    let (nr, ng, nb) = hsl_to_rgb_u8(new_h, new_s, l);
+                if let Some((nr, ng, nb)) = map_rgb(r, g, b) {
                     out.push_str(&svg[last_copy..i]);
                     out.push_str(&format!("#{nr:02x}{ng:02x}{nb:02x}"));
                     last_copy = j;
@@ -1130,6 +1109,38 @@ pub fn recolor_svg_content(svg: &str, hue_deg: u16, sat_pct: u8) -> String {
         out.push_str(&svg[last_copy..]);
     }
     out
+}
+
+pub fn recolor_svg_content(svg: &str, hue_deg: u16, sat_pct: u8) -> String {
+    let new_h = (hue_deg % 360) as f32;
+    map_svg_hex_colors(svg, |r, g, b| {
+        let rf = r as f32 / 255.0;
+        let gf = g as f32 / 255.0;
+        let bf = b as f32 / 255.0;
+        let max = rf.max(gf).max(bf);
+        let min = rf.min(gf).min(bf);
+        let l = (max + min) * 0.5;
+        if l <= 0.004 || l >= 0.996 {
+            return None;
+        }
+        let d = max - min;
+        let orig_s = if d < 1e-6 {
+            0.0
+        } else if l > 0.5 {
+            d / (2.0 - max - min)
+        } else {
+            d / (max + min)
+        };
+        let new_s = if sat_pct == 0 {
+            0.0
+        } else {
+            let target_s = (sat_pct as f32 / 100.0).clamp(0.0, 1.0);
+            let mid_curve = (1.0 - (2.0 * l - 1.0).abs()).clamp(0.0, 1.0).powf(0.65);
+            let base_chroma = (orig_s * 1.15).max(0.32 * mid_curve);
+            (base_chroma * (target_s / 0.65)).clamp(0.0, 0.88)
+        };
+        Some(hsl_to_rgb_u8(new_h, new_s, l))
+    })
 }
 
 pub fn build_tinted_svg(source_svg: &str, hue_deg: u16, sat_pct: u8) -> Option<String> {
@@ -1733,8 +1744,9 @@ pub fn apply_mango_window_style(
 }
 
 fn recolor_folder_accent_pixel(r: u8, g: u8, b: u8, hue: u16, sat: u8) -> (u8, u8, u8) {
+    let chroma = r.max(g).max(b) - r.min(g).min(b);
     let (_, l, s) = crate::theme::rgb_to_hls(crate::theme::Rgba::new(r, g, b, 255));
-    if s <= 0.12 {
+    if s <= 0.12 || chroma <= 18 {
         return (r, g, b);
     }
     let out = if sat <= 2 {
@@ -1781,6 +1793,17 @@ fn collect_places_icon_files(dir: &Path, theme_root: &Path, in_places: bool, out
     }
 }
 
+pub fn recolor_folder_svg(raw: &str, hue: u16, sat: u8) -> String {
+    map_svg_hex_colors(raw, |r, g, b| {
+        let (nr, ng, nb) = recolor_folder_accent_pixel(r, g, b, hue, sat);
+        if (nr, ng, nb) == (r, g, b) {
+            None
+        } else {
+            Some((nr, ng, nb))
+        }
+    })
+}
+
 pub fn apply_folder_accent_theme(custom: bool, hue: u16, sat: u8) -> bool {
     let _guard = MANGO_CONF_LOCK.get_or_init(|| Mutex::new(())).lock();
     let theme_name = crate::icons::detect_icon_theme();
@@ -1796,17 +1819,22 @@ pub fn apply_folder_accent_theme(custom: bool, hue: u16, sat: u8) -> bool {
 
     let mut rel_files = Vec::new();
     collect_places_icon_files(&theme_dir, &theme_dir, false, &mut rel_files);
+    for extra_rel in [
+        "apps/scalable/file-manager.svg",
+        "apps/22/system-file-manager.svg",
+        "apps/scalable/nautilus.svg",
+        "apps/scalable/system-file-manager.svg",
+    ] {
+        let p = theme_dir.join(extra_rel);
+        if let Ok(meta) = fs::symlink_metadata(&p) {
+            if meta.is_file() && !meta.file_type().is_symlink() {
+                rel_files.push(PathBuf::from(extra_rel));
+            }
+        }
+    }
     if rel_files.is_empty() {
         return false;
     }
-
-    let accent_rgb = if sat <= 2 {
-        let l = if hue >= 180 { 0.68 } else { 0.34 };
-        crate::theme::hls_to_rgba(0.0, l, 0.0, 255)
-    } else {
-        crate::theme::hls_to_rgba((hue % 360) as f32, 0.50, (sat as f32 / 100.0).clamp(0.15, 0.95), 255)
-    };
-    let accent_hex = format!("#{:02x}{:02x}{:02x}", accent_rgb.r, accent_rgb.g, accent_rgb.b);
 
     let mut touched = 0usize;
     for rel in &rel_files {
@@ -1845,7 +1873,7 @@ pub fn apply_folder_accent_theme(custom: bool, hue: u16, sat: u8) -> bool {
             let Ok(raw) = fs::read_to_string(&orig_path) else {
                 continue;
             };
-            let updated = raw.replace("#89a3c2", &accent_hex).replace("color:#89a3c2", &format!("color:{accent_hex}"));
+            let updated = recolor_folder_svg(&raw, hue, sat);
             if fs::write(&live_path, updated).is_ok() {
                 touched += 1;
             }
@@ -3088,5 +3116,18 @@ mod tests {
         let (mr, mg, mb) = recolor_folder_accent_pixel(12, 110, 214, 360, 0);
         assert_eq!(mr, mg);
         assert_eq!(mg, mb);
+    }
+
+    #[test]
+    fn test_recolor_folder_svg_preserves_body_and_tints_tab() {
+        use super::recolor_folder_svg;
+        let sample = r##"<svg><defs><linearGradient id="v1-tab"><stop offset="0" stop-color="#0056ac"/><stop offset=".5" stop-color="#0073e5"/></linearGradient><linearGradient id="v1-body"><stop offset="0" stop-color="#535863"/><stop offset="1" stop-color="#3a3e46"/></linearGradient></defs><rect fill="url(#v1-tab)"/><rect fill="url(#v1-body)"/><rect fill="#f6f8fb"/></svg>"##;
+        let green = recolor_folder_svg(sample, 152, 70);
+        assert!(green.contains(r##"id="v1-tab""##));
+        assert!(green.contains(r##"url(#v1-tab)"##));
+        assert!(green.contains("#535863"));
+        assert!(green.contains("#3a3e46"));
+        assert!(green.contains("#f6f8fb"));
+        assert!(!green.contains("#0073e5"));
     }
 }

@@ -236,16 +236,20 @@ struct DockDragState {
     reordered: bool,
 }
 
-const WP_ANIM_W: u32 = 1280;
-const WP_ANIM_H: u32 = 854;
+use crate::wp_anim::{render_anim_region, AnimRegionSpec};
 
 struct WallpaperAnimOverlay {
     output: wl_output::WlOutput,
+    connector: String,
+    spec: AnimRegionSpec,
     layer: LayerSurface,
-    viewport: WpViewport,
+    viewport: Option<WpViewport>,
     pool: SlotPool,
-    width: u32,
-    height: u32,
+    pixmap: Option<tiny_skia::Pixmap>,
+    log_w: u32,
+    log_h: u32,
+    buf_w: u32,
+    buf_h: u32,
     configured: bool,
     frame_pending: bool,
     frame_sent_at: Option<Instant>,
@@ -314,8 +318,8 @@ struct AppState {
     dock_drag: Option<DockDragState>,
     dock_unpinned_order: Vec<i64>,
     wallpaper_anims: Vec<WallpaperAnimOverlay>,
-    anim_pixmap: Option<tiny_skia::Pixmap>,
     anim_start: Instant,
+    anim_pause_until: Instant,
     wallpaper_dims: Vec<WallpaperDimOverlay>,
     hot_corners: Vec<HotCornerSurface>,
     last_hot_corner: Instant,
@@ -568,8 +572,10 @@ impl AppState {
             .map(|b| self.build_dock_items(&b.connector))
             .collect();
         for (bar, items) in self.bars.iter_mut().zip(items_per_bar) {
-            bar.dock_items = items;
-            bar.dirty = true;
+            if bar.dock_items != items {
+                bar.dock_items = items;
+                bar.dirty = true;
+            }
         }
     }
 
@@ -1187,11 +1193,51 @@ impl AppState {
         crate::wp_anim::AnimScene::from_wallpaper_path(&wp)
     }
 
-    fn create_wallpaper_anim_for_output(&mut self, output: &wl_output::WlOutput) {
-        let Some(ref vp_mgr) = self.viewporter else {
-            return;
-        };
-        let Ok(pool) = SlotPool::new((WP_ANIM_W * WP_ANIM_H * 4 * 2) as usize, &self.shm_state) else {
+    fn monitor_logical_size(&self, connector: &str, output: &wl_output::WlOutput) -> (u32, u32) {
+        if !connector.is_empty() {
+            if let Some(m) = self.monitors_data.get(connector) {
+                if m.width > 0 && m.height > 0 {
+                    return (m.width as u32, m.height as u32);
+                }
+            }
+        }
+        if let Some(bar) = self.bars.iter().find(|b| b.output.id() == output.id()) {
+            if bar.width > 0 && !bar.connector.is_empty() {
+                if let Some(m) = self.monitors_data.get(&bar.connector) {
+                    if m.width > 0 && m.height > 0 {
+                        return (m.width as u32, m.height as u32);
+                    }
+                }
+            }
+        }
+        (1920, 1280)
+    }
+
+    fn is_monitor_covered_for_anim(&self, connector: &str) -> bool {
+        if self.menu_overlay.is_some() {
+            return true;
+        }
+        let active_tag = self
+            .monitors_data
+            .get(connector)
+            .and_then(|m| m.tags.iter().find(|t| t.is_active).map(|t| t.index));
+        self.clients.iter().any(|c| {
+            c.monitor == connector
+                && !c.is_minimized
+                && active_tag.map_or(true, |at| c.tags.is_empty() || c.tags.contains(&at))
+                && (!c.is_floating || c.is_fullscreen || c.is_maximized)
+        })
+    }
+
+    fn create_wallpaper_anim_for_output(
+        &mut self,
+        output: &wl_output::WlOutput,
+        connector: &str,
+        spec: AnimRegionSpec,
+    ) {
+        let (mon_w, mon_h) = self.monitor_logical_size(connector, output);
+        let (left, top, log_w, log_h, buf_w, buf_h) = spec.buffer_dims(mon_w, mon_h);
+        let Ok(pool) = SlotPool::new((buf_w * buf_h * 4 * 2).max(16_384) as usize, &self.shm_state) else {
             return;
         };
         let qh = self.qh.clone();
@@ -1206,20 +1252,28 @@ impl AppState {
             Some("mango-wallpaper-anim"),
             Some(output),
         );
-        layer.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
-        layer.set_margin(0, 0, 0, 0);
+        layer.set_anchor(Anchor::TOP | Anchor::LEFT);
+        layer.set_margin(top, 0, 0, left);
         layer.set_exclusive_zone(-1);
         layer.set_keyboard_interactivity(KeyboardInteractivity::None);
-        layer.set_size(0, 0);
-        let viewport = vp_mgr.get_viewport(layer.wl_surface(), &qh, ());
+        layer.set_size(log_w, log_h);
+        let viewport = self
+            .viewporter
+            .as_ref()
+            .map(|vp| vp.get_viewport(layer.wl_surface(), &qh, ()));
         layer.commit();
         self.wallpaper_anims.push(WallpaperAnimOverlay {
             output: output.clone(),
+            connector: connector.to_string(),
+            spec,
             layer,
             viewport,
             pool,
-            width: 0,
-            height: 0,
+            pixmap: tiny_skia::Pixmap::new(buf_w, buf_h),
+            log_w,
+            log_h,
+            buf_w,
+            buf_h,
             configured: false,
             frame_pending: false,
             frame_sent_at: None,
@@ -1227,103 +1281,139 @@ impl AppState {
     }
 
     fn sync_wallpaper_anim(&mut self) {
-        let want = self.menu.shell_config.wallpaper_anim_enabled && self.active_anim_scene().is_some();
-        if !want {
-            for wa in self.wallpaper_anims.drain(..) {
-                wa.viewport.destroy();
+        self.recreate_wallpaper_anim(false);
+    }
+
+    fn recreate_wallpaper_anim(&mut self, force_recreate: bool) {
+        let scene = if self.menu.shell_config.wallpaper_anim_enabled {
+            self.active_anim_scene()
+        } else {
+            None
+        };
+        if scene.is_none() || force_recreate {
+            for mut wa in self.wallpaper_anims.drain(..) {
+                if let Some(vp) = wa.viewport.take() {
+                    vp.destroy();
+                }
             }
-            self.anim_pixmap = None;
+            if scene.is_none() {
+                return;
+            }
+        }
+        let Some(scene) = scene else {
             return;
-        }
-        let mut outputs: Vec<wl_output::WlOutput> = Vec::with_capacity(self.bars.len());
+        };
+        let mut outputs: Vec<(wl_output::WlOutput, String)> = Vec::with_capacity(self.bars.len());
         for b in &self.bars {
-            if !outputs.iter().any(|o| o.id() == b.output.id()) {
-                outputs.push(b.output.clone());
+            if !outputs.iter().any(|(o, _)| o.id() == b.output.id()) {
+                outputs.push((b.output.clone(), b.connector.clone()));
             }
         }
-        self.wallpaper_anims
-            .retain(|wa| outputs.iter().any(|o| o.id() == wa.output.id()));
+        let regions = scene.regions();
+        self.wallpaper_anims.retain_mut(|wa| {
+            let keep = outputs.iter().any(|(o, _)| o.id() == wa.output.id())
+                && regions.iter().any(|r| r.kind == wa.spec.kind);
+            if !keep {
+                if let Some(vp) = wa.viewport.take() {
+                    vp.destroy();
+                }
+            }
+            keep
+        });
         let mut added = false;
-        for out in outputs {
-            if !self.wallpaper_anims.iter().any(|wa| wa.output.id() == out.id()) {
-                self.create_wallpaper_anim_for_output(&out);
-                added = true;
+        for (out, conn) in outputs {
+            for &spec in regions {
+                if !self
+                    .wallpaper_anims
+                    .iter()
+                    .any(|wa| wa.output.id() == out.id() && wa.spec.kind == spec.kind)
+                {
+                    self.create_wallpaper_anim_for_output(&out, &conn, spec);
+                    added = true;
+                }
             }
         }
-        if added {
-            // Keep dim overlay above animation overlay in Background z-order
+        if added && !force_recreate {
             self.recreate_wallpaper_dims_only();
         }
     }
 
     fn tick_wallpaper_anim(&mut self) {
-        let Some(scene) = self.active_anim_scene() else {
+        let Some(_scene) = self.active_anim_scene() else {
             return;
         };
         if !self.menu.shell_config.wallpaper_anim_enabled || self.wallpaper_anims.is_empty() {
             return;
         }
-        let any_visible = self.wallpaper_anims.iter().any(|wa| {
-            let fs = self
-                .bars
-                .iter()
-                .any(|b| b.output.id() == wa.output.id() && b.fullscreen_active);
-            wa.configured && wa.width > 0 && wa.height > 0 && !fs
-        });
-        if !any_visible {
+        if Instant::now() < self.anim_pause_until {
             return;
         }
-        if self.anim_pixmap.is_none() {
-            self.anim_pixmap = tiny_skia::Pixmap::new(WP_ANIM_W, WP_ANIM_H);
-        }
-        let Some(ref mut pm) = self.anim_pixmap else {
-            return;
+        let wp_path = if !self.menu.current_wp.is_empty() {
+            self.menu.current_wp.clone()
+        } else {
+            crate::system::get_current_wallpaper()
         };
         let t = self.anim_start.elapsed().as_secs_f32();
-        crate::wp_anim::render_anim_frame(scene, pm, t);
-        let src_bytes = pm.data();
-        let bars_ref = &self.bars;
+        let covered_conns: Vec<String> = self
+            .bars
+            .iter()
+            .filter(|b| self.is_monitor_covered_for_anim(&b.connector))
+            .map(|b| b.connector.clone())
+            .collect();
+
         let qh = &self.qh;
         for wa in &mut self.wallpaper_anims {
-            if !wa.configured || wa.width == 0 || wa.height == 0 {
+            if !wa.configured || wa.buf_w == 0 || wa.buf_h == 0 {
                 continue;
             }
-            if bars_ref
-                .iter()
-                .any(|b| b.output.id() == wa.output.id() && b.fullscreen_active)
-            {
+            if !wa.connector.is_empty() && covered_conns.iter().any(|c| c == &wa.connector) {
+                continue;
+            }
+            if self.menu_overlay.is_some() {
                 continue;
             }
             if wa.frame_pending
                 && wa
                     .frame_sent_at
-                    .map_or(false, |st| st.elapsed() < Duration::from_millis(120))
+                    .map_or(false, |st| st.elapsed() < Duration::from_millis(160))
             {
                 continue;
             }
-            let Ok((buf, dst)) = wa.pool.create_buffer(
-                WP_ANIM_W as i32,
-                WP_ANIM_H as i32,
-                (WP_ANIM_W * 4) as i32,
-                wl_shm::Format::Argb8888,
-            ) else {
-                continue;
-            };
-            for (s, d) in src_bytes.chunks_exact(4).zip(dst.chunks_exact_mut(4)) {
-                d[0] = s[2];
-                d[1] = s[1];
-                d[2] = s[0];
-                d[3] = s[3];
+            if let Some(ref mut pm) = wa.pixmap {
+                render_anim_region(wa.spec.kind, &wp_path, pm, t);
+                let Ok((buf, dst)) = wa.pool.create_buffer(
+                    wa.buf_w as i32,
+                    wa.buf_h as i32,
+                    (wa.buf_w * 4) as i32,
+                    wl_shm::Format::Argb8888,
+                ) else {
+                    continue;
+                };
+                for (s, d) in pm.data().chunks_exact(4).zip(dst.chunks_exact_mut(4)) {
+                    if s[3] == 0 {
+                        d[0] = 0;
+                        d[1] = 0;
+                        d[2] = 0;
+                        d[3] = 0;
+                    } else {
+                        d[0] = s[2];
+                        d[1] = s[1];
+                        d[2] = s[0];
+                        d[3] = s[3];
+                    }
+                }
+                if let Some(ref vp) = wa.viewport {
+                    vp.set_destination(wa.log_w as i32, wa.log_h as i32);
+                }
+                let surf = wa.layer.wl_surface();
+                surf.set_buffer_scale(1);
+                let _ = buf.attach_to(surf);
+                surf.damage_buffer(0, 0, wa.buf_w as i32, wa.buf_h as i32);
+                surf.frame(qh, surf.clone());
+                surf.commit();
+                wa.frame_pending = true;
+                wa.frame_sent_at = Some(Instant::now());
             }
-            wa.viewport.set_destination(wa.width as i32, wa.height as i32);
-            let surf = wa.layer.wl_surface();
-            surf.set_buffer_scale(1);
-            let _ = buf.attach_to(surf);
-            surf.damage_buffer(0, 0, WP_ANIM_W as i32, WP_ANIM_H as i32);
-            surf.frame(qh, surf.clone());
-            surf.commit();
-            wa.frame_pending = true;
-            wa.frame_sent_at = Some(Instant::now());
         }
     }
 
@@ -1346,7 +1436,8 @@ impl AppState {
     }
 
     fn recreate_wallpaper_dims(&mut self) {
-        self.sync_wallpaper_anim();
+        // Recreate anim & dim surfaces so they always sit above any newly spawned swaybg
+        self.recreate_wallpaper_anim(true);
         self.recreate_wallpaper_dims_only();
     }
 
@@ -2707,8 +2798,12 @@ impl OutputHandler for AppState {
 
         self.gamma.add_output(&output, qh);
 
-        if self.menu.shell_config.wallpaper_anim_enabled && self.active_anim_scene().is_some() {
-            self.create_wallpaper_anim_for_output(&output);
+        if self.menu.shell_config.wallpaper_anim_enabled {
+            if let Some(scene) = self.active_anim_scene() {
+                for &spec in scene.regions() {
+                    self.create_wallpaper_anim_for_output(&output, &connector, spec);
+                }
+            }
         }
         self.create_wallpaper_dim_for_output(&output);
 
@@ -2804,6 +2899,17 @@ impl OutputHandler for AppState {
         self.gamma.remove_output(oid);
         self.bars.retain(|b| b.output.id().protocol_id() != oid);
         let mut i = 0;
+        while i < self.wallpaper_anims.len() {
+            if self.wallpaper_anims[i].output.id().protocol_id() == oid {
+                let mut wa = self.wallpaper_anims.remove(i);
+                if let Some(vp) = wa.viewport.take() {
+                    vp.destroy();
+                }
+            } else {
+                i += 1;
+            }
+        }
+        let mut i = 0;
         while i < self.wallpaper_dims.len() {
             if self.wallpaper_dims[i].output.id().protocol_id() == oid {
                 let mut wd = self.wallpaper_dims.remove(i);
@@ -2867,8 +2973,10 @@ impl LayerShellHandler for AppState {
             .iter()
             .position(|wa| wa.layer.wl_surface().id().protocol_id() == sid)
         {
-            let wa = self.wallpaper_anims.remove(pos);
-            wa.viewport.destroy();
+            let mut wa = self.wallpaper_anims.remove(pos);
+            if let Some(vp) = wa.viewport.take() {
+                vp.destroy();
+            }
             return;
         }
         if let Some(pos) = self
@@ -2936,8 +3044,8 @@ impl LayerShellHandler for AppState {
         for i in 0..self.wallpaper_anims.len() {
             if self.wallpaper_anims[i].layer.wl_surface().id().protocol_id() == sid {
                 if configure.new_size.0 > 0 && configure.new_size.1 > 0 {
-                    self.wallpaper_anims[i].width = configure.new_size.0;
-                    self.wallpaper_anims[i].height = configure.new_size.1;
+                    self.wallpaper_anims[i].log_w = configure.new_size.0;
+                    self.wallpaper_anims[i].log_h = configure.new_size.1;
                 }
                 self.wallpaper_anims[i].configured = true;
                 self.tick_wallpaper_anim();
@@ -4535,6 +4643,7 @@ fn start_monitor_watcher(bg_tx: CalloopSender<BgMessage>, stop: Arc<AtomicBool>,
 fn handle_bg_message(msg: BgMessage, state: &mut AppState) {
     match msg {
         BgMessage::MonitorUpdate(mons) => {
+            state.anim_pause_until = Instant::now() + Duration::from_millis(450);
             for m in mons {
                 state.show_desktop_tags.retain(|conn, (_, dt, _, created_at)| {
                     if conn != &m.name || created_at.elapsed() < Duration::from_millis(450) {
@@ -4543,7 +4652,15 @@ fn handle_bg_message(msg: BgMessage, state: &mut AppState) {
                     let on_dt = m.tags.iter().filter(|t| t.is_active).collect::<Vec<_>>();
                     on_dt.len() == 1 && on_dt[0].index == *dt && on_dt[0].client_count == 0
                 });
-                state.monitors_data.insert(m.name.clone(), m);
+                let changed = state.monitors_data.get(&m.name) != Some(&m);
+                if changed {
+                    for b in &mut state.bars {
+                        if b.connector == m.name {
+                            b.dirty = true;
+                        }
+                    }
+                    state.monitors_data.insert(m.name.clone(), m);
+                }
             }
             state.rebuild_all_docks();
             state.sync_fullscreen_triggers();
@@ -4551,6 +4668,7 @@ fn handle_bg_message(msg: BgMessage, state: &mut AppState) {
             state.redraw_dirty_bars();
         }
         BgMessage::ClientsUpdate(clients) => {
+            state.anim_pause_until = Instant::now() + Duration::from_millis(450);
             state.clients = clients;
             state.rebuild_all_docks();
             state.sync_fullscreen_triggers();
@@ -4692,6 +4810,7 @@ fn main() {
     let initial_clients = get_all_clients();
 
     let mut menu_state = MenuState::new();
+    menu_state.current_wp = crate::system::get_current_wallpaper();
     menu_state.apps_cache = load_desktop_apps();
     let night_en = menu_state.shell_config.night_light_enabled;
     let night_tk = menu_state.shell_config.night_light_temp;
@@ -4740,8 +4859,8 @@ fn main() {
         dock_drag: None,
         dock_unpinned_order: Vec::new(),
         wallpaper_anims: Vec::new(),
-        anim_pixmap: None,
         anim_start: Instant::now(),
+        anim_pause_until: Instant::now() - Duration::from_secs(1),
         wallpaper_dims: Vec::new(),
         hot_corners: Vec::new(),
         last_hot_corner: Instant::now() - Duration::from_secs(10),
@@ -4796,18 +4915,28 @@ fn main() {
         }
     });
 
+    if state.menu.shell_config.folder_accent_custom {
+        let theme_name = crate::icons::detect_icon_theme();
+        let fm_bak = crate::system::home_dir()
+            .join(".local/share/icons")
+            .join(format!(".{theme_name}-places-orig/apps/scalable/file-manager.svg"));
+        if !fm_bak.is_file() {
+            state.sync_folder_accent();
+        }
+    }
+
     let _ = loop_handle.insert_source(bg_rx, |event, _, state| {
         if let channel::Event::Msg(msg) = event {
             handle_bg_message(msg, state);
         }
     });
 
-    // 50ms animation tick for lightweight native Lofi wallpaper animations (paused in fullscreen)
-    let _ = loop_handle.insert_source(Timer::from_duration(Duration::from_millis(50)), move |_, _, state| {
+    // ~16fps animation tick for zero-stutter native-4K sub-region wallpaper animations
+    let _ = loop_handle.insert_source(Timer::from_duration(Duration::from_millis(62)), move |_, _, state| {
         if state.menu.shell_config.wallpaper_anim_enabled && state.active_anim_scene().is_some() {
             state.tick_wallpaper_anim();
         }
-        TimeoutAction::ToDuration(Duration::from_millis(50))
+        TimeoutAction::ToDuration(Duration::from_millis(62))
     });
 
     // Periodic 200ms loop tick: fullscreen auto-reveal timeout, clock & scheduled status refreshes

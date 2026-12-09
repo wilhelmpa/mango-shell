@@ -394,26 +394,9 @@ impl Canvas {
         already_premultiplied: bool,
         opacity: f32,
     ) {
-        if src_w == 0 || src_h == 0 || src_rgba.len() < (src_w * src_h * 4) as usize {
+        let need = (src_w * src_h * 4) as usize;
+        if src_w == 0 || src_h == 0 || src_rgba.len() < need {
             return;
-        }
-        let Some(mut src_pm) = Pixmap::new(src_w, src_h) else {
-            return;
-        };
-        let dst = src_pm.data_mut();
-        if already_premultiplied {
-            dst.copy_from_slice(&src_rgba[..(src_w * src_h * 4) as usize]);
-        } else {
-            for (i, ch) in src_rgba[..(src_w * src_h * 4) as usize]
-                .chunks_exact(4)
-                .enumerate()
-            {
-                let a = ch[3] as u32;
-                dst[i * 4] = ((ch[0] as u32 * a + 127) / 255) as u8;
-                dst[i * 4 + 1] = ((ch[1] as u32 * a + 127) / 255) as u8;
-                dst[i * 4 + 2] = ((ch[2] as u32 * a + 127) / 255) as u8;
-                dst[i * 4 + 3] = ch[3];
-            }
         }
         let sc = self.scale as f32;
         let px = dx * sc;
@@ -424,6 +407,24 @@ impl Canvas {
         let mut paint = tiny_skia::PixmapPaint::default();
         paint.quality = tiny_skia::FilterQuality::Bilinear;
         paint.opacity = opacity.clamp(0.0, 1.0);
+        if already_premultiplied {
+            if let Some(src_ref) = tiny_skia::PixmapRef::from_bytes(&src_rgba[..need], src_w, src_h) {
+                self.pixmap
+                    .draw_pixmap(0, 0, src_ref, &paint, transform, None);
+            }
+            return;
+        }
+        let Some(mut src_pm) = Pixmap::new(src_w, src_h) else {
+            return;
+        };
+        let dst = src_pm.data_mut();
+        for (i, ch) in src_rgba[..need].chunks_exact(4).enumerate() {
+            let a = ch[3] as u32;
+            dst[i * 4] = ((ch[0] as u32 * a + 127) / 255) as u8;
+            dst[i * 4 + 1] = ((ch[1] as u32 * a + 127) / 255) as u8;
+            dst[i * 4 + 2] = ((ch[2] as u32 * a + 127) / 255) as u8;
+            dst[i * 4 + 3] = ch[3];
+        }
         self.pixmap
             .draw_pixmap(0, 0, src_pm.as_ref(), &paint, transform, None);
     }
