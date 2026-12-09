@@ -1754,6 +1754,7 @@ impl AppState {
                 &mon_data,
                 &self.menu.shell_config.workspace_names,
                 self.menu.shell_config.workspace_show_numbers,
+                self.menu.shell_config.workspace_show_layout,
                 &bar.dock_items,
                 &self.status,
                 bar.hover_idx,

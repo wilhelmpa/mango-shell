@@ -511,6 +511,7 @@ pub fn render_bar(
     mon: &MonitorState,
     workspace_names: &std::collections::BTreeMap<String, String>,
     workspace_show_numbers: bool,
+    workspace_show_layout: bool,
     dock_items: &[DockItem],
     status: &BarSharedStatus,
     hover_idx: Option<usize>,
@@ -537,6 +538,7 @@ pub fn render_bar(
             mon,
             workspace_names,
             workspace_show_numbers,
+            workspace_show_layout,
             dock_items,
             status,
             hover_idx,
@@ -563,6 +565,7 @@ pub fn render_bar(
         mon,
         workspace_names,
         workspace_show_numbers,
+        workspace_show_layout,
         dock_items,
         status,
         hover_idx,
@@ -591,6 +594,7 @@ fn render_bar_horizontal(
     mon: &MonitorState,
     workspace_names: &std::collections::BTreeMap<String, String>,
     workspace_show_numbers: bool,
+    workspace_show_layout: bool,
     dock_items: &[DockItem],
     status: &BarSharedStatus,
     hover_idx: Option<usize>,
@@ -656,25 +660,18 @@ fn render_bar_horizontal(
     let ws_gap = 2.0f32;
     let ws_y = pill_y + 2.0;
     let n_tags = visible_tags.len();
-    let lay_after_idx = visible_tags
-        .iter()
-        .position(|t| t.is_active)
-        .unwrap_or(n_tags.saturating_sub(1));
-    let has_tag_after_lay = lay_after_idx + 1 < n_tags;
-    let div_w = 5.0f32;
+    let div_w = 7.0f32;
     let lay_slot_w = (text.measure_width(lay_lbl, FONT_SIZE) + 10.0)
         .ceil()
         .max(ws_slot);
-    let gap_count = if has_tag_after_lay {
-        n_tags.saturating_sub(1)
-    } else {
-        n_tags
-    };
     let ws_group_w = 2.0 * ws_pad
         + ws_slots_sum
-        + (gap_count as f32) * ws_gap
-        + lay_slot_w
-        + if has_tag_after_lay { div_w } else { 0.0 };
+        + (n_tags.saturating_sub(1) as f32) * ws_gap
+        + if workspace_show_layout {
+            div_w + lay_slot_w
+        } else {
+            0.0
+        };
 
     let right_specs = build_status_pills(status, theme, text, square_w, pad_x, icon_pill_w, None);
     let right_total_w = right_specs.iter().map(|s| s.size_hint).sum::<f32>()
@@ -776,40 +773,40 @@ fn render_bar_horizontal(
         });
         cur_x += entry_w;
 
-        if i == lay_after_idx {
-            cur_x += ws_gap;
-            let lay_x = cur_x;
-            let lay_hit_idx = hits.len();
-            let lay_hovered = hover_idx == Some(lay_hit_idx);
-            if lay_hovered {
-                canvas.fill_rounded_rect(lay_x, ws_y, lay_slot_w, ws_slot, slot_r, theme.elevated);
-            }
-            let lay_fg = theme.fg_main;
-            canvas.draw_text_center(
-                text,
-                lay_lbl,
-                lay_x + lay_slot_w * 0.5,
-                cy,
-                FONT_SIZE,
-                lay_fg,
-                None,
-            );
-            hits.push(HitRect {
-                x: lay_x,
-                y: pill_y,
-                w: lay_slot_w,
-                h: pill_h,
-                action: PillAction::Layout,
-            });
-            cur_x += lay_slot_w;
-
-            if i + 1 < n_tags {
-                canvas.fill_rounded_rect(cur_x + 2.0, cy - 6.0, 1.0, 12.0, 0.5, theme.border);
-                cur_x += div_w;
-            }
-        } else if i + 1 < n_tags {
+        if i + 1 < n_tags {
             cur_x += ws_gap;
         }
+    }
+    if workspace_show_layout {
+        canvas.fill_rounded_rect(cur_x + 3.0, cy - 6.0, 1.0, 12.0, 0.5, theme.border);
+        cur_x += div_w;
+        let lay_x = cur_x;
+        let lay_hit_idx = hits.len();
+        let lay_hovered = hover_idx == Some(lay_hit_idx);
+        if lay_hovered {
+            canvas.fill_rounded_rect(lay_x, ws_y, lay_slot_w, ws_slot, slot_r, theme.elevated);
+        }
+        let lay_fg = if lay_hovered {
+            theme.fg_main
+        } else {
+            theme.fg_muted
+        };
+        canvas.draw_text_center(
+            text,
+            lay_lbl,
+            lay_x + lay_slot_w * 0.5,
+            cy,
+            FONT_SIZE,
+            lay_fg,
+            None,
+        );
+        hits.push(HitRect {
+            x: lay_x,
+            y: pill_y,
+            w: lay_slot_w,
+            h: pill_h,
+            action: PillAction::Layout,
+        });
     }
     lx += ws_group_w + gap;
 
@@ -1076,6 +1073,7 @@ fn render_bar_vertical(
     mon: &MonitorState,
     _workspace_names: &std::collections::BTreeMap<String, String>,
     _workspace_show_numbers: bool,
+    workspace_show_layout: bool,
     dock_items: &[DockItem],
     status: &BarSharedStatus,
     hover_idx: Option<usize>,
@@ -1117,23 +1115,16 @@ fn render_bar_vertical(
     let ws_gap = 2.0f32;
     let ws_x = pill_x + 2.0;
     let n_tags = visible_tags.len();
-    let lay_after_idx = visible_tags
-        .iter()
-        .position(|t| t.is_active)
-        .unwrap_or(n_tags.saturating_sub(1));
-    let has_tag_after_lay = lay_after_idx + 1 < n_tags;
-    let div_h = 5.0f32;
+    let div_h = 7.0f32;
     let lay_slot_h = ws_slot;
-    let gap_count = if has_tag_after_lay {
-        n_tags.saturating_sub(1)
-    } else {
-        n_tags
-    };
     let ws_group_h = 2.0 * ws_pad
         + (n_tags as f32) * ws_slot
-        + (gap_count as f32) * ws_gap
-        + lay_slot_h
-        + if has_tag_after_lay { div_h } else { 0.0 };
+        + (n_tags.saturating_sub(1) as f32) * ws_gap
+        + if workspace_show_layout {
+            div_h + lay_slot_h
+        } else {
+            0.0
+        };
 
     let tall_h = (pill_w + 10.0).max(36.0);
     let bot_specs = build_status_pills(status, theme, text, pill_w, pad, pill_w, Some(tall_h));
@@ -1233,32 +1224,32 @@ fn render_bar_vertical(
         });
         cur_y += ws_slot;
 
-        if i == lay_after_idx {
-            cur_y += ws_gap;
-            let lay_y = cur_y;
-            let lay_hit_idx = hits.len();
-            let lay_hovered = hover_idx == Some(lay_hit_idx);
-            if lay_hovered {
-                canvas.fill_rounded_rect(ws_x, lay_y, ws_slot, lay_slot_h, slot_r, theme.elevated);
-            }
-            let lay_fg = theme.fg_main;
-            canvas.draw_text_center(text, lay_lbl, cx, lay_y + lay_slot_h * 0.5, FONT_SIZE, lay_fg, None);
-            hits.push(HitRect {
-                x: pill_x,
-                y: lay_y,
-                w: pill_w,
-                h: lay_slot_h,
-                action: PillAction::Layout,
-            });
-            cur_y += lay_slot_h;
-
-            if i + 1 < n_tags {
-                canvas.fill_rounded_rect(cx - 6.0, cur_y + 2.0, 12.0, 1.0, 0.5, theme.border);
-                cur_y += div_h;
-            }
-        } else if i + 1 < n_tags {
+        if i + 1 < n_tags {
             cur_y += ws_gap;
         }
+    }
+    if workspace_show_layout {
+        canvas.fill_rounded_rect(cx - 6.0, cur_y + 3.0, 12.0, 1.0, 0.5, theme.border);
+        cur_y += div_h;
+        let lay_y = cur_y;
+        let lay_hit_idx = hits.len();
+        let lay_hovered = hover_idx == Some(lay_hit_idx);
+        if lay_hovered {
+            canvas.fill_rounded_rect(ws_x, lay_y, ws_slot, lay_slot_h, slot_r, theme.elevated);
+        }
+        let lay_fg = if lay_hovered {
+            theme.fg_main
+        } else {
+            theme.fg_muted
+        };
+        canvas.draw_text_center(text, lay_lbl, cx, lay_y + lay_slot_h * 0.5, FONT_SIZE, lay_fg, None);
+        hits.push(HitRect {
+            x: pill_x,
+            y: lay_y,
+            w: pill_w,
+            h: lay_slot_h,
+            action: PillAction::Layout,
+        });
     }
     ly += ws_group_h + gap;
 
