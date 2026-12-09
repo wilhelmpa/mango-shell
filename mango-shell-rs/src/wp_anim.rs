@@ -590,23 +590,36 @@ fn render_cabin_fire(pixmap: &mut Pixmap, wp_path: &str, t: f32) {
                 let data = pixmap.data_mut();
                 for py in 0..h_u {
                     let ny = spec.ny + (py as f32 / h) * spec.nh;
+                    if ny < 0.574 || ny > 0.754 {
+                        continue;
+                    }
                     let h_fac = ((0.735 - ny) / 0.155).clamp(0.0, 1.0);
+                    let f_amp_x = 0.35 + 0.65 * h_fac;
+                    let f_amp_y = 0.25 + 0.75 * h_fac;
+                    let wy1 = (ny * 46.0 - t * 6.8).sin() * 5.2;
+                    let wy2 = (ny * 24.0 - t * 4.5).cos() * 2.5;
+                    let ny88 = ny * 88.0 - t * 11.5;
+                    let ny52 = ny * 52.0 - t * 8.4;
+                    let ny40 = ny * 40.0;
                     let sy_base = (py as f32 / h) * (fp.h as f32);
+                    let by = (sy_base as u32).min(fp.h - 1);
+                    let row_fp = (by * fp.w) as usize;
+                    let row_dst = (py * w_u * 4) as usize;
                     for px in 0..w_u {
-                        let nx = spec.nx + (px as f32 / w) * spec.nw;
                         let sx_base = (px as f32 / w) * (fp.w as f32);
-
                         let bx = (sx_base as u32).min(fp.w - 1);
-                        let by = (sy_base as u32).min(fp.h - 1);
-                        let base_w = fp.flame_w[(by * fp.w + bx) as usize];
+                        let base_w = fp.flame_w[row_fp + bx as usize];
+                        if base_w < 0.002 {
+                            continue;
+                        }
 
-                        let dx = ((ny * 46.0 - t * 6.8).sin() * 5.2
-                            + (ny * 88.0 - t * 11.5 + nx * 120.0).cos() * 2.4)
-                            * (0.35 + 0.65 * h_fac);
+                        let nx = spec.nx + (px as f32 / w) * spec.nw;
+                        let dx = (wy1 + (ny88 + nx * 120.0).cos() * 2.4) * f_amp_x;
                         let dy = (2.5 * h_fac
+                            + wy2
                             + (nx * 140.0 + t * 5.6).sin() * 5.0
-                            + (ny * 52.0 - t * 8.4).cos() * 3.8)
-                            * (0.25 + 0.75 * h_fac);
+                            + ny52.cos() * 2.0)
+                            * f_amp_y;
 
                         let sx = sx_base + dx;
                         let sy = (sy_base + dy.abs() * 0.55 + dy * 0.45).clamp(0.0, (fp.h - 1) as f32);
@@ -617,13 +630,13 @@ fn render_cabin_fire(pixmap: &mut Pixmap, wp_path: &str, t: f32) {
                             continue;
                         }
                         let shimmer =
-                            0.90 + 0.16 * (t * 9.5 + nx * 90.0 - ny * 40.0).sin() + 0.08 * (pulse - 0.5);
+                            0.90 + 0.16 * (t * 9.5 + nx * 90.0 - ny40).sin() + 0.08 * (pulse - 0.5);
                         let rr = (sr * shimmer).clamp(0.0, 255.0);
                         let gg = (sg * (shimmer * 0.98)).clamp(0.0, 255.0);
                         let bb = (sb * (shimmer * 0.92)).clamp(0.0, 255.0);
                         let a = (local_w * 245.0).round().clamp(0.0, 255.0) as u8;
                         let af = a as f32 / 255.0;
-                        let di = ((py * w_u + px) * 4) as usize;
+                        let di = row_dst + (px * 4) as usize;
                         data[di] = (rr * af).round() as u8;
                         data[di + 1] = (gg * af).round() as u8;
                         data[di + 2] = (bb * af).round() as u8;
@@ -753,8 +766,28 @@ fn render_cabin_mug(pixmap: &mut Pixmap, wp_path: &str, t: f32) {
             0.0
         };
 
+        let mut min_x = w;
+        let mut max_x = 0.0f32;
+        for &(cx, sigma, peak_a) in &ribbons {
+            if peak_a > 0.001 {
+                let rad = sigma * 3.0;
+                min_x = min_x.min(cx - rad);
+                max_x = max_x.max(cx + rad);
+            }
+        }
+        if a_h > 0.001 {
+            let rad_h = sigma_h * 3.0;
+            min_x = min_x.min(cx_h - rad_h);
+            max_x = max_x.max(cx_h + rad_h);
+        }
+        if max_x <= min_x {
+            continue;
+        }
+        let x_min = (min_x.floor().max(0.0) as u32).min(w_u);
+        let x_max = (max_x.ceil().max(0.0) as u32).min(w_u);
+
         let dst_row = (py * w_u * 4) as usize;
-        for px in 0..w_u {
+        for px in x_min..x_max {
             let pxf = px as f32;
             let mut density = 0.0f32;
             for &(cx, sigma, peak_a) in &ribbons {
@@ -764,14 +797,16 @@ fn render_cabin_mug(pixmap: &mut Pixmap, wp_path: &str, t: f32) {
                 let dx = (pxf - cx).abs();
                 if dx < sigma * 3.0 {
                     let d = dx / sigma;
-                    density += peak_a * (-0.5 * d * d).exp();
+                    let q = 1.0 - (d * d) * (1.0 / 9.0);
+                    density += peak_a * q * q * q;
                 }
             }
             if a_h > 0.001 {
                 let dxh = (pxf - cx_h).abs();
                 if dxh < sigma_h * 3.0 {
                     let dh = dxh / sigma_h;
-                    density += a_h * (-0.5 * dh * dh).exp();
+                    let qh = 1.0 - (dh * dh) * (1.0 / 9.0);
+                    density += a_h * qh * qh * qh;
                 }
             }
             let sa = density.min(0.42);
@@ -808,26 +843,10 @@ fn render_cabin_back_window(pixmap: &mut Pixmap, t: f32) {
             pixmap,
             rx * w,
             ry * h,
-            0.09 * w,
+            (0.07 * w).min(110.0),
             &[(0.0, (255, 154, 52, refl_a)), (1.0, (255, 120, 32, 0))],
             Some(win_clip),
         );
-
-        // Drifting pine forest mist (2 compact glazes for fast 4K shading)
-        for m in 0..2 {
-            let mf = m as f32;
-            let prog = (t * 0.025 + mf * 0.45) % 1.0;
-            let mx = (-0.10 + prog * 1.25) * w;
-            let my = (0.58 + mf * 0.14) * h;
-            fill_radial_glow(
-                pixmap,
-                mx,
-                my,
-                0.16 * w,
-                &[(0.0, (152, 178, 206, 16)), (1.0, (152, 178, 206, 0))],
-                Some(win_clip),
-            );
-        }
 
         let stars: Vec<(f32, f32, f32)> = [
             (0.285, 0.292, 0.2),
@@ -860,18 +879,6 @@ fn render_cabin_side_window(pixmap: &mut Pixmap, t: f32) {
     let to_loc = |nx: f32, ny: f32| -> (f32, f32) { ((nx - spec.nx) / spec.nw, (ny - spec.ny) / spec.nh) };
 
     with_cached_mask(AnimRegionKind::CabinSideWindow, w_u, h_u, |win_clip| {
-        let prog = (t * 0.028) % 1.0;
-        let mx = (-0.15 + prog * 1.3) * w;
-        let my = 0.62 * h;
-        fill_radial_glow(
-            pixmap,
-            mx,
-            my,
-            0.28 * w,
-            &[(0.0, (152, 178, 206, 15)), (1.0, (152, 178, 206, 0))],
-            Some(win_clip),
-        );
-
         let stars: Vec<(f32, f32, f32)> = [(0.840, 0.238, 2.1), (0.955, 0.145, 4.4)]
             .iter()
             .map(|&(nx, ny, p)| {

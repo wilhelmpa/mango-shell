@@ -25,6 +25,10 @@ pub fn home_dir() -> PathBuf {
     PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".to_string()))
 }
 
+pub fn config_dir() -> PathBuf {
+    home_dir().join(".config/mango")
+}
+
 pub fn spawn_detached(prog: &str, args: &[&str]) {
     let mut cmd = Command::new(prog);
     cmd.args(args)
@@ -82,6 +86,8 @@ pub fn mmsg_dispatch_sync(args: &[&str]) {
 #[derive(Clone, Debug, Deserialize)]
 pub struct ClientInfo {
     pub id: i64,
+    #[serde(default)]
+    pub pid: i32,
     #[serde(default)]
     pub title: String,
     #[serde(default)]
@@ -145,6 +151,8 @@ pub struct TagState {
     #[serde(default)]
     #[allow(dead_code)]
     pub is_urgent: bool,
+    #[serde(default)]
+    pub layout: String,
     #[serde(default)]
     pub client_count: i32,
 }
@@ -1500,6 +1508,10 @@ pub struct ShellConfig {
     pub fg_muted_sat: u8,
     #[serde(default = "default_fg_muted_light")]
     pub fg_muted_light: u8,
+    #[serde(default)]
+    pub workspace_names: BTreeMap<String, String>,
+    #[serde(default)]
+    pub auto_restore_session: bool,
 }
 
 impl Default for ShellConfig {
@@ -1553,6 +1565,8 @@ impl Default for ShellConfig {
             fg_muted_hue: 0,
             fg_muted_sat: 0,
             fg_muted_light: 74,
+            workspace_names: BTreeMap::new(),
+            auto_restore_session: false,
         }
     }
 }
@@ -1566,7 +1580,44 @@ impl ShellConfig {
         def.night_light_enabled = self.night_light_enabled;
         def.night_light_temp = self.night_light_temp;
         def.calendar_ics_urls = std::mem::take(&mut self.calendar_ics_urls);
+        def.workspace_names = std::mem::take(&mut self.workspace_names);
+        def.auto_restore_session = self.auto_restore_session;
         *self = def;
+    }
+
+    pub fn workspace_name(&self, connector: &str, tag: i32) -> Option<&str> {
+        if !connector.is_empty() {
+            let key = format!("{connector}:{tag}");
+            if let Some(val) = self.workspace_names.get(&key) {
+                let tr = val.trim();
+                if !tr.is_empty() {
+                    return Some(tr);
+                }
+            }
+        }
+        let fallback = tag.to_string();
+        if let Some(val) = self.workspace_names.get(&fallback) {
+            let tr = val.trim();
+            if !tr.is_empty() {
+                return Some(tr);
+            }
+        }
+        None
+    }
+
+    pub fn set_workspace_name(&mut self, connector: &str, tag: i32, name: &str) {
+        let key = if connector.is_empty() {
+            tag.to_string()
+        } else {
+            format!("{connector}:{tag}")
+        };
+        let clean: String = name.trim().chars().take(16).collect();
+        let clean = clean.trim().to_string();
+        if clean.is_empty() {
+            self.workspace_names.remove(&key);
+        } else {
+            self.workspace_names.insert(key, clean);
+        }
     }
 
     pub fn pinned_for_monitor(&self, connector: &str) -> &[String] {
@@ -3129,5 +3180,26 @@ mod tests {
         assert!(green.contains("#3a3e46"));
         assert!(green.contains("#f6f8fb"));
         assert!(!green.contains("#0073e5"));
+    }
+
+    #[test]
+    fn test_workspace_names_config_roundtrip() {
+        use super::ShellConfig;
+        let mut cfg = ShellConfig::default();
+        cfg.set_workspace_name("DP-3", 1, "  Work & Code  ");
+        cfg.set_workspace_name("DP-3", 2, "VeryLongWorkspaceName12345");
+        assert_eq!(cfg.workspace_name("DP-3", 1), Some("Work & Code"));
+        assert_eq!(
+            cfg.workspace_name("DP-3", 2).map(|s| s.chars().count()),
+            Some(16)
+        );
+        cfg.set_workspace_name("DP-3", 1, "   ");
+        assert_eq!(cfg.workspace_name("DP-3", 1), None);
+
+        cfg.auto_restore_session = true;
+        let json = serde_json::to_string(&cfg).expect("serialize ShellConfig");
+        let parsed: ShellConfig = serde_json::from_str(&json).expect("deserialize ShellConfig");
+        assert!(parsed.auto_restore_session);
+        assert_eq!(parsed.workspace_name("DP-3", 2), cfg.workspace_name("DP-3", 2));
     }
 }

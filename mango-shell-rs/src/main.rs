@@ -5,6 +5,7 @@ mod gamma;
 mod icons;
 mod menu;
 mod render;
+mod session;
 mod system;
 mod theme;
 mod tracker;
@@ -319,6 +320,7 @@ struct AppState {
     dock_drag: Option<DockDragState>,
     dock_unpinned_order: Vec<i64>,
     wallpaper_anims: Vec<WallpaperAnimOverlay>,
+    anim_bgra_cache: Vec<(crate::wp_anim::AnimRegionKind, u32, u32, Vec<u8>)>,
     anim_start: Instant,
     anim_pause_until: Instant,
     wallpaper_dims: Vec<WallpaperDimOverlay>,
@@ -1314,6 +1316,7 @@ impl AppState {
                     vp.destroy();
                 }
             }
+            self.anim_bgra_cache.clear();
             if scene.is_none() {
                 return;
             }
@@ -1379,7 +1382,7 @@ impl AppState {
             .map(|b| b.connector.clone())
             .collect();
 
-        let mut frame_cache: Vec<(crate::wp_anim::AnimRegionKind, u32, u32, Vec<u8>)> = Vec::new();
+        let mut rendered_this_tick: Vec<usize> = Vec::new();
         let qh = &self.qh;
         for wa in &mut self.wallpaper_anims {
             if !wa.configured || wa.buf_w == 0 || wa.buf_h == 0 {
@@ -1396,15 +1399,26 @@ impl AppState {
                 continue;
             }
             let key = (wa.spec.kind, wa.buf_w, wa.buf_h);
-            let cached_idx = frame_cache
+            let slot_idx = if let Some(pos) = self
+                .anim_bgra_cache
                 .iter()
-                .position(|(k, w, h, _)| *k == key.0 && *w == key.1 && *h == key.2);
-            let idx = if let Some(i) = cached_idx {
-                i
-            } else if let Some(ref mut pm) = wa.pixmap {
+                .position(|(k, w, h, _)| *k == key.0 && *w == key.1 && *h == key.2)
+            {
+                pos
+            } else {
+                self.anim_bgra_cache.push((key.0, key.1, key.2, Vec::new()));
+                self.anim_bgra_cache.len() - 1
+            };
+            if !rendered_this_tick.contains(&slot_idx) {
+                let Some(ref mut pm) = wa.pixmap else {
+                    continue;
+                };
                 render_anim_region(wa.spec.kind, &wp_path, pm, t);
                 let px_bytes = pm.data();
-                let mut bgra = vec![0u8; px_bytes.len()];
+                let bgra = &mut self.anim_bgra_cache[slot_idx].3;
+                if bgra.len() != px_bytes.len() {
+                    bgra.resize(px_bytes.len(), 0);
+                }
                 for (s, d) in px_bytes.chunks_exact(4).zip(bgra.chunks_exact_mut(4)) {
                     let src = u32::from_le_bytes([s[0], s[1], s[2], s[3]]);
                     let dst_w = (src & 0xFF00_FF00)
@@ -1412,11 +1426,8 @@ impl AppState {
                         | ((src & 0x0000_00FF) << 16);
                     d.copy_from_slice(&dst_w.to_le_bytes());
                 }
-                frame_cache.push((key.0, key.1, key.2, bgra));
-                frame_cache.len() - 1
-            } else {
-                continue;
-            };
+                rendered_this_tick.push(slot_idx);
+            }
             let Ok((buf, dst)) = wa.pool.create_buffer(
                 wa.buf_w as i32,
                 wa.buf_h as i32,
@@ -1425,7 +1436,7 @@ impl AppState {
             ) else {
                 continue;
             };
-            let src_bytes = &frame_cache[idx].3;
+            let src_bytes = &self.anim_bgra_cache[slot_idx].3;
             if dst.len() < src_bytes.len() {
                 continue;
             }
@@ -1575,6 +1586,7 @@ impl AppState {
                 &mut self.text,
                 &mut self.menu.icon_resolver,
                 &mon_data,
+                &self.menu.shell_config.workspace_names,
                 &bar.dock_items,
                 &self.status,
                 bar.hover_idx,
@@ -2635,6 +2647,45 @@ impl AppState {
             }
             "media" if parts.len() >= 2 => {
                 self.trigger_media_action(parts[1]);
+            }
+            "session" if parts.len() >= 2 => match parts[1] {
+                "save" => {
+                    if let Ok(sess) = crate::session::save_current_session() {
+                        self.menu.saved_session_summary =
+                            Some(crate::session::session_summary(&sess));
+                        self.menu.session_feedback = Some("Setup gespeichert!".into());
+                        if self.menu_overlay.is_some() {
+                            self.redraw_menu();
+                        }
+                    }
+                }
+                "restore" => {
+                    crate::session::restore_saved_session_async();
+                }
+                _ => {}
+            },
+            "ws-name" if parts.len() >= 3 => {
+                let conn = parts[1];
+                if let Ok(tag) = parts[2].parse::<i32>() {
+                    let name = if parts.len() >= 4 {
+                        parts[3..].join(" ")
+                    } else {
+                        String::new()
+                    };
+                    self.menu.shell_config.set_workspace_name(conn, tag, &name);
+                    crate::system::save_shell_config(&self.menu.shell_config);
+                    self.mark_all_bars_dirty();
+                    self.redraw_dirty_bars();
+                    if self.menu.kind == Some(MenuKind::Layout) {
+                        self.menu.ws_name_input = self
+                            .menu
+                            .shell_config
+                            .workspace_name(conn, self.menu.ws_edit_tag)
+                            .unwrap_or("")
+                            .to_string();
+                        self.redraw_menu();
+                    }
+                }
             }
             "toggle" | "open" if parts.len() >= 2 => {
                 let Some(kind) = MenuKind::from_str(parts[1]) else {
@@ -4027,10 +4078,31 @@ impl PointerHandler for AppState {
                                             }
                                             other if left || right => {
                                                 if let Some(kind_str) = handle_bar_click(&conn, &other, right) {
-                                                    if let Some(k) = MenuKind::from_str(&kind_str) {
+                                                    if let Some(tag_str) = kind_str.strip_prefix("workspace:") {
+                                                        let tag = tag_str.parse::<i32>().unwrap_or(1).clamp(1, 9);
+                                                        if self.menu.kind == Some(MenuKind::Layout)
+                                                            && self.menu.layout_tab == crate::menu::LayoutTab::Workspaces
+                                                            && self.menu.ws_edit_tag == tag
+                                                            && self.menu.target_connector == conn
+                                                        {
+                                                            self.close_menu();
+                                                        } else {
+                                                            self.menu.layout_tab = crate::menu::LayoutTab::Workspaces;
+                                                            self.menu.ws_edit_tag = tag;
+                                                            self.menu.target_connector = conn.clone();
+                                                            self.open_menu(MenuKind::Layout, Some(conn.as_str()));
+                                                        }
+                                                    } else if let Some(k) = MenuKind::from_str(&kind_str) {
                                                         if self.menu.kind == Some(k) {
                                                             self.close_menu();
                                                         } else {
+                                                            if k == MenuKind::Layout {
+                                                                self.menu.layout_tab = crate::menu::LayoutTab::Layouts;
+                                                                if let Some(at) = self.monitors_data.get(&conn).and_then(|m| m.tags.iter().find(|t| t.is_active).map(|t| t.index)) {
+                                                                    self.menu.ws_edit_tag = at;
+                                                                }
+                                                            }
+                                                            self.menu.target_connector = conn.clone();
                                                             self.open_menu(k, Some(conn.as_str()));
                                                         }
                                                     }
@@ -4915,6 +4987,7 @@ fn main() {
         dock_drag: None,
         dock_unpinned_order: Vec::new(),
         wallpaper_anims: Vec::new(),
+        anim_bgra_cache: Vec::new(),
         anim_start: Instant::now(),
         anim_pause_until: Instant::now() - Duration::from_secs(1),
         wallpaper_dims: Vec::new(),
@@ -4981,6 +5054,16 @@ fn main() {
         }
     }
 
+    if state.menu.shell_config.auto_restore_session
+        && !std::env::args().any(|a| a == "--no-restore")
+        && crate::session::load_saved_session().is_some()
+    {
+        thread::spawn(|| {
+            thread::sleep(Duration::from_millis(2500));
+            crate::session::restore_saved_session_async();
+        });
+    }
+
     let _ = loop_handle.insert_source(bg_rx, |event, _, state| {
         if let channel::Event::Msg(msg) = event {
             handle_bg_message(msg, state);
@@ -5041,17 +5124,17 @@ fn main() {
                 state.redraw_dirty_bars();
             }
         }
-        if tick_count % 10 == 0 {
+        if tick_count % 25 == 0 {
             state.request_status_refresh("audio");
             state.request_status_refresh("media");
             let dnd_tx = state.bg_tx.clone();
             thread::spawn(move || {
                 let _ = dnd_tx.send(BgMessage::DndStatus(is_dnd_enabled()));
             });
-            if state.menu.kind == Some(MenuKind::Fan) && !state.menu.fan_busy {
-                state.menu.fan_state = read_fan_state();
-                state.redraw_menu();
-            }
+        }
+        if tick_count % 10 == 0 && state.menu.kind == Some(MenuKind::Fan) && !state.menu.fan_busy {
+            state.menu.fan_state = read_fan_state();
+            state.redraw_menu();
         }
         if tick_count % 20 == 0 {
             state.request_status_refresh("fan");

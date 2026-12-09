@@ -33,6 +33,12 @@ pub enum MenuAnchor {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LayoutTab {
+    Layouts,
+    Workspaces,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WallpaperTab {
     Wallpapers,
     Colors,
@@ -91,7 +97,7 @@ impl MenuKind {
     pub fn width(self) -> u32 {
         match self {
             Self::Apps => 368,
-            Self::Layout => 284,
+            Self::Layout => 300,
             Self::Fan => 296,
             Self::Audio => 364,
             Self::PowerProfile => 272,
@@ -120,6 +126,13 @@ pub enum MenuHitAction {
     CloseClient(i64),
     ToggleDockWorkspaceIsolation,
     SelectLayout(String),
+    SwitchLayoutTab(LayoutTab),
+    SelectWsEditTag(i32),
+    SaveWsName,
+    ClearWsName,
+    SaveSession,
+    RestoreSession,
+    ToggleAutoRestoreSession,
     PowerAction(PowerOp),
     SetPowerProfile(String),
     ToggleMute,
@@ -270,6 +283,11 @@ pub struct MenuState {
     pub file_hits: Vec<FileHit>,
     pub icon_resolver: IconResolver,
     pub layouts: Vec<LayoutOption>,
+    pub layout_tab: LayoutTab,
+    pub ws_edit_tag: i32,
+    pub ws_name_input: String,
+    pub saved_session_summary: Option<String>,
+    pub session_feedback: Option<String>,
     pub wallpapers: Vec<WallpaperItem>,
     pub current_wp: String,
     pub wp_dir_label: String,
@@ -380,6 +398,12 @@ impl MenuState {
             file_hits: Vec::new(),
             icon_resolver: IconResolver::new(),
             layouts: Vec::new(),
+            layout_tab: LayoutTab::Layouts,
+            ws_edit_tag: 1,
+            ws_name_input: String::new(),
+            saved_session_summary: crate::session::load_saved_session()
+                .map(|s| crate::session::session_summary(&s)),
+            session_feedback: None,
             wallpapers: list_wallpapers(),
             current_wp: get_current_wallpaper(),
             wp_dir_label,
@@ -489,6 +513,18 @@ impl MenuState {
             MenuKind::Layout => {
                 self.layouts = list_mango_layouts();
                 self.selected_idx = self.layouts.iter().position(|l| l.active).unwrap_or(0);
+                self.session_feedback = None;
+                self.saved_session_summary = crate::session::load_saved_session()
+                    .map(|s| crate::session::session_summary(&s));
+                if self.ws_edit_tag < 1 || self.ws_edit_tag > 9 {
+                    self.ws_edit_tag = 1;
+                }
+                let mon = self.active_layout_connector();
+                self.ws_name_input = self
+                    .shell_config
+                    .workspace_name(&mon, self.ws_edit_tag)
+                    .unwrap_or("")
+                    .to_string();
             }
             MenuKind::Power | MenuKind::DockContext | MenuKind::Display | MenuKind::DesktopContext => {}
             MenuKind::Calendar => {
@@ -775,7 +811,13 @@ impl MenuState {
                 let calc = usize::from(eval_math_expr(&self.query).is_some());
                 calc + self.filtered_apps().len() + self.file_hits.len()
             }
-            Some(MenuKind::Layout) => self.layouts.len(),
+            Some(MenuKind::Layout) => {
+                if self.layout_tab == LayoutTab::Layouts {
+                    self.layouts.len()
+                } else {
+                    0
+                }
+            }
             Some(MenuKind::Wallpaper) => self.filtered_wallpapers().len(),
             Some(MenuKind::Minimized) => {
                 if self.minimized.is_empty() {
@@ -1154,6 +1196,17 @@ impl MenuState {
         Some(canvas)
     }
 
+    fn active_layout_connector(&self) -> String {
+        if !self.target_connector.is_empty() {
+            return self.target_connector.clone();
+        }
+        crate::system::get_all_monitors()
+            .into_iter()
+            .find(|m| m.active)
+            .map(|m| m.name)
+            .unwrap_or_else(|| "DP-3".to_string())
+    }
+
     fn render_layout(
         &mut self,
         w: f32,
@@ -1161,58 +1214,418 @@ impl MenuState {
         theme: &Theme,
         text: &mut TextEngine,
     ) -> Option<Canvas> {
-        let pad_x = 10.0f32;
+        let pad_x = 12.0f32;
         let pad_y = 10.0f32;
-        let row_h = 31.0f32;
-        let row_gap = 2.0f32;
-        let step = row_h + row_gap;
-        let content_h = if self.layouts.is_empty() {
-            32.0
-        } else {
-            (self.layouts.len() as f32) * step - row_gap
-        };
-        let view_top = pad_y;
-        let view_h = content_h.min(12.0 * step - row_gap).max(32.0);
-        let total_h = (view_top + view_h + pad_y).ceil() as u32;
+        let inner_w = w - 2.0 * pad_x;
+        let tab_h = 30.0f32;
+        let tab_y = pad_y;
+        let body_y = tab_y + tab_h + 10.0;
 
+        let total_h = match self.layout_tab {
+            LayoutTab::Layouts => {
+                let row_h = 31.0f32;
+                let row_gap = 2.0f32;
+                let step = row_h + row_gap;
+                let content_h = if self.layouts.is_empty() {
+                    32.0
+                } else {
+                    (self.layouts.len() as f32) * step - row_gap
+                };
+                let view_h = content_h.min(11.0 * step - row_gap).max(32.0);
+                self.scroll_view_top = body_y;
+                self.scroll_view_h = view_h;
+                self.max_scroll = (content_h - view_h).max(0.0);
+                self.scroll_y = self.scroll_y.clamp(0.0, self.max_scroll);
+                (body_y + view_h + pad_y).ceil() as u32
+            }
+            LayoutTab::Workspaces => {
+                self.scroll_view_top = 0.0;
+                self.scroll_view_h = 0.0;
+                self.max_scroll = 0.0;
+                self.scroll_y = 0.0;
+                let extra = if self.session_feedback.is_some() { 18.0 } else { 0.0 };
+                (body_y + 266.0 + extra + pad_y).ceil() as u32
+            }
+        };
         self.card_height = total_h;
-        self.scroll_view_top = view_top;
-        self.scroll_view_h = view_h;
-        self.max_scroll = (content_h - view_h).max(0.0);
-        self.scroll_y = self.scroll_y.clamp(0.0, self.max_scroll);
 
         let mut canvas = Canvas::new(w as u32, total_h, scale)?;
         self.draw_card_frame(&mut canvas, w, total_h as f32, theme);
 
-        let item_w = w - 2.0 * pad_x - if self.max_scroll > 0.0 { 8.0 } else { 0.0 };
-        let mut view = Canvas::new(w as u32, view_h.ceil() as u32, scale)?;
-        for (i, lay) in self.layouts.iter().enumerate() {
-            let ry = (i as f32) * step - self.scroll_y;
-            if ry + row_h <= 0.0 || ry >= view_h {
-                continue;
+        // Top tabs: Layout | Workspaces
+        canvas.fill_rounded_rect(pad_x, tab_y, inner_w, tab_h, 9.0, theme.dialog);
+        if self.shell_config.inner_border {
+            canvas.stroke_rounded_rect(pad_x, tab_y, inner_w, tab_h, 9.0, 1.0, theme.border);
+        }
+        let seg_pad = 3.0f32;
+        let seg_gap = 4.0f32;
+        let seg_w = ((inner_w - 2.0 * seg_pad - seg_gap) * 0.5).floor();
+        let seg_h = tab_h - 2.0 * seg_pad;
+        for (ti, (tab_val, lbl)) in [
+            (LayoutTab::Layouts, "Layout"),
+            (LayoutTab::Workspaces, "Workspaces"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let bx = pad_x + seg_pad + (ti as f32) * (seg_w + seg_gap);
+            let by = tab_y + seg_pad;
+            let hidx = self.hits.len();
+            let hov = self.hover_hit == Some(hidx);
+            let act = self.layout_tab == *tab_val;
+            if act {
+                canvas.fill_rounded_rect(bx, by, seg_w, seg_h, 7.0, theme.active_bg);
+            } else if hov {
+                canvas.fill_rounded_rect(bx, by, seg_w, seg_h, 7.0, theme.hover_btn);
             }
-            let hit_idx = self.hits.len();
-            let highlighted = lay.active || self.selected_idx == i || self.hover_hit == Some(hit_idx);
-            let fg = if highlighted { theme.fg_main } else { theme.fg_soft };
-            let sym_col = if highlighted { theme.fg_main } else { theme.fg_muted };
-            view.draw_text_center(text, &lay.symbol, pad_x + 20.0, ry + row_h * 0.5, 11.5, sym_col, None);
-            view.draw_text_left(text, &lay.label, pad_x + 38.0, ry + row_h * 0.5, 13.0, fg, Some(item_w - 60.0));
-            if lay.active {
-                view.draw_text_right(text, "●", pad_x + item_w - 8.0, ry + row_h * 0.5, 9.0, theme.fg_main);
-            }
-            let vy0 = (view_top + ry).max(view_top);
-            let vy1 = (view_top + ry + row_h).min(view_top + view_h);
+            let fg = if act {
+                theme.fg_dark
+            } else if hov {
+                theme.fg_main
+            } else {
+                theme.fg_soft
+            };
+            canvas.draw_text_center(text, lbl, bx + seg_w * 0.5, by + seg_h * 0.5, 11.5, fg, None);
             self.hits.push(MenuHit {
-                x: pad_x,
-                y: vy0,
-                w: item_w,
-                h: (vy1 - vy0).max(0.0),
-                list_idx: Some(i),
-                action: MenuHitAction::SelectLayout(lay.name.clone()),
+                x: bx,
+                y: by,
+                w: seg_w,
+                h: seg_h,
+                list_idx: None,
+                action: MenuHitAction::SwitchLayoutTab(*tab_val),
             });
         }
-        canvas.blit_canvas(0.0, view_top, &view);
-        self.draw_scrollbar(&mut canvas, w, view_top, view_h, content_h, theme);
+
+        match self.layout_tab {
+            LayoutTab::Layouts => {
+                let row_h = 31.0f32;
+                let row_gap = 2.0f32;
+                let step = row_h + row_gap;
+                let content_h = if self.layouts.is_empty() {
+                    32.0
+                } else {
+                    (self.layouts.len() as f32) * step - row_gap
+                };
+                let view_h = self.scroll_view_h;
+                let item_w = w - 2.0 * pad_x - if self.max_scroll > 0.0 { 8.0 } else { 0.0 };
+                let mut view = Canvas::new(w as u32, view_h.ceil() as u32, scale)?;
+                for (i, lay) in self.layouts.iter().enumerate() {
+                    let ry = (i as f32) * step - self.scroll_y;
+                    if ry + row_h <= 0.0 || ry >= view_h {
+                        continue;
+                    }
+                    let hit_idx = self.hits.len();
+                    let highlighted =
+                        lay.active || self.selected_idx == i || self.hover_hit == Some(hit_idx);
+                    if highlighted && self.hover_hit == Some(hit_idx) {
+                        view.fill_rounded_rect(pad_x, ry, item_w, row_h, 7.0, theme.hover_btn);
+                    }
+                    let fg = if highlighted { theme.fg_main } else { theme.fg_soft };
+                    let sym_col = if highlighted { theme.fg_main } else { theme.fg_muted };
+                    view.draw_text_center(
+                        text,
+                        &lay.symbol,
+                        pad_x + 20.0,
+                        ry + row_h * 0.5,
+                        11.5,
+                        sym_col,
+                        None,
+                    );
+                    view.draw_text_left(
+                        text,
+                        &lay.label,
+                        pad_x + 38.0,
+                        ry + row_h * 0.5,
+                        13.0,
+                        fg,
+                        Some(item_w - 60.0),
+                    );
+                    if lay.active {
+                        view.draw_text_right(
+                            text,
+                            "●",
+                            pad_x + item_w - 8.0,
+                            ry + row_h * 0.5,
+                            9.0,
+                            theme.fg_main,
+                        );
+                    }
+                    let vy0 = (body_y + ry).max(body_y);
+                    let vy1 = (body_y + ry + row_h).min(body_y + view_h);
+                    self.hits.push(MenuHit {
+                        x: pad_x,
+                        y: vy0,
+                        w: item_w,
+                        h: (vy1 - vy0).max(0.0),
+                        list_idx: Some(i),
+                        action: MenuHitAction::SelectLayout(lay.name.clone()),
+                    });
+                }
+                canvas.blit_canvas(0.0, body_y, &view);
+                self.draw_scrollbar(&mut canvas, w, body_y, view_h, content_h, theme);
+            }
+            LayoutTab::Workspaces => {
+                let mon = self.active_layout_connector();
+                let mut y = body_y;
+                canvas.draw_text_left(
+                    text,
+                    &format!("Workspace benennen ({mon})"),
+                    pad_x + 2.0,
+                    y + 9.0,
+                    12.0,
+                    theme.fg_muted,
+                    Some(inner_w - 4.0),
+                );
+                y += 24.0;
+
+                // Tag selector 1..=9
+                let tgap = 4.0f32;
+                let tw = ((inner_w - 8.0 * tgap) / 9.0).floor();
+                let th = 26.0f32;
+                for tag in 1..=9 {
+                    let tx = pad_x + ((tag - 1) as f32) * (tw + tgap);
+                    let hidx = self.hits.len();
+                    let hov = self.hover_hit == Some(hidx);
+                    let sel = self.ws_edit_tag == tag;
+                    let has_name = self.shell_config.workspace_name(&mon, tag).is_some();
+                    if sel {
+                        canvas.fill_rounded_rect(tx, y, tw, th, 7.0, theme.active_bg);
+                    } else if hov {
+                        canvas.fill_rounded_rect(tx, y, tw, th, 7.0, theme.hover_btn);
+                    } else {
+                        canvas.fill_rounded_rect(tx, y, tw, th, 7.0, theme.dialog);
+                    }
+                    let fg = if sel {
+                        theme.fg_dark
+                    } else if hov {
+                        theme.fg_main
+                    } else {
+                        theme.fg_soft
+                    };
+                    canvas.draw_text_center(
+                        text,
+                        &tag.to_string(),
+                        tx + tw * 0.5,
+                        y + th * 0.5 - if has_name { 1.5 } else { 0.0 },
+                        11.5,
+                        fg,
+                        None,
+                    );
+                    if has_name {
+                        let dot_col = if sel { theme.fg_dark } else { theme.active_bg };
+                        canvas.fill_rounded_rect(tx + tw * 0.5 - 2.0, y + th - 4.5, 4.0, 2.0, 1.0, dot_col);
+                    }
+                    self.hits.push(MenuHit {
+                        x: tx,
+                        y,
+                        w: tw,
+                        h: th,
+                        list_idx: None,
+                        action: MenuHitAction::SelectWsEditTag(tag),
+                    });
+                }
+                y += th + 8.0;
+
+                // Input box
+                let inp_h = 30.0f32;
+                canvas.fill_rounded_rect(pad_x, y, inner_w, inp_h, 8.0, theme.dialog);
+                canvas.stroke_rounded_rect(pad_x, y, inner_w, inp_h, 8.0, 1.0, theme.border);
+                if self.ws_name_input.is_empty() {
+                    canvas.draw_text_left(
+                        text,
+                        "Name eintippen + Enter...",
+                        pad_x + 10.0,
+                        y + inp_h * 0.5,
+                        12.0,
+                        theme.fg_muted,
+                        Some(inner_w - 20.0),
+                    );
+                } else {
+                    canvas.draw_text_left(
+                        text,
+                        &format!("{}_", self.ws_name_input),
+                        pad_x + 10.0,
+                        y + inp_h * 0.5,
+                        12.5,
+                        theme.fg_main,
+                        Some(inner_w - 20.0),
+                    );
+                }
+                y += inp_h + 6.0;
+
+                // Save / Clear buttons
+                let bgap = 6.0f32;
+                let bw = ((inner_w - bgap) * 0.5).floor();
+                let bh = 28.0f32;
+                for (bi, (lbl, act)) in [
+                    ("Speichern", MenuHitAction::SaveWsName),
+                    ("Leeren", MenuHitAction::ClearWsName),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let bx = pad_x + (bi as f32) * (bw + bgap);
+                    let hidx = self.hits.len();
+                    let hov = self.hover_hit == Some(hidx);
+                    canvas.fill_rounded_rect(
+                        bx,
+                        y,
+                        bw,
+                        bh,
+                        7.0,
+                        if hov { theme.hover_btn } else { theme.dialog },
+                    );
+                    canvas.draw_text_center(
+                        text,
+                        lbl,
+                        bx + bw * 0.5,
+                        y + bh * 0.5,
+                        12.0,
+                        if hov { theme.fg_main } else { theme.fg_soft },
+                        None,
+                    );
+                    self.hits.push(MenuHit {
+                        x: bx,
+                        y,
+                        w: bw,
+                        h: bh,
+                        list_idx: None,
+                        action: act,
+                    });
+                }
+                y += bh + 10.0;
+
+                // Divider + Session section
+                canvas.fill_rect(pad_x + 2.0, y, inner_w - 4.0, 1.0, theme.sep);
+                y += 8.0;
+                canvas.draw_text_left(
+                    text,
+                    "Session & Layout (Reboot-fest)",
+                    pad_x + 2.0,
+                    y + 9.0,
+                    12.0,
+                    theme.fg_muted,
+                    Some(inner_w - 4.0),
+                );
+                y += 22.0;
+
+                let summary = self
+                    .saved_session_summary
+                    .as_deref()
+                    .unwrap_or("Noch kein Setup gespeichert");
+                canvas.draw_text_left(
+                    text,
+                    summary,
+                    pad_x + 2.0,
+                    y + 8.0,
+                    11.5,
+                    theme.fg_soft,
+                    Some(inner_w - 4.0),
+                );
+                y += 18.0;
+                if let Some(ref fb) = self.session_feedback {
+                    canvas.draw_text_left(
+                        text,
+                        fb,
+                        pad_x + 2.0,
+                        y + 8.0,
+                        11.5,
+                        theme.active_bg,
+                        Some(inner_w - 4.0),
+                    );
+                    y += 18.0;
+                }
+
+                // Action rows
+                let row_h = 30.0f32;
+                for (ico, lbl, act) in [
+                    (UiIcon::Refresh, "Aktuelles Setup speichern", MenuHitAction::SaveSession),
+                    (UiIcon::Desktop, "Setup wiederherstellen", MenuHitAction::RestoreSession),
+                ] {
+                    let hidx = self.hits.len();
+                    let hov = self.hover_hit == Some(hidx);
+                    canvas.fill_rounded_rect(
+                        pad_x,
+                        y,
+                        inner_w,
+                        row_h,
+                        8.0,
+                        if hov { theme.hover_btn } else { theme.dialog },
+                    );
+                    let fg = if hov { theme.fg_main } else { theme.fg_soft };
+                    draw_icon(&mut canvas, ico, pad_x + 16.0, y + row_h * 0.5, 13.0, fg);
+                    canvas.draw_text_left(
+                        text,
+                        lbl,
+                        pad_x + 32.0,
+                        y + row_h * 0.5,
+                        12.5,
+                        fg,
+                        Some(inner_w - 40.0),
+                    );
+                    self.hits.push(MenuHit {
+                        x: pad_x,
+                        y,
+                        w: inner_w,
+                        h: row_h,
+                        list_idx: None,
+                        action: act,
+                    });
+                    y += row_h + 4.0;
+                }
+
+                // Auto-restore on boot toggle
+                let hidx = self.hits.len();
+                let hov = self.hover_hit == Some(hidx);
+                let on = self.shell_config.auto_restore_session;
+                canvas.fill_rounded_rect(
+                    pad_x,
+                    y,
+                    inner_w,
+                    row_h,
+                    8.0,
+                    if hov { theme.hover_btn } else { theme.dialog },
+                );
+                canvas.draw_text_left(
+                    text,
+                    "Beim Booten wiederherstellen",
+                    pad_x + 10.0,
+                    y + row_h * 0.5,
+                    12.0,
+                    if hov { theme.fg_main } else { theme.fg_soft },
+                    Some(inner_w - 64.0),
+                );
+                let pill_w = 38.0f32;
+                let pill_h = 18.0f32;
+                let px = pad_x + inner_w - pill_w - 8.0;
+                let py = y + (row_h - pill_h) * 0.5;
+                canvas.fill_rounded_rect(
+                    px,
+                    py,
+                    pill_w,
+                    pill_h,
+                    pill_h * 0.5,
+                    if on { theme.active_bg } else { theme.elevated },
+                );
+                canvas.draw_text_center(
+                    text,
+                    if on { "An" } else { "Aus" },
+                    px + pill_w * 0.5,
+                    py + pill_h * 0.5,
+                    10.5,
+                    if on { theme.fg_dark } else { theme.fg_muted },
+                    None,
+                );
+                self.hits.push(MenuHit {
+                    x: pad_x,
+                    y,
+                    w: inner_w,
+                    h: row_h,
+                    list_idx: None,
+                    action: MenuHitAction::ToggleAutoRestoreSession,
+                });
+            }
+        }
         Some(canvas)
     }
 
@@ -4195,7 +4608,35 @@ impl MenuState {
         }
 
         let wp_grid_active = kind == MenuKind::Wallpaper && self.wp_tab == WallpaperTab::Wallpapers;
+        let ws_name_active = kind == MenuKind::Layout && self.layout_tab == LayoutTab::Workspaces;
         let can_type_search = kind == MenuKind::Apps || wp_grid_active;
+        if ws_name_active {
+            match keysym_name {
+                "Return" | "KP_Enter" => {
+                    return self.execute_action(MenuHitAction::SaveWsName, bg_tx);
+                }
+                "BackSpace" => {
+                    if self.ws_name_input.pop().is_some() {
+                        return MenuEventResult::Redraw;
+                    }
+                    return MenuEventResult::None;
+                }
+                _ => {
+                    if let Some(txt) = utf8 {
+                        let clean: String = txt.chars().filter(|c| !c.is_control()).collect();
+                        if !clean.is_empty() {
+                            for ch in clean.chars() {
+                                if self.ws_name_input.chars().count() < 16 {
+                                    self.ws_name_input.push(ch);
+                                }
+                            }
+                            return MenuEventResult::Redraw;
+                        }
+                    }
+                    return MenuEventResult::None;
+                }
+            }
+        }
         let cnt = self.selectable_count();
         match keysym_name {
             "Down" | "KP_Down" => {
@@ -4891,6 +5332,83 @@ impl MenuState {
             MenuHitAction::SelectLayout(name) => {
                 mmsg_dispatch(&[&format!("setlayout,{name}")]);
                 MenuEventResult::Close
+            }
+            MenuHitAction::SwitchLayoutTab(tab) => {
+                if self.layout_tab != tab {
+                    self.layout_tab = tab;
+                    self.scroll_y = 0.0;
+                    self.hover_hit = None;
+                    if tab == LayoutTab::Workspaces {
+                        let mon = self.active_layout_connector();
+                        self.ws_name_input = self
+                            .shell_config
+                            .workspace_name(&mon, self.ws_edit_tag)
+                            .unwrap_or("")
+                            .to_string();
+                        self.saved_session_summary = crate::session::load_saved_session()
+                            .map(|s| crate::session::session_summary(&s));
+                    }
+                    return MenuEventResult::Redraw;
+                }
+                MenuEventResult::None
+            }
+            MenuHitAction::SelectWsEditTag(tag) => {
+                self.ws_edit_tag = tag.clamp(1, 9);
+                let mon = self.active_layout_connector();
+                self.ws_name_input = self
+                    .shell_config
+                    .workspace_name(&mon, self.ws_edit_tag)
+                    .unwrap_or("")
+                    .to_string();
+                self.session_feedback = None;
+                MenuEventResult::Redraw
+            }
+            MenuHitAction::SaveWsName => {
+                let mon = self.active_layout_connector();
+                let name = self.ws_name_input.clone();
+                self.shell_config.set_workspace_name(&mon, self.ws_edit_tag, &name);
+                self.ws_name_input = self
+                    .shell_config
+                    .workspace_name(&mon, self.ws_edit_tag)
+                    .unwrap_or("")
+                    .to_string();
+                save_shell_config(&self.shell_config);
+                self.session_feedback = Some(format!("Workspace {} gespeichert", self.ws_edit_tag));
+                MenuEventResult::ApplyBarLayout
+            }
+            MenuHitAction::ClearWsName => {
+                let mon = self.active_layout_connector();
+                self.ws_name_input.clear();
+                self.shell_config.set_workspace_name(&mon, self.ws_edit_tag, "");
+                save_shell_config(&self.shell_config);
+                self.session_feedback = Some(format!("Workspace {} geleert", self.ws_edit_tag));
+                MenuEventResult::ApplyBarLayout
+            }
+            MenuHitAction::SaveSession => {
+                match crate::session::save_current_session() {
+                    Ok(sess) => {
+                        self.saved_session_summary = Some(crate::session::session_summary(&sess));
+                        self.session_feedback = Some("Setup gespeichert!".into());
+                    }
+                    Err(e) => {
+                        self.session_feedback = Some(e);
+                    }
+                }
+                MenuEventResult::Redraw
+            }
+            MenuHitAction::RestoreSession => {
+                if crate::session::load_saved_session().is_some() {
+                    crate::session::restore_saved_session_async();
+                    self.session_feedback = Some("Wiederherstellung gestartet...".into());
+                } else {
+                    self.session_feedback = Some("Kein gespeichertes Setup gefunden".into());
+                }
+                MenuEventResult::Redraw
+            }
+            MenuHitAction::ToggleAutoRestoreSession => {
+                self.shell_config.auto_restore_session = !self.shell_config.auto_restore_session;
+                save_shell_config(&self.shell_config);
+                MenuEventResult::Redraw
             }
             MenuHitAction::PowerAction(op) => {
                 match op {

@@ -102,6 +102,24 @@ struct StatusPillSpec<'a> {
     action: PillAction,
 }
 
+fn lookup_workspace_name<'a>(
+    names: &'a std::collections::BTreeMap<String, String>,
+    connector: &str,
+    tag: i32,
+) -> Option<&'a str> {
+    if !connector.is_empty() {
+        let k = format!("{connector}:{tag}");
+        if let Some(v) = names.get(&k) {
+            let t = v.trim();
+            if !t.is_empty() {
+                return Some(t);
+            }
+        }
+    }
+    let fb = tag.to_string();
+    names.get(&fb).map(|v| v.trim()).filter(|s| !s.is_empty())
+}
+
 fn collect_visible_tags(mon: &MonitorState) -> Vec<TagState> {
     let mut visible: Vec<_> = mon
         .tags
@@ -114,6 +132,7 @@ fn collect_visible_tags(mon: &MonitorState) -> Vec<TagState> {
             index: 1,
             is_active: true,
             is_urgent: false,
+            layout: String::new(),
             client_count: 0,
         });
     }
@@ -490,6 +509,7 @@ pub fn render_bar(
     text: &mut TextEngine,
     icon_resolver: &mut IconResolver,
     mon: &MonitorState,
+    workspace_names: &std::collections::BTreeMap<String, String>,
     dock_items: &[DockItem],
     status: &BarSharedStatus,
     hover_idx: Option<usize>,
@@ -514,6 +534,7 @@ pub fn render_bar(
             text,
             icon_resolver,
             mon,
+            workspace_names,
             dock_items,
             status,
             hover_idx,
@@ -538,6 +559,7 @@ pub fn render_bar(
         text,
         icon_resolver,
         mon,
+        workspace_names,
         dock_items,
         status,
         hover_idx,
@@ -564,6 +586,7 @@ fn render_bar_horizontal(
     text: &mut TextEngine,
     icon_resolver: &mut IconResolver,
     mon: &MonitorState,
+    workspace_names: &std::collections::BTreeMap<String, String>,
     dock_items: &[DockItem],
     status: &BarSharedStatus,
     hover_idx: Option<usize>,
@@ -600,6 +623,21 @@ fn render_bar_horizontal(
     };
 
     let visible_tags = collect_visible_tags(mon);
+    let ws_entries: Vec<(String, f32)> = visible_tags
+        .iter()
+        .map(|t| {
+            if show_desktop_tag == Some(t.index) && t.client_count == 0 {
+                (String::new(), ws_slot)
+            } else if let Some(name) = lookup_workspace_name(workspace_names, &mon.name, t.index) {
+                let lbl = format!("{} {}", t.index, name);
+                let ew = (text.measure_width(&lbl, FONT_SIZE) + 12.0).ceil().max(ws_slot);
+                (lbl, ew)
+            } else {
+                (t.index.to_string(), ws_slot)
+            }
+        })
+        .collect();
+    let ws_slots_sum: f32 = ws_entries.iter().map(|(_, ew)| *ew).sum();
     let lay_lbl = if mon.layout_symbol.is_empty() {
         "T"
     } else {
@@ -625,7 +663,7 @@ fn render_bar_horizontal(
         n_tags
     };
     let ws_group_w = 2.0 * ws_pad
-        + (n_tags as f32) * ws_slot
+        + ws_slots_sum
         + (gap_count as f32) * ws_gap
         + lay_slot_w
         + if has_tag_after_lay { div_w } else { 0.0 };
@@ -699,14 +737,15 @@ fn render_bar_horizontal(
     let mut cur_x = lx + ws_pad;
     for (i, t) in visible_tags.iter().enumerate() {
         let wx = cur_x;
+        let (ref lbl, entry_w) = ws_entries[i];
         let hit_idx = hits.len();
         let hovered = hover_idx == Some(hit_idx);
         if t.is_urgent {
-            canvas.fill_rounded_rect(wx, ws_y, ws_slot, ws_slot, slot_r, theme.alert_bg);
+            canvas.fill_rounded_rect(wx, ws_y, entry_w, ws_slot, slot_r, theme.alert_bg);
         } else if t.is_active {
-            canvas.fill_rounded_rect(wx, ws_y, ws_slot, ws_slot, slot_r, theme.active_bg);
+            canvas.fill_rounded_rect(wx, ws_y, entry_w, ws_slot, slot_r, theme.active_bg);
         } else if hovered {
-            canvas.fill_rounded_rect(wx, ws_y, ws_slot, ws_slot, slot_r, theme.elevated);
+            canvas.fill_rounded_rect(wx, ws_y, entry_w, ws_slot, slot_r, theme.elevated);
         }
         let fg = if t.is_urgent {
             theme.alert_fg
@@ -716,19 +755,18 @@ fn render_bar_horizontal(
             theme.fg_main
         };
         if show_desktop_tag == Some(t.index) && t.client_count == 0 {
-            draw_icon(&mut canvas, UiIcon::Desktop, wx + ws_slot * 0.5, cy, 14.0, fg);
+            draw_icon(&mut canvas, UiIcon::Desktop, wx + entry_w * 0.5, cy, 14.0, fg);
         } else {
-            let lbl = t.index.to_string();
-            canvas.draw_text_center(text, &lbl, wx + ws_slot * 0.5, cy, FONT_SIZE, fg, None);
+            canvas.draw_text_center(text, lbl, wx + entry_w * 0.5, cy, FONT_SIZE, fg, None);
         }
         hits.push(HitRect {
             x: wx,
             y: pill_y,
-            w: ws_slot,
+            w: entry_w,
             h: pill_h,
             action: PillAction::Workspace(t.index),
         });
-        cur_x += ws_slot;
+        cur_x += entry_w;
 
         if i == lay_after_idx {
             cur_x += ws_gap;
@@ -1028,6 +1066,7 @@ fn render_bar_vertical(
     text: &mut TextEngine,
     icon_resolver: &mut IconResolver,
     mon: &MonitorState,
+    _workspace_names: &std::collections::BTreeMap<String, String>,
     dock_items: &[DockItem],
     status: &BarSharedStatus,
     hover_idx: Option<usize>,
@@ -1440,15 +1479,14 @@ pub fn handle_bar_click(connector: &str, action: &PillAction, right_click: bool)
             }
         }
         PillAction::Workspace(idx) => {
+            if right_click {
+                return Some(format!("workspace:{idx}"));
+            }
             let conn = connector.to_string();
             let i = *idx;
             std::thread::spawn(move || {
                 crate::system::mmsg_dispatch_sync(&[&format!("focusmon,{conn}")]);
-                if right_click {
-                    crate::system::mmsg_dispatch_sync(&[&format!("toggleview,{i}")]);
-                } else {
-                    crate::system::mmsg_dispatch_sync(&[&format!("view,{i}")]);
-                }
+                crate::system::mmsg_dispatch_sync(&[&format!("view,{i}")]);
             });
         }
         PillAction::Layout => {
