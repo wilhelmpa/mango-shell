@@ -46,10 +46,19 @@ apply_wallpaper() {
     mkdir -p "$(dirname "$STATE_FILE")"
     printf '%s\n' "$resolved" > "$STATE_FILE"
 
+    local render_target="$resolved"
+    case "${resolved,,}" in
+        *.svg)
+            if [ -x "$SCRIPT_DIR/render-svg-dither.py" ]; then
+                render_target="$("$SCRIPT_DIR/render-svg-dither.py" "$resolved" 3840 2560 2>/dev/null || printf '%s' "$resolved")"
+            fi
+            ;;
+    esac
+
     local old_pids
     old_pids="$(pgrep -x swaybg || true)"
 
-    setsid -f /usr/bin/swaybg -i "$resolved" -m fill </dev/null >/dev/null 2>&1 9>&-
+    setsid -f /usr/bin/swaybg -i "$render_target" -m fill </dev/null >/dev/null 2>&1 9>&-
     sleep 0.25
 
     if [ -n "$old_pids" ]; then
