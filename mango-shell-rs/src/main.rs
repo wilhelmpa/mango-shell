@@ -250,6 +250,7 @@ struct WallpaperAnimOverlay {
     log_h: u32,
     buf_w: u32,
     buf_h: u32,
+    buf_scale: u32,
     configured: bool,
     frame_pending: bool,
     frame_sent_at: Option<Instant>,
@@ -1213,10 +1214,20 @@ impl AppState {
         (1920, 1280)
     }
 
+    fn monitor_scale(&self, output: &wl_output::WlOutput) -> u32 {
+        self.output_state
+            .info(output)
+            .map(|i| i.scale_factor.max(1) as u32)
+            .or_else(|| {
+                self.bars
+                    .iter()
+                    .find(|b| b.output.id() == output.id())
+                    .map(|b| b.scale.max(1) as u32)
+            })
+            .unwrap_or(2)
+    }
+
     fn is_monitor_covered_for_anim(&self, connector: &str) -> bool {
-        if self.menu_overlay.is_some() {
-            return true;
-        }
         let active_tag = self
             .monitors_data
             .get(connector)
@@ -1225,7 +1236,7 @@ impl AppState {
             c.monitor == connector
                 && !c.is_minimized
                 && active_tag.map_or(true, |at| c.tags.is_empty() || c.tags.contains(&at))
-                && (!c.is_floating || c.is_fullscreen || c.is_maximized)
+                && c.is_fullscreen
         })
     }
 
@@ -1236,7 +1247,9 @@ impl AppState {
         spec: AnimRegionSpec,
     ) {
         let (mon_w, mon_h) = self.monitor_logical_size(connector, output);
-        let (left, top, log_w, log_h, buf_w, buf_h) = spec.buffer_dims(mon_w, mon_h);
+        let mon_scale = self.monitor_scale(output);
+        let (left, top, log_w, log_h, buf_w, buf_h, buf_scale) =
+            spec.buffer_dims(mon_w, mon_h, mon_scale);
         let Ok(pool) = SlotPool::new((buf_w * buf_h * 4 * 2).max(16_384) as usize, &self.shm_state) else {
             return;
         };
@@ -1257,10 +1270,14 @@ impl AppState {
         layer.set_exclusive_zone(-1);
         layer.set_keyboard_interactivity(KeyboardInteractivity::None);
         layer.set_size(log_w, log_h);
-        let viewport = self
-            .viewporter
-            .as_ref()
-            .map(|vp| vp.get_viewport(layer.wl_surface(), &qh, ()));
+        let need_vp = buf_w != log_w * buf_scale || buf_h != log_h * buf_scale;
+        let viewport = if need_vp {
+            self.viewporter
+                .as_ref()
+                .map(|vp| vp.get_viewport(layer.wl_surface(), &qh, ()))
+        } else {
+            None
+        };
         layer.commit();
         self.wallpaper_anims.push(WallpaperAnimOverlay {
             output: output.clone(),
@@ -1274,6 +1291,7 @@ impl AppState {
             log_h,
             buf_w,
             buf_h,
+            buf_scale,
             configured: false,
             frame_pending: false,
             frame_sent_at: None,
@@ -1361,15 +1379,13 @@ impl AppState {
             .map(|b| b.connector.clone())
             .collect();
 
+        let mut frame_cache: Vec<(crate::wp_anim::AnimRegionKind, u32, u32, Vec<u8>)> = Vec::new();
         let qh = &self.qh;
         for wa in &mut self.wallpaper_anims {
             if !wa.configured || wa.buf_w == 0 || wa.buf_h == 0 {
                 continue;
             }
             if !wa.connector.is_empty() && covered_conns.iter().any(|c| c == &wa.connector) {
-                continue;
-            }
-            if self.menu_overlay.is_some() {
                 continue;
             }
             if wa.frame_pending
@@ -1379,41 +1395,56 @@ impl AppState {
             {
                 continue;
             }
-            if let Some(ref mut pm) = wa.pixmap {
+            let key = (wa.spec.kind, wa.buf_w, wa.buf_h);
+            let cached_idx = frame_cache
+                .iter()
+                .position(|(k, w, h, _)| *k == key.0 && *w == key.1 && *h == key.2);
+            let idx = if let Some(i) = cached_idx {
+                i
+            } else if let Some(ref mut pm) = wa.pixmap {
                 render_anim_region(wa.spec.kind, &wp_path, pm, t);
-                let Ok((buf, dst)) = wa.pool.create_buffer(
-                    wa.buf_w as i32,
-                    wa.buf_h as i32,
-                    (wa.buf_w * 4) as i32,
-                    wl_shm::Format::Argb8888,
-                ) else {
-                    continue;
-                };
-                for (s, d) in pm.data().chunks_exact(4).zip(dst.chunks_exact_mut(4)) {
-                    if s[3] == 0 {
-                        d[0] = 0;
-                        d[1] = 0;
-                        d[2] = 0;
-                        d[3] = 0;
-                    } else {
-                        d[0] = s[2];
-                        d[1] = s[1];
-                        d[2] = s[0];
-                        d[3] = s[3];
-                    }
+                let px_bytes = pm.data();
+                let mut bgra = vec![0u8; px_bytes.len()];
+                for (s, d) in px_bytes.chunks_exact(4).zip(bgra.chunks_exact_mut(4)) {
+                    let src = u32::from_le_bytes([s[0], s[1], s[2], s[3]]);
+                    let dst_w = (src & 0xFF00_FF00)
+                        | ((src & 0x00FF_0000) >> 16)
+                        | ((src & 0x0000_00FF) << 16);
+                    d.copy_from_slice(&dst_w.to_le_bytes());
                 }
+                frame_cache.push((key.0, key.1, key.2, bgra));
+                frame_cache.len() - 1
+            } else {
+                continue;
+            };
+            let Ok((buf, dst)) = wa.pool.create_buffer(
+                wa.buf_w as i32,
+                wa.buf_h as i32,
+                (wa.buf_w * 4) as i32,
+                wl_shm::Format::Argb8888,
+            ) else {
+                continue;
+            };
+            let src_bytes = &frame_cache[idx].3;
+            if dst.len() < src_bytes.len() {
+                continue;
+            }
+            dst[..src_bytes.len()].copy_from_slice(src_bytes);
+            let surf = wa.layer.wl_surface();
+            if wa.buf_w == wa.log_w * wa.buf_scale && wa.buf_h == wa.log_h * wa.buf_scale {
+                surf.set_buffer_scale(wa.buf_scale as i32);
+            } else {
                 if let Some(ref vp) = wa.viewport {
                     vp.set_destination(wa.log_w as i32, wa.log_h as i32);
                 }
-                let surf = wa.layer.wl_surface();
                 surf.set_buffer_scale(1);
-                let _ = buf.attach_to(surf);
-                surf.damage_buffer(0, 0, wa.buf_w as i32, wa.buf_h as i32);
-                surf.frame(qh, surf.clone());
-                surf.commit();
-                wa.frame_pending = true;
-                wa.frame_sent_at = Some(Instant::now());
             }
+            let _ = buf.attach_to(surf);
+            surf.damage_buffer(0, 0, wa.buf_w as i32, wa.buf_h as i32);
+            surf.frame(qh, surf.clone());
+            surf.commit();
+            wa.frame_pending = true;
+            wa.frame_sent_at = Some(Instant::now());
         }
     }
 
@@ -3044,8 +3075,23 @@ impl LayerShellHandler for AppState {
         for i in 0..self.wallpaper_anims.len() {
             if self.wallpaper_anims[i].layer.wl_surface().id().protocol_id() == sid {
                 if configure.new_size.0 > 0 && configure.new_size.1 > 0 {
-                    self.wallpaper_anims[i].log_w = configure.new_size.0;
-                    self.wallpaper_anims[i].log_h = configure.new_size.1;
+                    let wa = &mut self.wallpaper_anims[i];
+                    if wa.log_w != configure.new_size.0 || wa.log_h != configure.new_size.1 {
+                        wa.log_w = configure.new_size.0;
+                        wa.log_h = configure.new_size.1;
+                        if wa.buf_w != wa.log_w * wa.buf_scale
+                            || wa.buf_h != wa.log_h * wa.buf_scale
+                        {
+                            wa.buf_scale = 1;
+                            if wa.viewport.is_none() {
+                                let qh = self.qh.clone();
+                                wa.viewport = self
+                                    .viewporter
+                                    .as_ref()
+                                    .map(|vp| vp.get_viewport(wa.layer.wl_surface(), &qh, ()));
+                            }
+                        }
+                    }
                 }
                 self.wallpaper_anims[i].configured = true;
                 self.tick_wallpaper_anim();
@@ -4643,7 +4689,6 @@ fn start_monitor_watcher(bg_tx: CalloopSender<BgMessage>, stop: Arc<AtomicBool>,
 fn handle_bg_message(msg: BgMessage, state: &mut AppState) {
     match msg {
         BgMessage::MonitorUpdate(mons) => {
-            state.anim_pause_until = Instant::now() + Duration::from_millis(450);
             for m in mons {
                 state.show_desktop_tags.retain(|conn, (_, dt, _, created_at)| {
                     if conn != &m.name || created_at.elapsed() < Duration::from_millis(450) {
@@ -4668,7 +4713,18 @@ fn handle_bg_message(msg: BgMessage, state: &mut AppState) {
             state.redraw_dirty_bars();
         }
         BgMessage::ClientsUpdate(clients) => {
-            state.anim_pause_until = Instant::now() + Duration::from_millis(450);
+            let geom_changed = clients.iter().any(|nc| {
+                state.clients.iter().any(|oc| {
+                    oc.id == nc.id
+                        && (oc.x != nc.x
+                            || oc.y != nc.y
+                            || oc.width != nc.width
+                            || oc.height != nc.height)
+                })
+            });
+            if geom_changed {
+                state.anim_pause_until = Instant::now() + Duration::from_millis(180);
+            }
             state.clients = clients;
             state.rebuild_all_docks();
             state.sync_fullscreen_triggers();

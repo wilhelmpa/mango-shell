@@ -30,24 +30,31 @@ pub struct AnimRegionSpec {
     pub ny: f32,
     pub nw: f32,
     pub nh: f32,
-    pub scale: u32,
 }
 
 impl AnimRegionSpec {
-    pub fn buffer_dims(&self, mon_log_w: u32, mon_log_h: u32) -> (i32, i32, u32, u32, u32, u32) {
+    pub fn buffer_dims(
+        &self,
+        mon_log_w: u32,
+        mon_log_h: u32,
+        mon_scale: u32,
+    ) -> (i32, i32, u32, u32, u32, u32, u32) {
+        let s = mon_scale.max(1);
         if matches!(
             self.kind,
             AnimRegionKind::FullCozyRain | AnimRegionKind::FullStarryNight
         ) {
-            return (0, 0, mon_log_w.max(1), mon_log_h.max(1), 960, 640);
+            let lw = mon_log_w.max(1);
+            let lh = mon_log_h.max(1);
+            return (0, 0, lw, lh, lw * s, lh * s, s);
         }
         let left = (self.nx * mon_log_w as f32).floor() as i32;
         let top = (self.ny * mon_log_h as f32).floor() as i32;
         let log_w = (self.nw * mon_log_w as f32).ceil().max(2.0) as u32;
         let log_h = (self.nh * mon_log_h as f32).ceil().max(2.0) as u32;
-        let buf_w = (log_w * self.scale.max(1)).max(2);
-        let buf_h = (log_h * self.scale.max(1)).max(2);
-        (left, top, log_w, log_h, buf_w, buf_h)
+        let buf_w = (log_w * s).max(2);
+        let buf_h = (log_h * s).max(2);
+        (left, top, log_w, log_h, buf_w, buf_h, s)
     }
 }
 
@@ -58,7 +65,6 @@ const CABIN_REGIONS: [AnimRegionSpec; 4] = [
         ny: 0.566,
         nw: 0.076,
         nh: 0.192,
-        scale: 2,
     },
     AnimRegionSpec {
         kind: AnimRegionKind::CabinMug,
@@ -66,7 +72,6 @@ const CABIN_REGIONS: [AnimRegionSpec; 4] = [
         ny: 0.558,
         nw: 0.056,
         nh: 0.179,
-        scale: 2,
     },
     AnimRegionSpec {
         kind: AnimRegionKind::CabinWindow,
@@ -74,7 +79,6 @@ const CABIN_REGIONS: [AnimRegionSpec; 4] = [
         ny: 0.264,
         nw: 0.512,
         nh: 0.402,
-        scale: 1,
     },
     AnimRegionSpec {
         kind: AnimRegionKind::CabinSideWindow,
@@ -82,7 +86,6 @@ const CABIN_REGIONS: [AnimRegionSpec; 4] = [
         ny: 0.056,
         nw: 0.216,
         nh: 0.726,
-        scale: 1,
     },
 ];
 
@@ -92,7 +95,6 @@ const FULL_RAIN_REGIONS: [AnimRegionSpec; 1] = [AnimRegionSpec {
     ny: 0.0,
     nw: 1.0,
     nh: 1.0,
-    scale: 1,
 }];
 
 const FULL_STAR_REGIONS: [AnimRegionSpec; 1] = [AnimRegionSpec {
@@ -101,7 +103,6 @@ const FULL_STAR_REGIONS: [AnimRegionSpec; 1] = [AnimRegionSpec {
     ny: 0.0,
     nw: 1.0,
     nh: 1.0,
-    scale: 1,
 }];
 
 impl AnimScene {
@@ -110,6 +111,7 @@ impl AnimScene {
         if lower.contains("lofi-fireplace-cabin") {
             Some(Self::FireplaceCabin)
         } else if lower.contains("lofi-rainy-desk")
+            || lower.contains("lofi-window")
             || lower.contains("lofi-attic-rain")
             || lower.contains("lofi-bookshop-rain")
             || lower.contains("lofi-rooftop-greenhouse")
@@ -126,6 +128,7 @@ impl AnimScene {
             || lower.contains("lofi-vinyl-study")
             || lower.contains("lofi-synth-studio")
             || lower.contains("lofi-bakery-dawn")
+            || lower.contains("lofi-bedroom")
         {
             Some(Self::StarryNight)
         } else {
@@ -793,6 +796,7 @@ fn render_cabin_back_window(pixmap: &mut Pixmap, t: f32) {
     let w = w_u as f32;
     let h = h_u as f32;
     let spec = CABIN_REGIONS[2];
+    let sf = (w / (spec.nw * 1920.0)).clamp(1.0, 3.0);
     let to_loc = |nx: f32, ny: f32| -> (f32, f32) { ((nx - spec.nx) / spec.nw, (ny - spec.ny) / spec.nh) };
     let pulse = 0.5 + 0.30 * (t * 5.2).sin() + 0.20 * (t * 8.9 + 1.1).sin();
 
@@ -809,18 +813,18 @@ fn render_cabin_back_window(pixmap: &mut Pixmap, t: f32) {
             Some(win_clip),
         );
 
-        // Drifting pine forest mist
-        for m in 0..4 {
+        // Drifting pine forest mist (2 compact glazes for fast 4K shading)
+        for m in 0..2 {
             let mf = m as f32;
-            let prog = (t * 0.025 + mf * 0.25) % 1.0;
+            let prog = (t * 0.025 + mf * 0.45) % 1.0;
             let mx = (-0.10 + prog * 1.25) * w;
-            let my = (0.55 + mf * 0.09) * h;
+            let my = (0.58 + mf * 0.14) * h;
             fill_radial_glow(
                 pixmap,
                 mx,
                 my,
-                0.26 * w,
-                &[(0.0, (152, 178, 206, 15)), (1.0, (152, 178, 206, 0))],
+                0.16 * w,
+                &[(0.0, (152, 178, 206, 16)), (1.0, (152, 178, 206, 0))],
                 Some(win_clip),
             );
         }
@@ -838,11 +842,11 @@ fn render_cabin_back_window(pixmap: &mut Pixmap, t: f32) {
             (lx, ly, p)
         })
         .collect();
-        draw_twinkling_stars(pixmap, w, h, t, &stars, 1.6, Some(win_clip));
+        draw_twinkling_stars(pixmap, w, h, t, &stars, 1.45 * sf, Some(win_clip));
 
-        draw_rain_streaks(pixmap, w, h, t, 48, 11, 0.85, 42, 1.1, Some(win_clip));
-        draw_rain_streaks(pixmap, w, h, t, 36, 73, 1.25, 62, 1.4, Some(win_clip));
-        draw_rain_streaks(pixmap, w, h, t, 24, 151, 1.65, 80, 1.7, Some(win_clip));
+        draw_rain_streaks(pixmap, w, h, t, 48, 11, 0.85, 42, 0.95 * sf, Some(win_clip));
+        draw_rain_streaks(pixmap, w, h, t, 36, 73, 1.25, 62, 1.20 * sf, Some(win_clip));
+        draw_rain_streaks(pixmap, w, h, t, 24, 151, 1.65, 80, 1.45 * sf, Some(win_clip));
     });
 }
 
@@ -852,23 +856,21 @@ fn render_cabin_side_window(pixmap: &mut Pixmap, t: f32) {
     let w = w_u as f32;
     let h = h_u as f32;
     let spec = CABIN_REGIONS[3];
+    let sf = (w / (spec.nw * 1920.0)).clamp(1.0, 3.0);
     let to_loc = |nx: f32, ny: f32| -> (f32, f32) { ((nx - spec.nx) / spec.nw, (ny - spec.ny) / spec.nh) };
 
     with_cached_mask(AnimRegionKind::CabinSideWindow, w_u, h_u, |win_clip| {
-        for m in 0..3 {
-            let mf = m as f32;
-            let prog = (t * 0.028 + mf * 0.33) % 1.0;
-            let mx = (-0.15 + prog * 1.3) * w;
-            let my = (0.58 + mf * 0.08) * h;
-            fill_radial_glow(
-                pixmap,
-                mx,
-                my,
-                0.45 * w,
-                &[(0.0, (152, 178, 206, 14)), (1.0, (152, 178, 206, 0))],
-                Some(win_clip),
-            );
-        }
+        let prog = (t * 0.028) % 1.0;
+        let mx = (-0.15 + prog * 1.3) * w;
+        let my = 0.62 * h;
+        fill_radial_glow(
+            pixmap,
+            mx,
+            my,
+            0.28 * w,
+            &[(0.0, (152, 178, 206, 15)), (1.0, (152, 178, 206, 0))],
+            Some(win_clip),
+        );
 
         let stars: Vec<(f32, f32, f32)> = [(0.840, 0.238, 2.1), (0.955, 0.145, 4.4)]
             .iter()
@@ -877,10 +879,10 @@ fn render_cabin_side_window(pixmap: &mut Pixmap, t: f32) {
                 (lx, ly, p)
             })
             .collect();
-        draw_twinkling_stars(pixmap, w, h, t, &stars, 1.6, Some(win_clip));
+        draw_twinkling_stars(pixmap, w, h, t, &stars, 1.45 * sf, Some(win_clip));
 
-        draw_rain_streaks(pixmap, w, h, t, 22, 19, 0.68, 40, 1.1, Some(win_clip));
-        draw_rain_streaks(pixmap, w, h, t, 16, 89, 1.05, 64, 1.5, Some(win_clip));
+        draw_rain_streaks(pixmap, w, h, t, 22, 19, 0.68, 40, 0.95 * sf, Some(win_clip));
+        draw_rain_streaks(pixmap, w, h, t, 16, 89, 1.05, 64, 1.30 * sf, Some(win_clip));
     });
 }
 
@@ -894,41 +896,77 @@ pub fn render_anim_region(kind: AnimRegionKind, wp_path: &str, pixmap: &mut Pixm
         AnimRegionKind::CabinWindow => render_cabin_back_window(pixmap, t),
         AnimRegionKind::CabinSideWindow => render_cabin_side_window(pixmap, t),
         AnimRegionKind::FullCozyRain => {
-            draw_rain_streaks(pixmap, w, h, t, 56, 5, 0.72, 40, 1.1, None);
-            draw_rain_streaks(pixmap, w, h, t, 36, 73, 1.08, 64, 1.5, None);
-            let glow_a = (8.0 + 6.0 * (t * 0.9).sin()).round() as u8;
-            fill_radial_glow(
-                pixmap,
-                0.5 * w,
-                0.45 * h,
-                0.28 * w,
-                &[(0.0, (255, 185, 95, glow_a)), (1.0, (255, 185, 95, 0))],
-                None,
-            );
+            let sf = (w / 1920.0).clamp(1.0, 3.0);
+            draw_rain_streaks(pixmap, w, h, t, 48, 5, 0.72, 42, 0.95 * sf, None);
+            draw_rain_streaks(pixmap, w, h, t, 32, 73, 1.08, 66, 1.30 * sf, None);
+            let glints = [
+                (0.14, 0.22, 0.4),
+                (0.23, 0.38, 1.3),
+                (0.32, 0.19, 2.5),
+                (0.42, 0.44, 0.8),
+                (0.51, 0.27, 3.1),
+                (0.60, 0.51, 1.9),
+                (0.69, 0.31, 4.0),
+                (0.77, 0.21, 2.2),
+                (0.85, 0.42, 0.6),
+                (0.91, 0.29, 3.6),
+            ];
+            for (idx, &(nx, ny, ph)) in glints.iter().enumerate() {
+                let tw = (t * (1.1 + (idx % 3) as f32 * 0.45) + ph).sin() * 0.5 + 0.5;
+                let a = (14.0 + tw * 56.0).round() as u8;
+                let r = 2.2 * sf * (0.75 + 0.5 * tw);
+                fill_radial_glow(
+                    pixmap,
+                    nx * w,
+                    ny * h,
+                    r * 2.8,
+                    &[(0.0, (205, 224, 248, a)), (1.0, (205, 224, 248, 0))],
+                    None,
+                );
+            }
         }
         AnimRegionKind::FullStarryNight => {
+            let sf = (w / 1920.0).clamp(1.0, 3.0);
             let stars = [
-                (0.16, 0.18, 0.3),
-                (0.28, 0.14, 1.7),
-                (0.41, 0.21, 2.9),
-                (0.54, 0.12, 0.8),
-                (0.67, 0.19, 3.5),
-                (0.79, 0.15, 2.2),
-                (0.88, 0.24, 4.1),
+                (0.12, 0.16, 0.3),
+                (0.21, 0.11, 1.7),
+                (0.29, 0.22, 2.9),
+                (0.37, 0.14, 0.8),
+                (0.45, 0.20, 3.5),
+                (0.54, 0.12, 1.2),
+                (0.63, 0.19, 2.6),
+                (0.71, 0.14, 4.1),
+                (0.79, 0.23, 0.6),
+                (0.88, 0.17, 3.2),
+                (0.18, 0.31, 2.1),
                 (0.35, 0.30, 1.1),
                 (0.61, 0.28, 3.0),
                 (0.74, 0.33, 0.5),
             ];
-            draw_twinkling_stars(pixmap, w, h, t, &stars, 1.6, None);
-            let glow_a = (6.0 + 5.0 * (t * 0.75).sin()).round() as u8;
-            fill_radial_glow(
-                pixmap,
-                0.48 * w,
-                0.58 * h,
-                0.24 * w,
-                &[(0.0, (255, 178, 86, glow_a)), (1.0, (255, 178, 86, 0))],
-                None,
-            );
+            draw_twinkling_stars(pixmap, w, h, t, &stars, 1.65 * sf, None);
+            let shoot_cycle = t % 9.0;
+            if shoot_cycle < 0.7 {
+                let p = shoot_cycle / 0.7;
+                let sx = (0.24 + p * 0.22) * w;
+                let sy = (0.11 + p * 0.09) * h;
+                let tail = 0.065 * w;
+                let env = (p * std::f32::consts::PI).sin().max(0.0);
+                let a = (env * 165.0).round().clamp(0.0, 255.0) as u8;
+                if a > 2 {
+                    let mut paint = Paint::default();
+                    paint.set_color_rgba8(232, 242, 255, a);
+                    paint.anti_alias = true;
+                    let mut stroke = Stroke::default();
+                    stroke.width = 1.15 * sf;
+                    stroke.line_cap = LineCap::Round;
+                    let mut pb = PathBuilder::new();
+                    pb.move_to(sx - tail, sy - tail * 0.41);
+                    pb.line_to(sx, sy);
+                    if let Some(path) = pb.finish() {
+                        pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+                    }
+                }
+            }
         }
     }
 }
@@ -949,13 +987,30 @@ mod tests {
             Some(AnimScene::CozyRain)
         );
         assert_eq!(
+            AnimScene::from_wallpaper_path("/tmp/mango-lofi-window-4k.png"),
+            Some(AnimScene::CozyRain)
+        );
+        assert_eq!(
             AnimScene::from_wallpaper_path("/tmp/mango-lofi-observatory-loft.png"),
+            Some(AnimScene::StarryNight)
+        );
+        assert_eq!(
+            AnimScene::from_wallpaper_path("/tmp/lofi-bedroom-night-5120x2880-15300.jpg"),
             Some(AnimScene::StarryNight)
         );
         assert_eq!(
             AnimScene::from_wallpaper_path("/tmp/mango-alpine-mist-4k.png"),
             None
         );
+
+        assert_eq!(
+            AnimScene::CozyRain.regions()[0].buffer_dims(1920, 1280, 2),
+            (0, 0, 1920, 1280, 3840, 2560, 2)
+        );
+        for spec in AnimScene::FireplaceCabin.regions() {
+            let (_, _, _, _, _, _, bs) = spec.buffer_dims(1920, 1280, 2);
+            assert_eq!(bs, 2, "cabin region {:?} must use native scale 2", spec.kind);
+        }
 
         for (kind, w, h) in [
             (AnimRegionKind::CabinFire, 140, 220),
