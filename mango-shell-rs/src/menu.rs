@@ -11,8 +11,8 @@ use crate::system::{
     save_calendar_urls, save_shell_config, save_svg_tint_state, script_path, search_user_files,
     set_custom_wallpaper_dir, set_power_profile, set_stream_volume, set_wallpaper_theme_enabled,
     spawn_detached, toggle_dnd, toggle_stream_mute, AppEntry, AudioSink, AudioStream, BarEdge,
-    CalendarEvent, ClientInfo, FileHit, K12FanState, LayoutOption, MediaStatus, NotifItem,
-    ShellConfig, SvgTintState, ThumbRgba, WallpaperItem,
+    BarStyle, CalendarEvent, ClientInfo, FileHit, K12FanState, LayoutOption, MediaStatus,
+    NotifItem, ShellConfig, SvgTintState, ThumbRgba, WallpaperItem,
 };
 use crate::theme::{hls_to_rgba, MenuBlurBackdrop, Rgba, Theme};
 use calloop::channel::Sender;
@@ -157,6 +157,8 @@ pub enum MenuHitAction {
     ToggleInnerBorder,
     SetBorderColorAuto,
     SelectBorderColorPreset(u16, u8),
+    SetFolderAccentOrig,
+    SelectFolderAccentPreset(u16, u8),
     SetFgMainAuto,
     SelectFgMainPreset(u16, u8, u8),
     SetFgMutedAuto,
@@ -164,6 +166,8 @@ pub enum MenuHitAction {
     SelectColorPreset(u16, u8, i8),
     SetFontWeight(u16),
     SetBarEdge(BarEdge),
+    SetBarStyle(BarStyle),
+    ToggleWallpaperAnim,
     SetWallpaperTab(WallpaperTab),
     DesktopOpen,
     DesktopCopy,
@@ -217,6 +221,8 @@ pub enum MenuEventResult {
     ApplyWallpaperDim,
     PickWallpaperDir,
     ApplyBarLayout,
+    ApplyWallpaperAnim,
+    ApplyFolderAccent,
     ApplyAllDesign,
     MediaAction(&'static str),
     ActivateNotif(String, String, String),
@@ -242,6 +248,7 @@ pub enum BgMessage {
     DesktopChanged,
     ThumbLoaded(u64, String, ThumbRgba),
     WallpaperDirPicked(Option<String>, Option<String>),
+    FolderIconsUpdated,
     FanChanged,
     RedrawMenu,
     RestoreCursorPos(f64, f64),
@@ -298,6 +305,8 @@ pub struct MenuState {
     pub bar_tone_dragging: bool,
     pub border_hue_slider: Option<SliderRect>,
     pub border_hue_dragging: bool,
+    pub folder_accent_hue_slider: Option<SliderRect>,
+    pub folder_accent_hue_dragging: bool,
     pub opacity_slider: Option<SliderRect>,
     pub opacity_dragging: bool,
     pub blur_slider: Option<SliderRect>,
@@ -316,6 +325,8 @@ pub struct MenuState {
     pub gap_inner_dragging: bool,
     pub gap_outer_slider: Option<SliderRect>,
     pub gap_outer_dragging: bool,
+    pub border_radius_slider: Option<SliderRect>,
+    pub border_radius_dragging: bool,
     pub widget_opacity_slider: Option<SliderRect>,
     pub widget_opacity_dragging: bool,
     pub window_opacity_slider: Option<SliderRect>,
@@ -402,6 +413,8 @@ impl MenuState {
             bar_tone_dragging: false,
             border_hue_slider: None,
             border_hue_dragging: false,
+            folder_accent_hue_slider: None,
+            folder_accent_hue_dragging: false,
             opacity_slider: None,
             opacity_dragging: false,
             blur_slider: None,
@@ -420,6 +433,8 @@ impl MenuState {
             gap_inner_dragging: false,
             gap_outer_slider: None,
             gap_outer_dragging: false,
+            border_radius_slider: None,
+            border_radius_dragging: false,
             widget_opacity_slider: None,
             widget_opacity_dragging: false,
             window_opacity_slider: None,
@@ -557,6 +572,7 @@ impl MenuState {
             || self.sat_dragging
             || self.bar_tone_dragging
             || self.border_hue_dragging
+            || self.folder_accent_hue_dragging
             || self.opacity_dragging
             || self.blur_dragging
             || self.wallpaper_dim_dragging
@@ -566,6 +582,7 @@ impl MenuState {
             || self.widget_padding_v_dragging
             || self.gap_inner_dragging
             || self.gap_outer_dragging
+            || self.border_radius_dragging
             || self.widget_opacity_dragging
             || self.window_opacity_dragging
             || self.widget_tone_dragging
@@ -630,6 +647,7 @@ impl MenuState {
         self.sat_dragging = false;
         self.bar_tone_dragging = false;
         self.border_hue_dragging = false;
+        self.folder_accent_hue_dragging = false;
         self.opacity_dragging = false;
         self.blur_dragging = false;
         self.wallpaper_dim_dragging = false;
@@ -639,6 +657,7 @@ impl MenuState {
         self.widget_padding_v_dragging = false;
         self.gap_inner_dragging = false;
         self.gap_outer_dragging = false;
+        self.border_radius_dragging = false;
         self.widget_opacity_dragging = false;
         self.window_opacity_dragging = false;
         self.widget_tone_dragging = false;
@@ -796,6 +815,7 @@ impl MenuState {
         self.sat_slider = None;
         self.bar_tone_slider = None;
         self.border_hue_slider = None;
+        self.folder_accent_hue_slider = None;
         self.opacity_slider = None;
         self.blur_slider = None;
         self.wallpaper_dim_slider = None;
@@ -805,6 +825,7 @@ impl MenuState {
         self.widget_padding_v_slider = None;
         self.gap_inner_slider = None;
         self.gap_outer_slider = None;
+        self.border_radius_slider = None;
         self.widget_opacity_slider = None;
         self.window_opacity_slider = None;
         self.widget_tone_slider = None;
@@ -832,13 +853,16 @@ impl MenuState {
             MenuKind::Display => self.render_display(w, scale, theme, text),
             MenuKind::DesktopContext => self.render_desktop_context(w, scale, theme, text),
         }?;
+        let card_r = self.shell_config.border_radius.min(24) as f32;
         if self.shell_config.blur_enabled && self.blur_backdrop.is_some() {
-            canvas.clip_rounded_rect_aa(12.0);
+            canvas.clip_rounded_rect_aa(card_r);
         }
         Some(canvas)
     }
 
     fn draw_card_frame(&self, canvas: &mut Canvas, w: f32, h: f32, theme: &Theme) {
+        let card_r = self.shell_config.border_radius.min(24) as f32;
+        let stroke_r = (card_r - 0.5).max(0.0);
         if self.shell_config.blur_enabled {
             if let Some(ref bd) = self.blur_backdrop {
                 let bottom_aligned = self.shell_config.bar_edge == BarEdge::Bottom
@@ -847,14 +871,14 @@ impl MenuState {
                 canvas.blit_rgba(0.0, 0.0, w, h, bw, bh, rgba, true);
                 canvas.fill_rect(0.0, 0.0, w, h, theme.bg);
                 if self.shell_config.overlay_border {
-                    canvas.stroke_rounded_rect(0.5, 0.5, w - 1.0, h - 1.0, 11.5, 1.0, theme.border);
+                    canvas.stroke_rounded_rect(0.5, 0.5, w - 1.0, h - 1.0, stroke_r, 1.0, theme.border);
                 }
                 return;
             }
         }
-        canvas.fill_rounded_rect(0.0, 0.0, w, h, 12.0, theme.bg);
+        canvas.fill_rounded_rect(0.0, 0.0, w, h, card_r, theme.bg);
         if self.shell_config.overlay_border {
-            canvas.stroke_rounded_rect(0.5, 0.5, w - 1.0, h - 1.0, 11.5, 1.0, theme.border);
+            canvas.stroke_rounded_rect(0.5, 0.5, w - 1.0, h - 1.0, stroke_r, 1.0, theme.border);
         }
     }
 
@@ -2525,7 +2549,9 @@ impl MenuState {
         let pad_y = 12.0f32;
         let inner_w = w - 2.0 * pad_x;
         let total_h: u32 = if self.wp_tab == WallpaperTab::Colors {
-            604
+            636
+        } else if self.wp_tab == WallpaperTab::Layout {
+            636
         } else if has_svg_tint {
             596
         } else {
@@ -2651,7 +2677,12 @@ impl MenuState {
                         BarEdge::Left => "Links",
                         BarEdge::Right => "Rechts",
                     };
-                    format!("{} · {} · {}%", edge_lbl, self.shell_config.font_weight, self.shell_config.font_scale)
+                    let style_lbl = match self.shell_config.bar_style {
+                        BarStyle::Full => "Voll",
+                        BarStyle::Floating => "Schwebend",
+                        BarStyle::Dock => "Dock",
+                    };
+                    format!("{style_lbl} · {edge_lbl} · R{} px", self.shell_config.border_radius.min(24))
                 }
                 WallpaperTab::Wallpapers => String::new(),
             };
@@ -3560,6 +3591,93 @@ impl MenuState {
                     w: bhue_w + 12.0,
                     h: 24.0,
                 });
+
+                // Ordnerfarbe (Places & Desktop Akzent) row
+                let fc_y = c3_y + 140.0;
+                let fc_cy = fc_y + 12.0;
+                canvas.draw_text_left(text, "Ordnerfarbe", in_x + 2.0, fc_cy, 12.0, theme.fg_soft, None);
+                let orig_on = !self.shell_config.folder_accent_custom;
+                let f_oidx = self.hits.len();
+                let f_ohov = self.hover_hit == Some(f_oidx);
+                canvas.fill_rounded_rect(
+                    auto_x,
+                    fc_y + 1.0,
+                    auto_w,
+                    22.0,
+                    6.0,
+                    if orig_on { theme.active_bg } else if f_ohov { theme.hover_btn } else { theme.popover },
+                );
+                canvas.draw_text_center(
+                    text,
+                    "Orig",
+                    auto_x + auto_w * 0.5,
+                    fc_cy,
+                    11.0,
+                    if orig_on { theme.fg_dark } else { theme.fg_soft },
+                    None,
+                );
+                self.hits.push(MenuHit {
+                    x: auto_x,
+                    y: fc_y + 1.0,
+                    w: auto_w,
+                    h: 22.0,
+                    list_idx: None,
+                    action: MenuHitAction::SetFolderAccentOrig,
+                });
+
+                let mut fp_x = auto_x + auto_w + 14.0;
+                for (fh, fs, col) in bpresets {
+                    let hidx = self.hits.len();
+                    let hov = self.hover_hit == Some(hidx);
+                    let sel = self.shell_config.folder_accent_custom
+                        && self.shell_config.folder_accent_sat == fs
+                        && self.shell_config.folder_accent_hue == fh;
+                    if sel || hov {
+                        let rcol = if sel { theme.active_bg } else { theme.fg_muted };
+                        canvas.fill_circle(fp_x, fc_cy, 8.6, rcol);
+                        canvas.fill_circle(fp_x, fc_cy, 7.0, theme.dialog);
+                    }
+                    canvas.fill_circle(fp_x, fc_cy, 5.6, col);
+                    self.hits.push(MenuHit {
+                        x: fp_x - 10.0,
+                        y: fc_y,
+                        w: 20.0,
+                        h: 24.0,
+                        list_idx: None,
+                        action: MenuHitAction::SelectFolderAccentPreset(fh, fs),
+                    });
+                    fp_x += 20.0;
+                }
+
+                for si in 0..40usize {
+                    let deg = (si as f32 / 40.0) * 360.0;
+                    let col = hls_to_rgba(deg, 0.56, 0.80, 255);
+                    canvas.fill_rect(bhue_x + (si as f32) * b_seg_w, fc_cy - 3.5, b_seg_w + 0.6, 7.0, col);
+                }
+                if self.shell_config.inner_border {
+                    canvas.stroke_rounded_rect(bhue_x, fc_cy - 3.5, bhue_w, 7.0, 3.5, 1.0, theme.border_strong);
+                }
+                let fh_frac = (self.shell_config.folder_accent_hue.min(360) as f32) / 360.0;
+                let fh_kx = bhue_x + fh_frac * bhue_w;
+                let fh_kcol = if !self.shell_config.folder_accent_custom {
+                    hls_to_rgba(212.0, 0.54, 0.85, 255)
+                } else if self.shell_config.folder_accent_sat <= 2 {
+                    if self.shell_config.folder_accent_hue >= 180 {
+                        Rgba::new(0xec, 0xec, 0xec, 255)
+                    } else {
+                        Rgba::new(0x76, 0x76, 0x76, 255)
+                    }
+                } else {
+                    hls_to_rgba(self.shell_config.folder_accent_hue as f32, 0.56, 0.80, 255)
+                };
+                canvas.fill_circle(fh_kx, fc_cy, 6.8, theme.fg_main);
+                canvas.fill_circle(fh_kx, fc_cy, 4.8, fh_kcol);
+                self.folder_accent_hue_slider = Some(SliderRect {
+                    x: bhue_x - 6.0,
+                    y: fc_y,
+                    w: bhue_w + 12.0,
+                    h: 24.0,
+                });
             }
             WallpaperTab::Layout => {
                 let in_x = pad_x + 12.0;
@@ -3801,9 +3919,9 @@ impl MenuState {
                 self.fg_main_hue_slider = main_slider_out;
                 self.fg_muted_hue_slider = muted_slider_out;
 
-                // Card 2: LEISTE & DOCK (y = 286, h = 112)
+                // Card 2: LEISTE & DOCK (y = 286, h = 148)
                 let c2_y = c1_y + c1_h + 8.0;
-                let c2_h = 112.0f32;
+                let c2_h = 148.0f32;
                 Self::draw_section_card(&mut canvas, text, pad_x, c2_y, inner_w, c2_h, "LEISTE & DOCK", theme, card_bd);
 
                 let tri_gap = 10.0f32;
@@ -3888,10 +4006,45 @@ impl MenuState {
                     });
                 }
 
-                // Card 3: FENSTERABSTÄNDE (y = 352, h = 74)
+                let style_y = c2_y + 108.0;
+                canvas.draw_text_left(text, "Stil", in_x + 2.0, style_y + 14.0, 12.0, theme.fg_soft, None);
+                let st_w = (((in_x + in_w) - chips_x - 2.0 * chip_gap) / 3.0).floor();
+                for (si, (lbl, st_val)) in [
+                    ("Voll", BarStyle::Full),
+                    ("Schwebend", BarStyle::Floating),
+                    ("Dock", BarStyle::Dock),
+                ]
+                .iter()
+                .enumerate()
+                {
+                    let bx = chips_x + (si as f32) * (st_w + chip_gap);
+                    let hidx = self.hits.len();
+                    let hov = self.hover_hit == Some(hidx);
+                    let act = self.shell_config.bar_style == *st_val;
+                    let cbg = if act {
+                        theme.active_bg
+                    } else if hov {
+                        theme.hover_btn
+                    } else {
+                        theme.popover
+                    };
+                    let cfg = if act { theme.fg_dark } else { theme.fg_soft };
+                    canvas.fill_rounded_rect(bx, style_y, st_w, 28.0, 7.0, cbg);
+                    canvas.draw_text_center(text, lbl, bx + st_w * 0.5, style_y + 14.0, 11.5, cfg, None);
+                    self.hits.push(MenuHit {
+                        x: bx,
+                        y: style_y,
+                        w: st_w,
+                        h: 28.0,
+                        list_idx: None,
+                        action: MenuHitAction::SetBarStyle(*st_val),
+                    });
+                }
+
+                // Card 3: FENSTER & ECKEN (h = 74)
                 let c3_y = c2_y + c2_h + 8.0;
                 let c3_h = 74.0f32;
-                Self::draw_section_card(&mut canvas, text, pad_x, c3_y, inner_w, c3_h, "FENSTERABSTÄNDE", theme, card_bd);
+                Self::draw_section_card(&mut canvas, text, pad_x, c3_y, inner_w, c3_h, "FENSTER & ECKEN", theme, card_bd);
 
                 let gi_px = self.shell_config.window_gap_inner.min(24);
                 self.gap_inner_slider = Some(Self::draw_design_slider(
@@ -3899,7 +4052,7 @@ impl MenuState {
                     text,
                     in_x,
                     c3_y + 24.0,
-                    half_w,
+                    tri_w,
                     "Innenabstand",
                     &format!("{gi_px} px"),
                     (gi_px as f32) / 24.0,
@@ -3911,9 +4064,9 @@ impl MenuState {
                 self.gap_outer_slider = Some(Self::draw_design_slider(
                     &mut canvas,
                     text,
-                    col2_x,
+                    in_x + tri_w + tri_gap,
                     c3_y + 24.0,
-                    half_w,
+                    tri_w,
                     "Außenabstand",
                     &format!("{go_px} px"),
                     (go_px as f32) / 24.0,
@@ -3921,19 +4074,36 @@ impl MenuState {
                     theme,
                 ));
 
-                // Card 4: VORSCHAU (y = 434, h = 58)
+                let br_px = self.shell_config.border_radius.min(24);
+                self.border_radius_slider = Some(Self::draw_design_slider(
+                    &mut canvas,
+                    text,
+                    in_x + 2.0 * (tri_w + tri_gap),
+                    c3_y + 24.0,
+                    tri_w,
+                    "Eckenradius",
+                    &format!("{br_px} px"),
+                    (br_px as f32) / 24.0,
+                    true,
+                    theme,
+                ));
+
+                // Card 4: VORSCHAU
                 let c4_y = c3_y + c3_h + 8.0;
                 let c4_h = (total_h as f32) - pad_y - c4_y;
                 Self::draw_section_card(&mut canvas, text, pad_x, c4_y, inner_w, c4_h, "VORSCHAU", theme, card_bd);
 
                 let pv_y = c4_y + 23.0;
                 let pv_h = (c4_h - 29.0).max(24.0);
-                canvas.fill_rounded_rect(in_x, pv_y, in_w, pv_h, 8.0, theme.popover);
+                let anim_w = 88.0f32;
+                let pv_w = in_w - anim_w - 6.0;
+                let pv_r = ((br_px as f32) * 0.72).min(pv_h * 0.5);
+                canvas.fill_rounded_rect(in_x, pv_y, pv_w, pv_h, pv_r, theme.popover);
                 if self.shell_config.inner_border {
-                    canvas.stroke_rounded_rect(in_x, pv_y, in_w, pv_h, 8.0, 1.0, theme.border);
+                    canvas.stroke_rounded_rect(in_x, pv_y, pv_w, pv_h, pv_r, 1.0, theme.border);
                 }
                 draw_icon(&mut canvas, UiIcon::Wallpaper, in_x + 18.0, pv_y + pv_h * 0.5, 13.5, theme.active_bg);
-                let pv_txt = format!("Aa Bb Cc · 12:34 · {} {}", text.ui_family, fw_cur);
+                let pv_txt = format!("Aa Bb · {} {}", text.ui_family, fw_cur);
                 canvas.draw_text_left(
                     text,
                     &pv_txt,
@@ -3941,17 +4111,40 @@ impl MenuState {
                     pv_y + pv_h * 0.5,
                     12.0,
                     theme.fg_main,
-                    Some(in_w - 220.0),
+                    Some(pv_w - 170.0),
                 );
-                let cap = format!("Pad {wp_px}×{wpv_px} · Gaps {gi_px}×{go_px} px");
+                let cap = format!("R{br_px} · Gaps {gi_px}×{go_px} px");
                 canvas.draw_text_right(
                     text,
                     &cap,
-                    in_x + in_w - 10.0,
+                    in_x + pv_w - 10.0,
                     pv_y + pv_h * 0.5,
                     11.0,
                     theme.fg_muted,
                 );
+
+                let anim_x = in_x + pv_w + 6.0;
+                let anim_hidx = self.hits.len();
+                let anim_hov = self.hover_hit == Some(anim_hidx);
+                let anim_on = self.shell_config.wallpaper_anim_enabled;
+                let anim_bg = if anim_on {
+                    theme.active_bg
+                } else if anim_hov {
+                    theme.hover_btn
+                } else {
+                    theme.popover
+                };
+                let anim_fg = if anim_on { theme.fg_dark } else { theme.fg_soft };
+                canvas.fill_rounded_rect(anim_x, pv_y, anim_w, pv_h, pv_r.max(4.0).min(pv_h * 0.5), anim_bg);
+                canvas.draw_text_center(text, "Live-Anim", anim_x + anim_w * 0.5, pv_y + pv_h * 0.5, 11.0, anim_fg, None);
+                self.hits.push(MenuHit {
+                    x: anim_x,
+                    y: pv_y,
+                    w: anim_w,
+                    h: pv_h,
+                    list_idx: None,
+                    action: MenuHitAction::ToggleWallpaperAnim,
+                });
             }
         }
         Some(canvas)
@@ -4140,6 +4333,7 @@ impl MenuState {
                 (self.sat_slider, &mut self.sat_dragging),
                 (self.bar_tone_slider, &mut self.bar_tone_dragging),
                 (self.border_hue_slider, &mut self.border_hue_dragging),
+                (self.folder_accent_hue_slider, &mut self.folder_accent_hue_dragging),
                 (self.opacity_slider, &mut self.opacity_dragging),
                 (self.widget_opacity_slider, &mut self.widget_opacity_dragging),
                 (self.window_opacity_slider, &mut self.window_opacity_dragging),
@@ -4155,6 +4349,7 @@ impl MenuState {
                 (self.widget_padding_v_slider, &mut self.widget_padding_v_dragging),
                 (self.gap_inner_slider, &mut self.gap_inner_dragging),
                 (self.gap_outer_slider, &mut self.gap_outer_dragging),
+                (self.border_radius_slider, &mut self.border_radius_dragging),
             ] {
                 if let Some(sl) = rect_opt {
                     if x >= sl.x && x <= sl.x + sl.w && y >= sl.y && y <= sl.y + sl.h {
@@ -4294,6 +4489,24 @@ impl MenuState {
                     }
                     save_shell_config(&self.shell_config);
                     return MenuEventResult::ApplyTheme;
+                }
+            }
+            return MenuEventResult::None;
+        }
+        if self.folder_accent_hue_dragging {
+            if let Some(fsl) = self.folder_accent_hue_slider {
+                let real_x = fsl.x + 6.0;
+                let real_w = (fsl.w - 12.0).max(1.0);
+                let frac = ((x - real_x) / real_w).clamp(0.0, 1.0);
+                let h = (frac * 360.0).round() as u16;
+                if !self.shell_config.folder_accent_custom || self.shell_config.folder_accent_hue != h {
+                    self.shell_config.folder_accent_custom = true;
+                    self.shell_config.folder_accent_hue = h;
+                    if self.shell_config.folder_accent_sat < 20 {
+                        self.shell_config.folder_accent_sat = 75;
+                    }
+                    save_shell_config(&self.shell_config);
+                    return MenuEventResult::Redraw;
                 }
             }
             return MenuEventResult::None;
@@ -4506,7 +4719,24 @@ impl MenuState {
                 if self.shell_config.window_gap_outer != go {
                     self.shell_config.window_gap_outer = go;
                     save_shell_config(&self.shell_config);
+                    if self.shell_config.bar_style != BarStyle::Full {
+                        return MenuEventResult::ApplyBarLayout;
+                    }
                     return MenuEventResult::Redraw;
+                }
+            }
+            return MenuEventResult::None;
+        }
+        if self.border_radius_dragging {
+            if let Some(brsl) = self.border_radius_slider {
+                let real_x = brsl.x + 6.0;
+                let real_w = (brsl.w - 12.0).max(1.0);
+                let frac = ((x - real_x) / real_w).clamp(0.0, 1.0);
+                let br = (frac * 24.0).round() as u8;
+                if self.shell_config.border_radius != br {
+                    self.shell_config.border_radius = br;
+                    save_shell_config(&self.shell_config);
+                    return MenuEventResult::ApplyTheme;
                 }
             }
             return MenuEventResult::None;
@@ -4807,6 +5037,21 @@ impl MenuState {
                     MenuEventResult::ApplyTheme
                 }
             }
+            MenuHitAction::SetFolderAccentOrig => {
+                if self.shell_config.folder_accent_custom {
+                    self.shell_config.folder_accent_custom = false;
+                    save_shell_config(&self.shell_config);
+                    return MenuEventResult::ApplyFolderAccent;
+                }
+                MenuEventResult::None
+            }
+            MenuHitAction::SelectFolderAccentPreset(hue, sat) => {
+                self.shell_config.folder_accent_custom = true;
+                self.shell_config.folder_accent_hue = hue;
+                self.shell_config.folder_accent_sat = sat;
+                save_shell_config(&self.shell_config);
+                MenuEventResult::ApplyFolderAccent
+            }
             MenuHitAction::SetFgMainAuto => {
                 if self.shell_config.fg_main_custom {
                     self.shell_config.fg_main_custom = false;
@@ -4873,6 +5118,19 @@ impl MenuState {
                     return MenuEventResult::ApplyBarLayout;
                 }
                 MenuEventResult::None
+            }
+            MenuHitAction::SetBarStyle(style) => {
+                if self.shell_config.bar_style != style {
+                    self.shell_config.bar_style = style;
+                    save_shell_config(&self.shell_config);
+                    return MenuEventResult::ApplyBarLayout;
+                }
+                MenuEventResult::None
+            }
+            MenuHitAction::ToggleWallpaperAnim => {
+                self.shell_config.wallpaper_anim_enabled = !self.shell_config.wallpaper_anim_enabled;
+                save_shell_config(&self.shell_config);
+                MenuEventResult::ApplyWallpaperAnim
             }
             MenuHitAction::ApplyWallpaper(path) => {
                 self.svg_tint.active = false;

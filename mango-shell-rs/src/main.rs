@@ -8,6 +8,7 @@ mod render;
 mod system;
 mod theme;
 mod tracker;
+mod wp_anim;
 
 use crate::bar::{
     handle_bar_click, handle_bar_scroll, handle_bar_workspace_scroll, render_bar,
@@ -24,11 +25,11 @@ use crate::menu::{
 };
 use crate::render::{Canvas, TextEngine};
 use crate::system::{
-    apply_mango_gaps_config, apply_mango_window_style, bar_thickness, control_media, format_de_clock,
-    get_all_clients,
-    get_all_monitors, is_dnd_enabled, launch_app, load_desktop_apps, match_app_for_client,
-    mmsg_dispatch, mmsg_dispatch_sync, read_audio_label, read_fan_state, read_media_status,
-    run_capture, save_shell_config, script_path, BarEdge, ClientInfo, MonitorState,
+    apply_mango_geometry_config, apply_mango_window_style, bar_float_margin, bar_thickness,
+    control_media, format_de_clock, get_all_clients, get_all_monitors, is_dnd_enabled, launch_app,
+    load_desktop_apps, match_app_for_client, mmsg_dispatch, mmsg_dispatch_sync, read_audio_label,
+    read_fan_state, read_media_status, run_capture, save_shell_config, script_path, BarEdge,
+    BarStyle, ClientInfo, MonitorState,
 };
 use wayland_protocols_wlr::gamma_control::v1::client::{
     zwlr_gamma_control_manager_v1::{self, ZwlrGammaControlManagerV1},
@@ -235,6 +236,21 @@ struct DockDragState {
     reordered: bool,
 }
 
+const WP_ANIM_W: u32 = 1280;
+const WP_ANIM_H: u32 = 854;
+
+struct WallpaperAnimOverlay {
+    output: wl_output::WlOutput,
+    layer: LayerSurface,
+    viewport: WpViewport,
+    pool: SlotPool,
+    width: u32,
+    height: u32,
+    configured: bool,
+    frame_pending: bool,
+    frame_sent_at: Option<Instant>,
+}
+
 struct WallpaperDimOverlay {
     output: wl_output::WlOutput,
     layer: LayerSurface,
@@ -297,6 +313,9 @@ struct AppState {
     bars: Vec<BarSurface>,
     dock_drag: Option<DockDragState>,
     dock_unpinned_order: Vec<i64>,
+    wallpaper_anims: Vec<WallpaperAnimOverlay>,
+    anim_pixmap: Option<tiny_skia::Pixmap>,
+    anim_start: Instant,
     wallpaper_dims: Vec<WallpaperDimOverlay>,
     hot_corners: Vec<HotCornerSurface>,
     last_hot_corner: Instant,
@@ -614,26 +633,36 @@ impl AppState {
         }
     }
 
-    fn apply_bar_surface_config(layer: &LayerSurface, edge: BarEdge, thick: u32) {
+    fn apply_bar_surface_config(
+        layer: &LayerSurface,
+        edge: BarEdge,
+        thick: u32,
+        style: BarStyle,
+        gap_outer: u8,
+    ) {
+        let m = bar_float_margin(style, gap_outer);
         match edge {
             BarEdge::Bottom => {
                 layer.set_anchor(Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
                 layer.set_size(0, thick);
+                layer.set_margin(0, m, m, m);
             }
             BarEdge::Top => {
                 layer.set_anchor(Anchor::TOP | Anchor::LEFT | Anchor::RIGHT);
                 layer.set_size(0, thick);
+                layer.set_margin(m, m, 0, m);
             }
             BarEdge::Left => {
                 layer.set_anchor(Anchor::LEFT | Anchor::TOP | Anchor::BOTTOM);
                 layer.set_size(thick, 0);
+                layer.set_margin(m, 0, m, m);
             }
             BarEdge::Right => {
                 layer.set_anchor(Anchor::RIGHT | Anchor::TOP | Anchor::BOTTOM);
                 layer.set_size(thick, 0);
+                layer.set_margin(m, m, m, 0);
             }
         }
-        layer.set_margin(0, 0, 0, 0);
         layer.set_exclusive_zone(thick as i32);
         layer.commit();
     }
@@ -641,27 +670,31 @@ impl AppState {
     fn menu_layer_anchor_margin(
         edge: BarEdge,
         thick: u32,
+        style: BarStyle,
+        gap_outer: u8,
         m_anchor: MenuAnchor,
     ) -> (Anchor, i32, i32, i32, i32) {
-        let gap_m = (thick as i32) + 8;
+        let m = bar_float_margin(style, gap_outer);
+        let gap_m = (thick as i32) + m + 8;
+        let side_m = MENU_MARGIN_SIDE.max(m);
         match (edge, m_anchor) {
-            (BarEdge::Bottom, MenuAnchor::Left) => (Anchor::BOTTOM | Anchor::LEFT, 0, 0, gap_m, MENU_MARGIN_SIDE),
+            (BarEdge::Bottom, MenuAnchor::Left) => (Anchor::BOTTOM | Anchor::LEFT, 0, 0, gap_m, side_m),
             (BarEdge::Bottom, MenuAnchor::Center) => (Anchor::BOTTOM, 0, 0, gap_m, 0),
-            (BarEdge::Bottom, MenuAnchor::Right) => (Anchor::BOTTOM | Anchor::RIGHT, 0, MENU_MARGIN_SIDE, gap_m, 0),
-            (BarEdge::Top, MenuAnchor::Left) => (Anchor::TOP | Anchor::LEFT, gap_m, 0, 0, MENU_MARGIN_SIDE),
+            (BarEdge::Bottom, MenuAnchor::Right) => (Anchor::BOTTOM | Anchor::RIGHT, 0, side_m, gap_m, 0),
+            (BarEdge::Top, MenuAnchor::Left) => (Anchor::TOP | Anchor::LEFT, gap_m, 0, 0, side_m),
             (BarEdge::Top, MenuAnchor::Center) => (Anchor::TOP, gap_m, 0, 0, 0),
-            (BarEdge::Top, MenuAnchor::Right) => (Anchor::TOP | Anchor::RIGHT, gap_m, MENU_MARGIN_SIDE, 0, 0),
-            (BarEdge::Left, MenuAnchor::Left) => (Anchor::TOP | Anchor::LEFT, MENU_MARGIN_SIDE, 0, 0, gap_m),
+            (BarEdge::Top, MenuAnchor::Right) => (Anchor::TOP | Anchor::RIGHT, gap_m, side_m, 0, 0),
+            (BarEdge::Left, MenuAnchor::Left) => (Anchor::TOP | Anchor::LEFT, side_m, 0, 0, gap_m),
             (BarEdge::Left, MenuAnchor::Center) => (Anchor::LEFT, 0, 0, 0, gap_m),
-            (BarEdge::Left, MenuAnchor::Right) => (Anchor::BOTTOM | Anchor::LEFT, 0, 0, MENU_MARGIN_SIDE, gap_m),
-            (BarEdge::Right, MenuAnchor::Left) => (Anchor::TOP | Anchor::RIGHT, MENU_MARGIN_SIDE, gap_m, 0, 0),
+            (BarEdge::Left, MenuAnchor::Right) => (Anchor::BOTTOM | Anchor::LEFT, 0, 0, side_m, gap_m),
+            (BarEdge::Right, MenuAnchor::Left) => (Anchor::TOP | Anchor::RIGHT, side_m, gap_m, 0, 0),
             (BarEdge::Right, MenuAnchor::Center) => (Anchor::RIGHT, 0, gap_m, 0, 0),
-            (BarEdge::Right, MenuAnchor::Right) => (Anchor::BOTTOM | Anchor::RIGHT, 0, gap_m, MENU_MARGIN_SIDE, 0),
+            (BarEdge::Right, MenuAnchor::Right) => (Anchor::BOTTOM | Anchor::RIGHT, 0, gap_m, side_m, 0),
         }
     }
 
-    fn backdrop_margins(edge: BarEdge, thick: u32) -> (i32, i32, i32, i32) {
-        let t = thick as i32;
+    fn backdrop_margins(edge: BarEdge, thick: u32, style: BarStyle, gap_outer: u8) -> (i32, i32, i32, i32) {
+        let t = (thick as i32) + bar_float_margin(style, gap_outer);
         match edge {
             BarEdge::Bottom => (0, 0, t, 0),
             BarEdge::Top => (t, 0, 0, 0),
@@ -672,32 +705,36 @@ impl AppState {
 
     fn reconfigure_all_bars(&mut self) {
         let edge = self.menu.shell_config.bar_edge;
+        let style = self.menu.shell_config.bar_style;
+        let gap_outer = self.menu.shell_config.window_gap_outer;
         let thick = bar_thickness(
             edge,
             self.menu.shell_config.dock_size,
             self.menu.shell_config.widget_padding_v,
         );
         for bar in &mut self.bars {
-            Self::apply_bar_surface_config(&bar.layer, edge, thick);
+            Self::apply_bar_surface_config(&bar.layer, edge, thick, style, gap_outer);
             bar.trigger = None;
             bar.fullscreen_active = false;
             bar.dirty = true;
         }
         self.sync_fullscreen_triggers();
+        let desk_res = thick + (bar_float_margin(style, gap_outer) as u32);
         if let Some(ref mut d) = self.desktop {
-            d.state.set_bar_layout(edge, thick);
+            d.state.set_bar_layout(edge, desk_res);
             d.dirty = true;
         }
         self.request_desktop_redraw();
 
-        let (bt, br, bb, bl) = Self::backdrop_margins(edge, thick);
+        let (bt, br, bb, bl) = Self::backdrop_margins(edge, thick, style, gap_outer);
         for bo in &self.backdrop_overlays {
             bo.layer.set_margin(bt, br, bb, bl);
             bo.layer.commit();
         }
         if let (Some(kind), Some(ref mo)) = (self.menu.kind, self.menu_overlay.as_ref()) {
             if kind != MenuKind::DesktopContext {
-                let (anc, mt, mr, mb, ml) = Self::menu_layer_anchor_margin(edge, thick, kind.anchor());
+                let (anc, mt, mr, mb, ml) =
+                    Self::menu_layer_anchor_margin(edge, thick, style, gap_outer, kind.anchor());
                 mo.layer.set_anchor(anc);
                 mo.layer.set_margin(mt, mr, mb, ml);
                 mo.layer.commit();
@@ -1067,6 +1104,18 @@ impl AppState {
         });
     }
 
+    fn sync_folder_accent(&self) {
+        let custom = self.menu.shell_config.folder_accent_custom;
+        let hue = self.menu.shell_config.folder_accent_hue;
+        let sat = self.menu.shell_config.folder_accent_sat;
+        let tx = self.bg_tx.clone();
+        thread::spawn(move || {
+            if crate::system::apply_folder_accent_theme(custom, hue, sat) {
+                let _ = tx.send(BgMessage::FolderIconsUpdated);
+            }
+        });
+    }
+
     fn apply_wallpaper_dim_to_index(&mut self, idx: usize, force: bool) {
         let dim = self.menu.shell_config.wallpaper_dim.min(85);
         let Some(ref sp_mgr) = self.single_pixel_mgr else {
@@ -1129,7 +1178,156 @@ impl AppState {
         });
     }
 
-    fn recreate_wallpaper_dims(&mut self) {
+    fn active_anim_scene(&self) -> Option<crate::wp_anim::AnimScene> {
+        let wp = if !self.menu.current_wp.is_empty() {
+            self.menu.current_wp.clone()
+        } else {
+            crate::system::get_current_wallpaper()
+        };
+        crate::wp_anim::AnimScene::from_wallpaper_path(&wp)
+    }
+
+    fn create_wallpaper_anim_for_output(&mut self, output: &wl_output::WlOutput) {
+        let Some(ref vp_mgr) = self.viewporter else {
+            return;
+        };
+        let Ok(pool) = SlotPool::new((WP_ANIM_W * WP_ANIM_H * 4 * 2) as usize, &self.shm_state) else {
+            return;
+        };
+        let qh = self.qh.clone();
+        let surf = self.compositor_state.create_surface(&qh);
+        if let Ok(empty_region) = Region::new(&self.compositor_state) {
+            surf.set_input_region(Some(empty_region.wl_region()));
+        }
+        let layer = self.layer_shell.create_layer_surface(
+            &qh,
+            surf,
+            Layer::Background,
+            Some("mango-wallpaper-anim"),
+            Some(output),
+        );
+        layer.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
+        layer.set_margin(0, 0, 0, 0);
+        layer.set_exclusive_zone(-1);
+        layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+        layer.set_size(0, 0);
+        let viewport = vp_mgr.get_viewport(layer.wl_surface(), &qh, ());
+        layer.commit();
+        self.wallpaper_anims.push(WallpaperAnimOverlay {
+            output: output.clone(),
+            layer,
+            viewport,
+            pool,
+            width: 0,
+            height: 0,
+            configured: false,
+            frame_pending: false,
+            frame_sent_at: None,
+        });
+    }
+
+    fn sync_wallpaper_anim(&mut self) {
+        let want = self.menu.shell_config.wallpaper_anim_enabled && self.active_anim_scene().is_some();
+        if !want {
+            for wa in self.wallpaper_anims.drain(..) {
+                wa.viewport.destroy();
+            }
+            self.anim_pixmap = None;
+            return;
+        }
+        let mut outputs: Vec<wl_output::WlOutput> = Vec::with_capacity(self.bars.len());
+        for b in &self.bars {
+            if !outputs.iter().any(|o| o.id() == b.output.id()) {
+                outputs.push(b.output.clone());
+            }
+        }
+        self.wallpaper_anims
+            .retain(|wa| outputs.iter().any(|o| o.id() == wa.output.id()));
+        let mut added = false;
+        for out in outputs {
+            if !self.wallpaper_anims.iter().any(|wa| wa.output.id() == out.id()) {
+                self.create_wallpaper_anim_for_output(&out);
+                added = true;
+            }
+        }
+        if added {
+            // Keep dim overlay above animation overlay in Background z-order
+            self.recreate_wallpaper_dims_only();
+        }
+    }
+
+    fn tick_wallpaper_anim(&mut self) {
+        let Some(scene) = self.active_anim_scene() else {
+            return;
+        };
+        if !self.menu.shell_config.wallpaper_anim_enabled || self.wallpaper_anims.is_empty() {
+            return;
+        }
+        let any_visible = self.wallpaper_anims.iter().any(|wa| {
+            let fs = self
+                .bars
+                .iter()
+                .any(|b| b.output.id() == wa.output.id() && b.fullscreen_active);
+            wa.configured && wa.width > 0 && wa.height > 0 && !fs
+        });
+        if !any_visible {
+            return;
+        }
+        if self.anim_pixmap.is_none() {
+            self.anim_pixmap = tiny_skia::Pixmap::new(WP_ANIM_W, WP_ANIM_H);
+        }
+        let Some(ref mut pm) = self.anim_pixmap else {
+            return;
+        };
+        let t = self.anim_start.elapsed().as_secs_f32();
+        crate::wp_anim::render_anim_frame(scene, pm, t);
+        let src_bytes = pm.data();
+        let bars_ref = &self.bars;
+        let qh = &self.qh;
+        for wa in &mut self.wallpaper_anims {
+            if !wa.configured || wa.width == 0 || wa.height == 0 {
+                continue;
+            }
+            if bars_ref
+                .iter()
+                .any(|b| b.output.id() == wa.output.id() && b.fullscreen_active)
+            {
+                continue;
+            }
+            if wa.frame_pending
+                && wa
+                    .frame_sent_at
+                    .map_or(false, |st| st.elapsed() < Duration::from_millis(120))
+            {
+                continue;
+            }
+            let Ok((buf, dst)) = wa.pool.create_buffer(
+                WP_ANIM_W as i32,
+                WP_ANIM_H as i32,
+                (WP_ANIM_W * 4) as i32,
+                wl_shm::Format::Argb8888,
+            ) else {
+                continue;
+            };
+            for (s, d) in src_bytes.chunks_exact(4).zip(dst.chunks_exact_mut(4)) {
+                d[0] = s[2];
+                d[1] = s[1];
+                d[2] = s[0];
+                d[3] = s[3];
+            }
+            wa.viewport.set_destination(wa.width as i32, wa.height as i32);
+            let surf = wa.layer.wl_surface();
+            surf.set_buffer_scale(1);
+            let _ = buf.attach_to(surf);
+            surf.damage_buffer(0, 0, WP_ANIM_W as i32, WP_ANIM_H as i32);
+            surf.frame(qh, surf.clone());
+            surf.commit();
+            wa.frame_pending = true;
+            wa.frame_sent_at = Some(Instant::now());
+        }
+    }
+
+    fn recreate_wallpaper_dims_only(&mut self) {
         let mut outputs: Vec<wl_output::WlOutput> = Vec::with_capacity(self.bars.len());
         for b in &self.bars {
             if !outputs.iter().any(|o| o.id() == b.output.id()) {
@@ -1145,6 +1343,11 @@ impl AppState {
         for out in outputs {
             self.create_wallpaper_dim_for_output(&out);
         }
+    }
+
+    fn recreate_wallpaper_dims(&mut self) {
+        self.sync_wallpaper_anim();
+        self.recreate_wallpaper_dims_only();
     }
 
     fn update_wallpaper_dims(&mut self) {
@@ -1204,6 +1407,8 @@ impl AppState {
                 .show_desktop_tags
                 .get(&bar.connector)
                 .map(|(_, dt, _, _)| *dt);
+            let style = self.menu.shell_config.bar_style;
+            let bar_margin = bar_float_margin(style, self.menu.shell_config.window_gap_outer).max(0) as u32;
             let blur_strip = if self.menu.shell_config.blur_enabled {
                 let wp = if !self.menu.current_wp.is_empty() {
                     self.menu.current_wp.clone()
@@ -1217,6 +1422,8 @@ impl AppState {
                     bar.width,
                     bar.height,
                     edge,
+                    bar_margin,
+                    bar_margin,
                     self.menu.shell_config.blur_strength,
                     self.menu.shell_config.wallpaper_dim,
                 )
@@ -1233,10 +1440,13 @@ impl AppState {
                 bar.width,
                 bar.height,
                 edge,
+                style,
+                self.menu.shell_config.border_radius,
                 dock_size,
                 self.menu.shell_config.widget_padding,
                 self.menu.shell_config.widget_padding_v,
                 self.menu.shell_config.inner_border,
+                self.menu.shell_config.overlay_border,
                 blur_ref,
                 bar.scale,
                 &self.theme,
@@ -1264,6 +1474,14 @@ impl AppState {
             };
             rendered.canvas.write_wl_argb8888(data);
             let surf = bar.layer.wl_surface();
+            if let Some((rx, ry, rw, rh)) = rendered.capsule_rect {
+                if let Ok(region) = Region::new(&self.compositor_state) {
+                    region.add(rx, ry, rw, rh);
+                    surf.set_input_region(Some(region.wl_region()));
+                }
+            } else {
+                surf.set_input_region(None);
+            }
             surf.set_buffer_scale(bar.scale);
             let _ = buf.attach_to(surf);
             surf.damage_buffer(0, 0, pw, ph);
@@ -1355,10 +1573,22 @@ impl AppState {
                         let top = dy.clamp(8, (dh - h as i32 - 8).max(8));
                         (Anchor::TOP | Anchor::LEFT, top, 0, 0, left)
                     } else {
-                        Self::menu_layer_anchor_margin(edge, thick, MenuAnchor::Left)
+                        Self::menu_layer_anchor_margin(
+                            edge,
+                            thick,
+                            self.menu.shell_config.bar_style,
+                            self.menu.shell_config.window_gap_outer,
+                            MenuAnchor::Left,
+                        )
                     }
                 } else {
-                    Self::menu_layer_anchor_margin(edge, thick, kind.anchor())
+                    Self::menu_layer_anchor_margin(
+                        edge,
+                        thick,
+                        self.menu.shell_config.bar_style,
+                        self.menu.shell_config.window_gap_outer,
+                        kind.anchor(),
+                    )
                 };
                 let raw_x = if anc.contains(Anchor::LEFT) {
                     ml
@@ -1470,14 +1700,24 @@ impl AppState {
                     mlayer.set_anchor(Anchor::TOP | Anchor::LEFT);
                     mlayer.set_margin(top, 0, 0, left);
                 } else {
-                    let (anc, mt, mr, mb, ml) =
-                        Self::menu_layer_anchor_margin(edge, thick, MenuAnchor::Left);
+                    let (anc, mt, mr, mb, ml) = Self::menu_layer_anchor_margin(
+                        edge,
+                        thick,
+                        self.menu.shell_config.bar_style,
+                        self.menu.shell_config.window_gap_outer,
+                        MenuAnchor::Left,
+                    );
                     mlayer.set_anchor(anc);
                     mlayer.set_margin(mt, mr, mb, ml);
                 }
             } else {
-                let (anc, mt, mr, mb, ml) =
-                    Self::menu_layer_anchor_margin(edge, thick, kind.anchor());
+                let (anc, mt, mr, mb, ml) = Self::menu_layer_anchor_margin(
+                    edge,
+                    thick,
+                    self.menu.shell_config.bar_style,
+                    self.menu.shell_config.window_gap_outer,
+                    kind.anchor(),
+                );
                 mlayer.set_anchor(anc);
                 mlayer.set_margin(mt, mr, mb, ml);
             }
@@ -1507,7 +1747,12 @@ impl AppState {
             self.menu.shell_config.dock_size,
             self.menu.shell_config.widget_padding_v,
         );
-        let (mt, mr, mb, ml) = Self::backdrop_margins(edge, thick);
+        let (mt, mr, mb, ml) = Self::backdrop_margins(
+            edge,
+            thick,
+            self.menu.shell_config.bar_style,
+            self.menu.shell_config.window_gap_outer,
+        );
         for bar in &self.bars {
             if exclude_connector == Some(bar.connector.as_str()) {
                 continue;
@@ -2065,6 +2310,21 @@ impl AppState {
                 }
                 self.redraw_menu();
             }
+            MenuEventResult::ApplyWallpaperAnim => {
+                self.sync_wallpaper_anim();
+                self.tick_wallpaper_anim();
+                if let Some(ref mut mo) = self.menu_overlay {
+                    mo.dirty = true;
+                }
+                self.redraw_menu();
+            }
+            MenuEventResult::ApplyFolderAccent => {
+                self.sync_folder_accent();
+                if let Some(ref mut mo) = self.menu_overlay {
+                    mo.dirty = true;
+                }
+                self.redraw_menu();
+            }
             MenuEventResult::PickWallpaperDir => {
                 let target_conn = (!self.menu.target_connector.is_empty())
                     .then(|| self.menu.target_connector.clone());
@@ -2089,6 +2349,7 @@ impl AppState {
                 self.text.set_font_weight(self.menu.shell_config.font_weight);
                 crate::icons::set_icon_scale_pct(self.menu.shell_config.icon_scale);
                 self.theme = load_effective_theme(&self.menu.shell_config);
+                self.sync_wallpaper_anim();
                 self.update_wallpaper_dims();
                 self.reconfigure_all_bars();
                 self.request_desktop_redraw();
@@ -2097,9 +2358,11 @@ impl AppState {
                 }
                 self.redraw_menu();
                 self.sync_mango_window_style();
+                self.sync_folder_accent();
                 let gi = self.menu.shell_config.window_gap_inner;
                 let go = self.menu.shell_config.window_gap_outer;
-                thread::spawn(move || apply_mango_gaps_config(gi, go));
+                let br = self.menu.shell_config.border_radius;
+                thread::spawn(move || apply_mango_geometry_config(gi, go, br));
             }
             MenuEventResult::MediaAction(act) => {
                 self.trigger_media_action(act);
@@ -2373,6 +2636,14 @@ impl CompositorHandler for AppState {
             if redraw_bars {
                 self.redraw_dirty_bars();
             }
+            return;
+        }
+        for wa in &mut self.wallpaper_anims {
+            if wa.layer.wl_surface().id().protocol_id() == sid {
+                wa.frame_pending = false;
+                wa.frame_sent_at = None;
+                break;
+            }
         }
     }
 
@@ -2425,15 +2696,20 @@ impl OutputHandler for AppState {
             Some(&output),
         );
         let edge = self.menu.shell_config.bar_edge;
+        let style = self.menu.shell_config.bar_style;
+        let gap_outer = self.menu.shell_config.window_gap_outer;
         let thick = bar_thickness(
             edge,
             self.menu.shell_config.dock_size,
             self.menu.shell_config.widget_padding_v,
         );
-        Self::apply_bar_surface_config(&layer, edge, thick);
+        Self::apply_bar_surface_config(&layer, edge, thick, style, gap_outer);
 
         self.gamma.add_output(&output, qh);
 
+        if self.menu.shell_config.wallpaper_anim_enabled && self.active_anim_scene().is_some() {
+            self.create_wallpaper_anim_for_output(&output);
+        }
         self.create_wallpaper_dim_for_output(&output);
 
         let want_desktop = connector == "DP-3"
@@ -2455,7 +2731,7 @@ impl OutputHandler for AppState {
                 dlayer.set_size(0, 0);
                 dlayer.commit();
                 let mut dstate = DesktopState::new();
-                dstate.set_bar_layout(edge, thick);
+                dstate.set_bar_layout(edge, thick + (bar_float_margin(style, gap_outer) as u32));
                 self.desktop = Some(DesktopOverlay {
                     output: output.clone(),
                     connector: connector.clone(),
@@ -2587,6 +2863,15 @@ impl LayerShellHandler for AppState {
             }
         }
         if let Some(pos) = self
+            .wallpaper_anims
+            .iter()
+            .position(|wa| wa.layer.wl_surface().id().protocol_id() == sid)
+        {
+            let wa = self.wallpaper_anims.remove(pos);
+            wa.viewport.destroy();
+            return;
+        }
+        if let Some(pos) = self
             .wallpaper_dims
             .iter()
             .position(|wd| wd.layer.wl_surface().id().protocol_id() == sid)
@@ -2646,6 +2931,17 @@ impl LayerShellHandler for AppState {
                     Self::redraw_trigger(tr);
                     return;
                 }
+            }
+        }
+        for i in 0..self.wallpaper_anims.len() {
+            if self.wallpaper_anims[i].layer.wl_surface().id().protocol_id() == sid {
+                if configure.new_size.0 > 0 && configure.new_size.1 > 0 {
+                    self.wallpaper_anims[i].width = configure.new_size.0;
+                    self.wallpaper_anims[i].height = configure.new_size.1;
+                }
+                self.wallpaper_anims[i].configured = true;
+                self.tick_wallpaper_anim();
+                return;
             }
         }
         for i in 0..self.wallpaper_dims.len() {
@@ -3628,7 +3924,11 @@ impl PointerHandler for AppState {
                         let was_slider_drag = self.menu.is_dragging_slider();
                         let was_blur_drag = self.menu.blur_dragging;
                         let was_border_drag = self.menu.border_hue_dragging;
-                        let was_gap_drag = self.menu.gap_inner_dragging || self.menu.gap_outer_dragging;
+                        let was_folder_hue_drag = self.menu.folder_accent_hue_dragging;
+                        let was_geom_drag = self.menu.gap_inner_dragging
+                            || self.menu.gap_outer_dragging
+                            || self.menu.border_radius_dragging;
+                        let was_outer_gap_drag = self.menu.gap_outer_dragging;
                         let was_svg_hue_drag = self.menu.svg_hue_dragging;
                         self.menu.stop_slider_drag();
                         if was_svg_hue_drag {
@@ -3649,10 +3949,17 @@ impl PointerHandler for AppState {
                         if was_blur_drag || (was_border_drag && self.menu.shell_config.window_sync_bar) {
                             self.sync_mango_window_style();
                         }
-                        if was_gap_drag {
+                        if was_folder_hue_drag {
+                            self.sync_folder_accent();
+                        }
+                        if was_outer_gap_drag && self.menu.shell_config.bar_style != BarStyle::Full {
+                            self.reconfigure_all_bars();
+                        }
+                        if was_geom_drag {
                             let gi = self.menu.shell_config.window_gap_inner;
                             let go = self.menu.shell_config.window_gap_outer;
-                            thread::spawn(move || apply_mango_gaps_config(gi, go));
+                            let br = self.menu.shell_config.border_radius;
+                            thread::spawn(move || apply_mango_geometry_config(gi, go, br));
                         }
                         let (px, py) = (ev.position.0 as f32, ev.position.1 as f32);
                         if matches!(self.pointer_target, Some(PointerTarget::Capture)) {
@@ -4331,6 +4638,12 @@ fn handle_bg_message(msg: BgMessage, state: &mut AppState) {
                 state.open_menu(MenuKind::Wallpaper, target_conn.as_deref());
             }
         }
+        BgMessage::FolderIconsUpdated => {
+            state.menu.icon_resolver.clear_cache();
+            state.mark_all_bars_dirty();
+            state.redraw_dirty_bars();
+            state.request_desktop_redraw();
+        }
         BgMessage::FanChanged => {
             state.menu.fan_busy = false;
             state.menu.fan_state = read_fan_state();
@@ -4426,6 +4739,9 @@ fn main() {
         bars: Vec::new(),
         dock_drag: None,
         dock_unpinned_order: Vec::new(),
+        wallpaper_anims: Vec::new(),
+        anim_pixmap: None,
+        anim_start: Instant::now(),
         wallpaper_dims: Vec::new(),
         hot_corners: Vec::new(),
         last_hot_corner: Instant::now() - Duration::from_secs(10),
@@ -4484,6 +4800,14 @@ fn main() {
         if let channel::Event::Msg(msg) = event {
             handle_bg_message(msg, state);
         }
+    });
+
+    // 50ms animation tick for lightweight native Lofi wallpaper animations (paused in fullscreen)
+    let _ = loop_handle.insert_source(Timer::from_duration(Duration::from_millis(50)), move |_, _, state| {
+        if state.menu.shell_config.wallpaper_anim_enabled && state.active_anim_scene().is_some() {
+            state.tick_wallpaper_anim();
+        }
+        TimeoutAction::ToDuration(Duration::from_millis(50))
     });
 
     // Periodic 200ms loop tick: fullscreen auto-reveal timeout, clock & scheduled status refreshes

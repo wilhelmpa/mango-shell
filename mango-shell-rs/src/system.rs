@@ -1290,6 +1290,14 @@ fn default_border_hue() -> u16 {
     360
 }
 
+fn default_folder_accent_hue() -> u16 {
+    212
+}
+
+fn default_folder_accent_sat() -> u8 {
+    75
+}
+
 fn default_widget_padding() -> u8 {
     7
 }
@@ -1312,6 +1320,31 @@ fn default_fg_main_light() -> u8 {
 
 fn default_fg_muted_light() -> u8 {
     74
+}
+
+fn default_border_radius() -> u8 {
+    12
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BarStyle {
+    Full,
+    Floating,
+    Dock,
+}
+
+impl Default for BarStyle {
+    fn default() -> Self {
+        Self::Full
+    }
+}
+
+pub fn bar_float_margin(style: BarStyle, window_gap_outer: u8) -> i32 {
+    match style {
+        BarStyle::Full => 0,
+        BarStyle::Floating | BarStyle::Dock => (window_gap_outer.min(24) as i32).max(4),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1390,6 +1423,12 @@ pub struct ShellConfig {
     pub dock_size: u8,
     #[serde(default)]
     pub bar_edge: BarEdge,
+    #[serde(default)]
+    pub bar_style: BarStyle,
+    #[serde(default = "default_border_radius")]
+    pub border_radius: u8,
+    #[serde(default = "default_true")]
+    pub wallpaper_anim_enabled: bool,
     #[serde(default, skip_serializing)]
     pub calendar_ics_urls: Vec<String>,
     #[serde(default)]
@@ -1412,6 +1451,12 @@ pub struct ShellConfig {
     pub border_hue: u16,
     #[serde(default)]
     pub border_sat: u8,
+    #[serde(default)]
+    pub folder_accent_custom: bool,
+    #[serde(default = "default_folder_accent_hue")]
+    pub folder_accent_hue: u16,
+    #[serde(default = "default_folder_accent_sat")]
+    pub folder_accent_sat: u8,
     #[serde(default = "default_widget_padding")]
     pub widget_padding: u8,
     #[serde(default = "default_widget_padding_v")]
@@ -1464,6 +1509,9 @@ impl Default for ShellConfig {
             font_scale: 100,
             dock_size: 25,
             bar_edge: BarEdge::Bottom,
+            bar_style: BarStyle::Full,
+            border_radius: 12,
+            wallpaper_anim_enabled: true,
             calendar_ics_urls: Vec::new(),
             overlay_border: false,
             inner_border: false,
@@ -1475,6 +1523,9 @@ impl Default for ShellConfig {
             border_custom_color: false,
             border_hue: 360,
             border_sat: 0,
+            folder_accent_custom: false,
+            folder_accent_hue: 212,
+            folder_accent_sat: 75,
             widget_padding: 7,
             widget_padding_v: 5,
             window_gap_inner: 8,
@@ -1543,6 +1594,9 @@ impl ShellConfig {
             && self.font_scale == d.font_scale
             && self.dock_size == d.dock_size
             && self.bar_edge == d.bar_edge
+            && self.bar_style == d.bar_style
+            && self.border_radius == d.border_radius
+            && self.wallpaper_anim_enabled == d.wallpaper_anim_enabled
             && self.overlay_border == d.overlay_border
             && self.inner_border == d.inner_border
             && self.widget_opacity == d.widget_opacity
@@ -1552,6 +1606,9 @@ impl ShellConfig {
             && self.border_custom_color == d.border_custom_color
             && self.border_hue == d.border_hue
             && self.border_sat == d.border_sat
+            && self.folder_accent_custom == d.folder_accent_custom
+            && self.folder_accent_hue == d.folder_accent_hue
+            && self.folder_accent_sat == d.folder_accent_sat
             && self.widget_padding == d.widget_padding
             && self.widget_padding_v == d.widget_padding_v
             && self.window_gap_inner == d.window_gap_inner
@@ -1675,7 +1732,157 @@ pub fn apply_mango_window_style(
     }
 }
 
-pub fn apply_mango_gaps_config(inner: u8, outer: u8) {
+fn recolor_folder_accent_pixel(r: u8, g: u8, b: u8, hue: u16, sat: u8) -> (u8, u8, u8) {
+    let (_, l, s) = crate::theme::rgb_to_hls(crate::theme::Rgba::new(r, g, b, 255));
+    if s <= 0.12 {
+        return (r, g, b);
+    }
+    let out = if sat <= 2 {
+        let new_l = if hue >= 180 {
+            (l * 1.18).clamp(0.0, 0.84)
+        } else {
+            (l * 0.62).clamp(0.16, 1.0)
+        };
+        crate::theme::hls_to_rgba(0.0, new_l, 0.0, 255)
+    } else {
+        let new_h = (hue % 360) as f32;
+        let new_s = (s * (sat as f32 / 75.0)).clamp(0.0, 1.0);
+        crate::theme::hls_to_rgba(new_h, l, new_s, 255)
+    };
+    (out.r, out.g, out.b)
+}
+
+fn collect_places_icon_files(dir: &Path, theme_root: &Path, in_places: bool, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if meta.is_dir() {
+            if name == "symbolic" {
+                continue;
+            }
+            collect_places_icon_files(&path, theme_root, in_places || name == "places", out);
+        } else if meta.is_file() && in_places {
+            let low = name.to_ascii_lowercase();
+            if low.ends_with(".png") || low.ends_with(".svg") {
+                if let Ok(rel) = path.strip_prefix(theme_root) {
+                    out.push(rel.to_path_buf());
+                }
+            }
+        }
+    }
+}
+
+pub fn apply_folder_accent_theme(custom: bool, hue: u16, sat: u8) -> bool {
+    let _guard = MANGO_CONF_LOCK.get_or_init(|| Mutex::new(())).lock();
+    let theme_name = crate::icons::detect_icon_theme();
+    let icons_base = home_dir().join(".local/share/icons");
+    let theme_dir = icons_base.join(&theme_name);
+    if !theme_dir.is_dir() {
+        return false;
+    }
+    let backup_dir = icons_base.join(format!(".{theme_name}-places-orig"));
+    if !custom && !backup_dir.is_dir() {
+        return false;
+    }
+
+    let mut rel_files = Vec::new();
+    collect_places_icon_files(&theme_dir, &theme_dir, false, &mut rel_files);
+    if rel_files.is_empty() {
+        return false;
+    }
+
+    let accent_rgb = if sat <= 2 {
+        let l = if hue >= 180 { 0.68 } else { 0.34 };
+        crate::theme::hls_to_rgba(0.0, l, 0.0, 255)
+    } else {
+        crate::theme::hls_to_rgba((hue % 360) as f32, 0.50, (sat as f32 / 100.0).clamp(0.15, 0.95), 255)
+    };
+    let accent_hex = format!("#{:02x}{:02x}{:02x}", accent_rgb.r, accent_rgb.g, accent_rgb.b);
+
+    let mut touched = 0usize;
+    for rel in &rel_files {
+        let live_path = theme_dir.join(rel);
+        let orig_path = backup_dir.join(rel);
+        if !orig_path.is_file() {
+            if let Some(parent) = orig_path.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            if fs::copy(&live_path, &orig_path).is_err() {
+                continue;
+            }
+        }
+        let low = rel.to_string_lossy().to_ascii_lowercase();
+        if !custom {
+            if fs::copy(&orig_path, &live_path).is_ok() {
+                touched += 1;
+            }
+        } else if low.ends_with(".png") {
+            let Ok(img) = image::open(&orig_path) else {
+                continue;
+            };
+            let mut rgba = img.to_rgba8();
+            for px in rgba.pixels_mut() {
+                if px[3] > 0 {
+                    let (nr, ng, nb) = recolor_folder_accent_pixel(px[0], px[1], px[2], hue, sat);
+                    px[0] = nr;
+                    px[1] = ng;
+                    px[2] = nb;
+                }
+            }
+            if rgba.save_with_format(&live_path, image::ImageFormat::Png).is_ok() {
+                touched += 1;
+            }
+        } else if low.ends_with(".svg") {
+            let Ok(raw) = fs::read_to_string(&orig_path) else {
+                continue;
+            };
+            let updated = raw.replace("#89a3c2", &accent_hex).replace("color:#89a3c2", &format!("color:{accent_hex}"));
+            if fs::write(&live_path, updated).is_ok() {
+                touched += 1;
+            }
+        }
+    }
+
+    if touched == 0 {
+        return false;
+    }
+
+    let _ = Command::new("gtk-update-icon-cache")
+        .args(["-f", "-t"])
+        .arg(&theme_dir)
+        .output();
+    let _ = Command::new("gtk4-update-icon-cache")
+        .args(["-f", "-t"])
+        .arg(&theme_dir)
+        .output();
+
+    if theme_name != "Adwaita" {
+        if let Some(cur) = run_capture("gsettings", &["get", "org.gnome.desktop.interface", "icon-theme"]) {
+            let clean = cur.trim().trim_matches('\'').trim_matches('"');
+            if clean == theme_name {
+                let _ = Command::new("gsettings")
+                    .args(["set", "org.gnome.desktop.interface", "icon-theme", "Adwaita"])
+                    .output();
+                std::thread::sleep(std::time::Duration::from_millis(30));
+                let _ = Command::new("gsettings")
+                    .args(["set", "org.gnome.desktop.interface", "icon-theme", &theme_name])
+                    .output();
+            }
+        }
+    }
+    true
+}
+
+pub fn apply_mango_geometry_config(inner: u8, outer: u8, border_radius: u8) {
     let _guard = MANGO_CONF_LOCK.get_or_init(|| Mutex::new(())).lock();
     let cfg_path = home_dir().join(".config/mango/config.conf");
     let Ok(raw) = fs::read_to_string(&cfg_path) else {
@@ -1683,6 +1890,7 @@ pub fn apply_mango_gaps_config(inner: u8, outer: u8) {
     };
     let gi = inner.min(24);
     let go = outer.min(24);
+    let br = border_radius.min(24);
     let mut out = String::with_capacity(raw.len() + 32);
     for line in raw.lines() {
         let t = line.trim();
@@ -1694,10 +1902,20 @@ pub fn apply_mango_gaps_config(inner: u8, outer: u8) {
             out.push_str(&format!("gap_outer_horizontal={go}\n"));
         } else if t.starts_with("gap_outer_vertical=") {
             out.push_str(&format!("gap_outer_vertical={go}\n"));
+        } else if t.starts_with("border_radius=") {
+            out.push_str(&format!("border_radius={br}\n"));
         } else {
             out.push_str(line);
             out.push('\n');
         }
+    }
+    let norm_raw = if raw.ends_with('\n') {
+        raw
+    } else {
+        format!("{raw}\n")
+    };
+    if out == norm_raw {
+        return;
     }
     let tmp = cfg_path.with_extension("conf.tmp");
     if fs::write(&tmp, out).is_ok() {
@@ -2843,5 +3061,32 @@ mod tests {
         let hex = &mono[pos + 13..pos + 19];
         assert_eq!(&hex[0..2], &hex[2..4]);
         assert_eq!(&hex[2..4], &hex[4..6]);
+    }
+
+    #[test]
+    fn test_bar_style_and_float_margin() {
+        use super::{bar_float_margin, BarStyle, ShellConfig};
+        let cfg: ShellConfig = serde_json::from_str("{}").expect("default ShellConfig");
+        assert_eq!(cfg.bar_style, BarStyle::Full);
+        assert_eq!(cfg.border_radius, 12);
+        assert!(cfg.wallpaper_anim_enabled);
+        assert_eq!(bar_float_margin(BarStyle::Full, 12), 0);
+        assert_eq!(bar_float_margin(BarStyle::Floating, 0), 4);
+        assert_eq!(bar_float_margin(BarStyle::Floating, 12), 12);
+        assert_eq!(bar_float_margin(BarStyle::Dock, 30), 24);
+    }
+
+    #[test]
+    fn test_recolor_folder_accent_pixel() {
+        use super::recolor_folder_accent_pixel;
+        // Neutral gray folder body must stay untouched
+        assert_eq!(recolor_folder_accent_pixel(110, 110, 110, 152, 70), (110, 110, 110));
+        // Saturated Yaru blue shifts to emerald green
+        let (gr, gg, gb) = recolor_folder_accent_pixel(12, 110, 214, 152, 70);
+        assert!(gg > gr && gg > gb, "expected green dominance, got ({gr},{gg},{gb})");
+        // Monochrome graphite / silver produces r == g == b
+        let (mr, mg, mb) = recolor_folder_accent_pixel(12, 110, 214, 360, 0);
+        assert_eq!(mr, mg);
+        assert_eq!(mg, mb);
     }
 }

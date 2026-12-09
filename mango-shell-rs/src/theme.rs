@@ -251,7 +251,7 @@ pub fn build_tonal_theme(hue_deg: f32, sat_pct: u8) -> Theme {
     t
 }
 
-fn rgb_to_hls(c: Rgba) -> (f32, f32, f32) {
+pub fn rgb_to_hls(c: Rgba) -> (f32, f32, f32) {
     let r = c.r as f32 / 255.0;
     let g = c.g as f32 / 255.0;
     let b = c.b as f32 / 255.0;
@@ -652,6 +652,8 @@ struct BarBlurKey {
     bar_w: u32,
     bar_h: u32,
     edge: BarEdge,
+    edge_margin: u32,
+    side_margin: u32,
     strength: u8,
     dim_pct: u8,
 }
@@ -823,6 +825,8 @@ pub fn get_bar_blur_strip(
     bar_w: u32,
     bar_h: u32,
     edge: BarEdge,
+    edge_margin: u32,
+    side_margin: u32,
     strength: u8,
     dim_pct: u8,
 ) -> Option<Arc<BarBlurStrip>> {
@@ -838,6 +842,8 @@ pub fn get_bar_blur_strip(
         bar_w,
         bar_h,
         edge,
+        edge_margin,
+        side_margin,
         strength: s_clamped,
         dim_pct: dim_clamped,
     };
@@ -865,34 +871,36 @@ pub fn get_bar_blur_strip(
     let sw = (bar_w / 2).max(16) as usize;
     let sh = (bar_h / 2).max(12) as usize;
     let pad = ((s_clamped as f32) * 1.4).ceil() as usize;
+    let em = edge_margin as f32;
+    let sm = side_margin as f32;
     let (lw, lh, lx0, ly0, buf_w, buf_h, crop_x, crop_y) = match edge {
         BarEdge::Bottom => {
             let max_extra = ((mh as usize) / 2).saturating_sub(sh);
             let ep = pad.min(max_extra);
             let bh = sh + ep;
             let logical_h = (bar_h as f32) + (ep as f32) * 2.0;
-            (bar_w as f32, logical_h, 0.0f32, (mh - logical_h).max(0.0), sw, bh, 0usize, ep)
+            (bar_w as f32, logical_h, sm, (mh - em - logical_h).max(0.0), sw, bh, 0usize, ep)
         }
         BarEdge::Top => {
             let max_extra = ((mh as usize) / 2).saturating_sub(sh);
             let ep = pad.min(max_extra);
             let bh = sh + ep;
             let logical_h = (bar_h as f32) + (ep as f32) * 2.0;
-            (bar_w as f32, logical_h, 0.0f32, 0.0f32, sw, bh, 0usize, 0usize)
+            (bar_w as f32, logical_h, sm, em.max(0.0), sw, bh, 0usize, 0usize)
         }
         BarEdge::Left => {
             let max_extra = ((mw as usize) / 2).saturating_sub(sw);
             let ep = pad.min(max_extra);
             let bw = sw + ep;
             let logical_w = (bar_w as f32) + (ep as f32) * 2.0;
-            (logical_w, bar_h as f32, 0.0f32, 0.0f32, bw, sh, 0usize, 0usize)
+            (logical_w, bar_h as f32, em.max(0.0), sm, bw, sh, 0usize, 0usize)
         }
         BarEdge::Right => {
             let max_extra = ((mw as usize) / 2).saturating_sub(sw);
             let ep = pad.min(max_extra);
             let bw = sw + ep;
             let logical_w = (bar_w as f32) + (ep as f32) * 2.0;
-            (logical_w, bar_h as f32, (mw - logical_w).max(0.0), 0.0f32, bw, sh, ep, 0usize)
+            (logical_w, bar_h as f32, (mw - em - logical_w).max(0.0), sm, bw, sh, ep, 0usize)
         }
     };
 

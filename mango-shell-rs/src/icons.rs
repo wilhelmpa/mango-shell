@@ -944,6 +944,11 @@ impl IconResolver {
         None
     }
 
+    pub fn clear_cache(&mut self) {
+        self.path_cache.clear();
+        self.raster_cache.clear();
+    }
+
     pub fn get_icon(&mut self, icon_name: &str, target_px: u32) -> Option<CachedIcon> {
         let key_name = icon_name.trim();
         if key_name.is_empty() {
@@ -961,7 +966,7 @@ impl IconResolver {
     }
 }
 
-fn detect_icon_theme() -> String {
+pub fn detect_icon_theme() -> String {
     let home = home_dir();
     for ini in [
         home.join(".config/gtk-4.0/settings.ini"),
