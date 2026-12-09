@@ -1714,7 +1714,7 @@ fn calendar_urls_path() -> PathBuf {
     home_dir().join(".config/mango/calendar-urls.local.json")
 }
 
-fn save_calendar_urls(urls: &[String]) {
+pub fn save_calendar_urls(urls: &[String]) {
     let p = calendar_urls_path();
     if let Some(parent) = p.parent() {
         let _ = fs::create_dir_all(parent);
@@ -1758,6 +1758,7 @@ pub fn load_shell_config() -> ShellConfig {
             }
         }
         save_shell_config(&cfg);
+        save_calendar_urls(&cfg.calendar_ics_urls);
     }
 
     cfg
@@ -1774,7 +1775,6 @@ pub fn save_shell_config(cfg: &ShellConfig) {
             let _ = fs::rename(&tmp, &p);
         }
     }
-    save_calendar_urls(&cfg.calendar_ics_urls);
 }
 
 pub fn match_app_for_client<'a>(apps: &'a [AppEntry], appid: &str) -> Option<&'a AppEntry> {
@@ -1902,19 +1902,31 @@ pub fn toggle_dnd() {
     let _ = run_capture("makoctl", &["mode", "-t", "do-not-disturb"]);
 }
 
-pub fn list_mako_history() -> Vec<NotifItem> {
-    let Some(raw) = run_capture("makoctl", &["history"]) else {
-        return Vec::new();
-    };
+fn current_mako_pid() -> u32 {
+    run_capture("pgrep", &["-xo", "mako"])
+        .and_then(|s| s.lines().next().and_then(|l| l.trim().parse::<u32>().ok()))
+        .unwrap_or(0)
+}
+
+fn notif_cleared_path() -> PathBuf {
+    home_dir().join(".cache/mango/notif-cleared")
+}
+
+fn read_cleared_notif_watermark() -> Option<(u32, u32)> {
+    let raw = fs::read_to_string(notif_cleared_path()).ok()?;
+    let mut parts = raw.split_whitespace();
+    let pid = parts.next()?.parse::<u32>().ok()?;
+    let max_id = parts.next()?.parse::<u32>().ok()?;
+    Some((pid, max_id))
+}
+
+fn parse_mako_text(raw: &str) -> Vec<NotifItem> {
     let mut items = Vec::new();
     let mut cur: Option<NotifItem> = None;
     for line in raw.lines() {
         if let Some(rest) = line.strip_prefix("Notification ") {
             if let Some(prev) = cur.take() {
                 items.push(prev);
-                if items.len() >= 20 {
-                    break;
-                }
             }
             if let Some((id_s, summary)) = rest.split_once(':') {
                 let id = id_s.trim().parse::<u32>().unwrap_or(0);
@@ -1935,15 +1947,62 @@ pub fn list_mako_history() -> Vec<NotifItem> {
         }
     }
     if let Some(last) = cur {
-        if items.len() < 20 {
-            items.push(last);
-        }
+        items.push(last);
     }
     items
 }
 
+fn all_mako_notifications() -> Vec<NotifItem> {
+    let mut items = Vec::new();
+    let mut seen_ids = HashSet::new();
+    for args in [&["list"][..], &["history"][..]] {
+        if let Some(raw) = run_capture("makoctl", args) {
+            for it in parse_mako_text(&raw) {
+                if it.id == 0 || seen_ids.insert(it.id) {
+                    items.push(it);
+                }
+            }
+        }
+    }
+    items.sort_by(|a, b| b.id.cmp(&a.id));
+    items
+}
+
+pub fn list_mako_history() -> Vec<NotifItem> {
+    let cur_pid = current_mako_pid();
+    let cleared_max = read_cleared_notif_watermark()
+        .filter(|&(saved_pid, _)| saved_pid != 0 && saved_pid == cur_pid)
+        .map(|(_, max_id)| max_id);
+
+    let mut items = all_mako_notifications();
+    if let Some(max_id) = cleared_max {
+        items.retain(|it| it.id > max_id);
+    }
+    items.truncate(20);
+    items
+}
+
 pub fn dismiss_all_mako() {
-    let _ = run_capture("makoctl", &["dismiss", "-a"]);
+    let mut max_id = all_mako_notifications()
+        .into_iter()
+        .map(|it| it.id)
+        .max()
+        .unwrap_or(0);
+    let _ = run_capture("makoctl", &["dismiss", "-a", "-h"]);
+    if let Some(m2) = all_mako_notifications().into_iter().map(|it| it.id).max() {
+        max_id = max_id.max(m2);
+    }
+    let cur_pid = current_mako_pid();
+    if cur_pid != 0 && max_id > 0 {
+        let p = notif_cleared_path();
+        if let Some(parent) = p.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let tmp = p.with_extension("tmp");
+        if fs::write(&tmp, format!("{cur_pid} {max_id}\n")).is_ok() {
+            let _ = fs::rename(&tmp, &p);
+        }
+    }
 }
 
 pub fn copy_to_clipboard(text: &str) {

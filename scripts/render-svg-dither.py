@@ -16,7 +16,7 @@ def render_svg_dithered(svg_path: str, width: int, height: int, out_path: str | 
     st = os.stat(real)
 
     if out_path is None:
-        key = f"{real}:{st.st_mtime_ns}:{st.st_size}:{width}x{height}:v1".encode("utf-8")
+        key = f"{real}:{st.st_mtime_ns}:{st.st_size}:{width}x{height}:v2".encode("utf-8")
         digest = hashlib.sha256(key).hexdigest()[:16]
         cache_dir = os.path.expanduser("~/.cache/mango-menu/svg-dithered")
         os.makedirs(cache_dir, exist_ok=True)
@@ -30,7 +30,11 @@ def render_svg_dithered(svg_path: str, width: int, height: int, out_path: str | 
     handle = Rsvg.Handle.new_from_file(real)
     ok_sz, sw, sh = handle.get_intrinsic_size_in_pixels()
     if not ok_sz or sw <= 0 or sh <= 0:
-        sw, sh = float(width), float(height)
+        _, _, _, _, has_vb, vb = handle.get_intrinsic_dimensions()
+        if has_vb and vb.width > 0 and vb.height > 0:
+            sw, sh = float(vb.width), float(vb.height)
+        else:
+            sw, sh = float(width), float(height)
 
     # Render in full 32-bit float per channel (RGBA128F) so dark gradients have zero quantization steps
     surf_f = cairo.ImageSurface(cairo.FORMAT_RGBA128F, width, height)
