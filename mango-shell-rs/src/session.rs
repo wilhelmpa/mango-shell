@@ -141,6 +141,8 @@ fn resolve_client_exec(c: &ClientInfo, apps: &[AppEntry]) -> Vec<String> {
             Some("gmail-webapp")
         } else if app_low.contains("whatsapp") || title_low.contains("whatsapp") {
             Some("whatsapp-webapp")
+        } else if app_low.contains("ava.volition.one") || title_low == "ava" {
+            Some("ava-webapp")
         } else if app_low.contains("calendar") || title_low.contains("google calendar") {
             Some("google-calendar-webapp")
         } else if title_low.contains("google docs") {

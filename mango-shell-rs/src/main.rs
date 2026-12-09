@@ -244,6 +244,7 @@ struct WorkspaceDragState {
     connector: String,
     tag: i32,
     start_pos: (f32, f32),
+    preview_order: Vec<i32>,
     dragging: bool,
     reordered: bool,
 }
@@ -1710,7 +1711,7 @@ impl AppState {
             .ws_drag
             .as_ref()
             .filter(|d| d.dragging)
-            .map(|d| (d.bar_sid, d.tag));
+            .map(|d| (d.bar_sid, d.tag, d.preview_order.clone()));
         for bar in &mut self.bars {
             if !bar.configured || !bar.dirty || bar.width == 0 || bar.height == 0 {
                 continue;
@@ -1779,12 +1780,15 @@ impl AppState {
                 .filter(|&(sid, _)| sid == bar_sid)
                 .map(|(_, idx)| idx);
             let dragging_ws = ws_drag_state
-                .filter(|&(sid, _)| sid == bar_sid)
-                .map(|(_, tag)| tag);
-            let ws_order = self
-                .menu
-                .shell_config
-                .workspace_order_for_monitor(&bar.connector);
+                .as_ref()
+                .filter(|(sid, _, _)| *sid == bar_sid)
+                .map(|(_, tag, _)| *tag);
+            let default_ws_order = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+            let ws_order: &[i32] = ws_drag_state
+                .as_ref()
+                .filter(|(sid, _, _)| *sid == bar_sid)
+                .map(|(_, _, ord)| ord.as_slice())
+                .unwrap_or(&default_ws_order);
             let Some(rendered) = render_bar(
                 bar.width,
                 bar.height,
@@ -4035,11 +4039,7 @@ impl AppState {
             self.mark_all_bars_dirty();
             self.redraw_dirty_bars();
         }
-        let Some((drag_conn, drag_tag)) = self
-            .ws_drag
-            .as_ref()
-            .map(|d| (d.connector.clone(), d.tag))
-        else {
+        let Some(drag_tag) = self.ws_drag.as_ref().map(|d| d.tag) else {
             return;
         };
         let vertical = self.menu.shell_config.bar_edge.is_vertical();
@@ -4092,18 +4092,143 @@ impl AppState {
         }
 
         if let Some(t_tag) = target_tag {
-            if self
-                .menu
-                .shell_config
-                .reorder_workspace(&drag_conn, drag_tag, t_tag)
-            {
-                if let Some(ref mut drag) = self.ws_drag {
-                    drag.reordered = true;
+            let reordered_now = if let Some(ref mut drag) = self.ws_drag {
+                if let (Some(fp), Some(tp)) = (
+                    drag.preview_order.iter().position(|&t| t == drag_tag),
+                    drag.preview_order.iter().position(|&t| t == t_tag),
+                ) {
+                    if fp != tp {
+                        let moved = drag.preview_order.remove(fp);
+                        drag.preview_order.insert(tp, moved);
+                        drag.reordered = true;
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
                 }
+            } else {
+                false
+            };
+            if reordered_now {
                 self.mark_all_bars_dirty();
                 self.redraw_dirty_bars();
             }
         }
+    }
+
+    fn commit_workspace_reorder(&mut self, connector: &str, preview_order: &[i32]) {
+        let Some(mon_snap) = self.monitors_data.get(connector).cloned() else {
+            return;
+        };
+        let default_order = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+        let orig_visible: Vec<i32> = collect_visible_tags(&mon_snap, &default_order)
+            .into_iter()
+            .map(|t| t.index)
+            .collect();
+        let target_visible: Vec<i32> = collect_visible_tags(&mon_snap, preview_order)
+            .into_iter()
+            .map(|t| t.index)
+            .collect();
+        let remap = crate::system::compute_workspace_remap(&orig_visible, &target_visible);
+        if remap.is_empty() {
+            return;
+        }
+
+        self.menu.shell_config.remap_workspace_names(connector, &remap);
+        save_shell_config(&self.menu.shell_config);
+
+        let prev_focused_mon = self
+            .monitors_data
+            .values()
+            .find(|m| m.active)
+            .map(|m| m.name.clone());
+
+        let active_tags: Vec<i32> = mon_snap
+            .tags
+            .iter()
+            .filter(|t| t.is_active)
+            .map(|t| t.index)
+            .collect();
+        let mut new_active: Vec<i32> = Vec::with_capacity(active_tags.len());
+        for &t in &active_tags {
+            let mapped = remap.get(&t).copied().unwrap_or(t);
+            if !new_active.contains(&mapped) {
+                new_active.push(mapped);
+            }
+        }
+
+        let mut client_moves: Vec<(i64, Vec<i32>)> = Vec::new();
+        for c in &mut self.clients {
+            if c.monitor != connector || c.is_global || c.tags.is_empty() {
+                continue;
+            }
+            let mut new_tags = Vec::with_capacity(c.tags.len());
+            for &t in &c.tags {
+                let mapped = remap.get(&t).copied().unwrap_or(t);
+                if !new_tags.contains(&mapped) {
+                    new_tags.push(mapped);
+                }
+            }
+            if new_tags != c.tags {
+                c.tags = new_tags.clone();
+                client_moves.push((c.id, new_tags));
+            }
+        }
+
+        // Optimistically update local monitor tag state & show_desktop tracking to avoid UI flicker
+        if let Some(mon_mut) = self.monitors_data.get_mut(connector) {
+            let snap_tags = mon_mut.tags.clone();
+            for (&old_t, &new_t) in &remap {
+                if let (Some(src), Some(dst)) = (
+                    snap_tags.iter().find(|t| t.index == old_t),
+                    mon_mut.tags.iter_mut().find(|t| t.index == new_t),
+                ) {
+                    dst.is_active = src.is_active;
+                    dst.is_urgent = src.is_urgent;
+                    dst.client_count = src.client_count;
+                    dst.layout = src.layout.clone();
+                }
+            }
+        }
+        if let Some((saved_tags, dt, was_floating, _)) = self.show_desktop_tags.get_mut(connector) {
+            let _ = was_floating;
+            for t in saved_tags.iter_mut() {
+                *t = remap.get(t).copied().unwrap_or(*t);
+            }
+            *dt = remap.get(dt).copied().unwrap_or(*dt);
+        }
+
+        let conn = connector.to_string();
+        thread::spawn(move || {
+            mmsg_dispatch_sync(&[&format!("focusmon,{conn}")]);
+            for (cid, new_tags) in client_moves {
+                if let Some(&first) = new_tags.first() {
+                    mmsg_dispatch_sync(&[
+                        &format!("tagsilent,{first}"),
+                        &format!("client,{cid}"),
+                    ]);
+                    for &extra in &new_tags[1..] {
+                        mmsg_dispatch_sync(&[
+                            &format!("toggletag,{extra}"),
+                            &format!("client,{cid}"),
+                        ]);
+                    }
+                }
+            }
+            if !new_active.is_empty() && new_active != active_tags {
+                mmsg_dispatch_sync(&[&format!("view,{},0", new_active[0])]);
+                for &extra in &new_active[1..] {
+                    mmsg_dispatch_sync(&[&format!("toggleview,{extra}")]);
+                }
+            }
+            if let Some(pm) = prev_focused_mon {
+                if pm != conn {
+                    mmsg_dispatch_sync(&[&format!("focusmon,{pm}")]);
+                }
+            }
+        });
     }
 
     fn sync_cursor(&mut self, conn: &Connection, force: bool) {
@@ -4354,6 +4479,7 @@ impl PointerHandler for AppState {
                                                     connector: conn.clone(),
                                                     tag,
                                                     start_pos: (px, py),
+                                                    preview_order: (1..=9).collect(),
                                                     dragging: false,
                                                     reordered: false,
                                                 });
@@ -4479,7 +4605,8 @@ impl PointerHandler for AppState {
                                 focus_monitor_tag(&drag.connector, drag.tag);
                             } else {
                                 if drag.reordered {
-                                    save_shell_config(&self.menu.shell_config);
+                                    self.commit_workspace_reorder(&drag.connector, &drag.preview_order);
+                                    self.rebuild_all_docks();
                                 }
                                 self.mark_all_bars_dirty();
                                 self.redraw_dirty_bars();
@@ -4614,40 +4741,7 @@ impl PointerHandler for AppState {
                                             let prev = self.ws_scroll_accum < 0.0;
                                             self.ws_scroll_accum = 0.0;
                                             self.last_ws_scroll = Instant::now();
-                                            let custom_order = self
-                                                .menu
-                                                .shell_config
-                                                .workspace_order_by_monitor
-                                                .contains_key(&conn);
-                                            if custom_order {
-                                                let next_tag = self.monitors_data.get(&conn).and_then(|mon| {
-                                                    let order = self
-                                                        .menu
-                                                        .shell_config
-                                                        .workspace_order_for_monitor(&conn);
-                                                    let visible = collect_visible_tags(mon, &order);
-                                                    if visible.len() <= 1 {
-                                                        return None;
-                                                    }
-                                                    let cur_idx = visible
-                                                        .iter()
-                                                        .position(|t| t.is_active)
-                                                        .unwrap_or(0);
-                                                    let next_idx = if prev {
-                                                        (cur_idx + visible.len() - 1) % visible.len()
-                                                    } else {
-                                                        (cur_idx + 1) % visible.len()
-                                                    };
-                                                    Some(visible[next_idx].index)
-                                                });
-                                                if let Some(target_tag) = next_tag {
-                                                    focus_monitor_tag(&conn, target_tag);
-                                                } else {
-                                                    handle_bar_workspace_scroll(&conn, prev);
-                                                }
-                                            } else {
-                                                handle_bar_workspace_scroll(&conn, prev);
-                                            }
+                                            handle_bar_workspace_scroll(&conn, prev);
                                         }
                                     }
                                 }
