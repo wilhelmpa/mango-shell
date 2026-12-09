@@ -94,7 +94,7 @@ pub fn start_desktop_watcher(bg_tx: CalloopSender<BgMessage>, stop: Arc<AtomicBo
                 events: 0x0001,
                 revents: 0,
             };
-            let rc = unsafe { poll(&mut pfd, 1, 250) };
+            let rc = unsafe { poll(&mut pfd, 1, 2000) };
             if rc > 0 && (pfd.revents & 0x0001) != 0 {
                 while matches!(inotify_file.read(&mut buf), Ok(n) if n > 0) {}
                 thread::sleep(Duration::from_millis(80));

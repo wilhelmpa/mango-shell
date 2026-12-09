@@ -848,19 +848,17 @@ fn render_cabin_back_window(pixmap: &mut Pixmap, t: f32) {
             Some(win_clip),
         );
 
-        let stars: Vec<(f32, f32, f32)> = [
+        let mut stars = [(0.0f32, 0.0f32, 0.0f32); 5];
+        for (dst, &(nx, ny, p)) in stars.iter_mut().zip([
             (0.285, 0.292, 0.2),
             (0.390, 0.282, 1.4),
             (0.478, 0.310, 2.7),
             (0.562, 0.286, 0.9),
             (0.688, 0.296, 3.8),
-        ]
-        .iter()
-        .map(|&(nx, ny, p)| {
+        ].iter()) {
             let (lx, ly) = to_loc(nx, ny);
-            (lx, ly, p)
-        })
-        .collect();
+            *dst = (lx, ly, p);
+        }
         draw_twinkling_stars(pixmap, w, h, t, &stars, 1.45 * sf, Some(win_clip));
 
         draw_rain_streaks(pixmap, w, h, t, 28, 11, 0.85, 42, 0.95 * sf, Some(win_clip));
@@ -879,13 +877,14 @@ fn render_cabin_side_window(pixmap: &mut Pixmap, t: f32) {
     let to_loc = |nx: f32, ny: f32| -> (f32, f32) { ((nx - spec.nx) / spec.nw, (ny - spec.ny) / spec.nh) };
 
     with_cached_mask(AnimRegionKind::CabinSideWindow, w_u, h_u, |win_clip| {
-        let stars: Vec<(f32, f32, f32)> = [(0.840, 0.238, 2.1), (0.955, 0.145, 4.4)]
-            .iter()
-            .map(|&(nx, ny, p)| {
-                let (lx, ly) = to_loc(nx, ny);
-                (lx, ly, p)
-            })
-            .collect();
+        let mut stars = [(0.0f32, 0.0f32, 0.0f32); 2];
+        for (dst, &(nx, ny, p)) in stars
+            .iter_mut()
+            .zip([(0.840, 0.238, 2.1), (0.955, 0.145, 4.4)].iter())
+        {
+            let (lx, ly) = to_loc(nx, ny);
+            *dst = (lx, ly, p);
+        }
         draw_twinkling_stars(pixmap, w, h, t, &stars, 1.45 * sf, Some(win_clip));
 
         draw_rain_streaks(pixmap, w, h, t, 14, 19, 0.68, 40, 0.95 * sf, Some(win_clip));

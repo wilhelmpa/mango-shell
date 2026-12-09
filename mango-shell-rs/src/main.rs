@@ -12,8 +12,9 @@ mod tracker;
 mod wp_anim;
 
 use crate::bar::{
-    collect_visible_tags, handle_bar_click, handle_bar_scroll, handle_bar_workspace_scroll,
-    render_bar, BarSharedStatus, DockItem, DockState, HitRect, PillAction,
+    collect_visible_tags, focus_monitor_tag, handle_bar_click, handle_bar_scroll,
+    handle_bar_workspace_scroll, render_bar, BarSharedStatus, DockItem, DockState, HitRect,
+    PillAction,
 };
 use crate::capture::{
     run_photo_capture, start_video_recording, stop_video_recording, CaptureEvent, CaptureKind,
@@ -55,8 +56,9 @@ use crate::theme::{load_effective_theme, load_effective_theme_with_sync, MenuBlu
 use crate::tracker::MinimizePositionTracker;
 
 use calloop::channel::{self, Sender as CalloopSender};
+use calloop::generic::Generic;
 use calloop::timer::{TimeoutAction, Timer};
-use calloop::{EventLoop, LoopSignal};
+use calloop::{EventLoop, Interest, LoopSignal, Mode, PostAction};
 use calloop_wayland_source::WaylandSource;
 use serde::Deserialize;
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, Region};
@@ -1288,29 +1290,47 @@ impl AppState {
         })
     }
 
-    fn rgba_pm_to_bgra_tiles(src: &[u8], dst: &mut [u8], w: u32, h: u32) -> Vec<bool> {
+    fn rgba_pm_to_bgra_tiles(
+        src: &[u8],
+        dst: &mut [u8],
+        w: u32,
+        h: u32,
+        tiles: &mut Vec<bool>,
+    ) {
         const TILE: usize = 128;
         let wu = w as usize;
         let hu = h as usize;
         let cols = (wu + TILE - 1) / TILE;
         let rows = (hu + TILE - 1) / TILE;
-        let mut tiles = vec![false; cols * rows];
-        for py in 0..hu {
-            let row_off = py * wu * 4;
+        let total = cols * rows;
+        tiles.clear();
+        tiles.resize(total, false);
+        let row_bytes = wu * 4;
+        for (py, (src_row, dst_row)) in src
+            .chunks_exact(row_bytes)
+            .zip(dst.chunks_exact_mut(row_bytes))
+            .take(hu)
+            .enumerate()
+        {
             let tr = (py / TILE) * cols;
-            for px in 0..wu {
-                let si = row_off + px * 4;
-                let word = u32::from_le_bytes([src[si], src[si + 1], src[si + 2], src[si + 3]]);
-                if (word & 0xFF00_0000) != 0 {
-                    tiles[tr + (px / TILE)] = true;
+            for (tx, (src_tile, dst_tile)) in src_row
+                .chunks(TILE * 4)
+                .zip(dst_row.chunks_mut(TILE * 4))
+                .enumerate()
+            {
+                let mut alpha_or = 0u8;
+                for (sp, dp) in src_tile.chunks_exact(4).zip(dst_tile.chunks_exact_mut(4)) {
+                    alpha_or |= sp[3];
+                    dp[0] = sp[2];
+                    dp[1] = sp[1];
+                    dp[2] = sp[0];
+                    dp[3] = sp[3];
                 }
-                let bgra = (word & 0xFF00_FF00)
-                    | ((word & 0x00FF_0000) >> 16)
-                    | ((word & 0x0000_00FF) << 16);
-                dst[si..si + 4].copy_from_slice(&bgra.to_le_bytes());
+                if alpha_or != 0 {
+                    tiles[tr + tx] = true;
+                }
             }
         }
-        tiles
     }
 
     fn emit_sparse_tile_damage(
@@ -1494,10 +1514,12 @@ impl AppState {
             return;
         }
 
-        let wp_path = if !self.menu.current_wp.is_empty() {
-            self.menu.current_wp.clone()
+        let wp_fallback: String;
+        let wp_path: &str = if !self.menu.current_wp.is_empty() {
+            &self.menu.current_wp
         } else {
-            crate::system::get_current_wallpaper()
+            wp_fallback = crate::system::get_current_wallpaper();
+            &wp_fallback
         };
         let t = self.anim_start.elapsed().as_secs_f32();
 
@@ -1558,12 +1580,14 @@ impl AppState {
                 continue;
             }
 
-            let cur_tiles = if share_count <= 1 {
+            let mut cur_tiles = std::mem::take(&mut wa.prev2_nonempty_tiles);
+            if share_count <= 1 {
                 let Some(ref mut pm) = wa.pixmap else {
+                    wa.prev2_nonempty_tiles = cur_tiles;
                     continue;
                 };
-                render_anim_region(wa.spec.kind, &wp_path, pm, t);
-                Self::rgba_pm_to_bgra_tiles(pm.data(), &mut dst[..need_bytes], wa.buf_w, wa.buf_h)
+                render_anim_region(wa.spec.kind, wp_path, pm, t);
+                Self::rgba_pm_to_bgra_tiles(pm.data(), &mut dst[..need_bytes], wa.buf_w, wa.buf_h, &mut cur_tiles);
             } else {
                 let slot_idx = if let Some(pos) = self
                     .anim_bgra_cache
@@ -1578,26 +1602,29 @@ impl AppState {
                 };
                 if !rendered_this_tick.contains(&slot_idx) {
                     let Some(ref mut pm) = wa.pixmap else {
+                        wa.prev2_nonempty_tiles = cur_tiles;
                         continue;
                     };
-                    render_anim_region(wa.spec.kind, &wp_path, pm, t);
+                    render_anim_region(wa.spec.kind, wp_path, pm, t);
                     let px_bytes = pm.data();
                     let entry = &mut self.anim_bgra_cache[slot_idx];
                     if entry.3.len() != px_bytes.len() {
                         entry.3.resize(px_bytes.len(), 0);
                     }
-                    entry.4 = Self::rgba_pm_to_bgra_tiles(
+                    Self::rgba_pm_to_bgra_tiles(
                         px_bytes,
                         &mut entry.3,
                         wa.buf_w,
                         wa.buf_h,
+                        &mut entry.4,
                     );
                     rendered_this_tick.push(slot_idx);
                 }
                 let entry = &self.anim_bgra_cache[slot_idx];
                 dst[..need_bytes].copy_from_slice(&entry.3[..need_bytes]);
-                entry.4.clone()
-            };
+                cur_tiles.clear();
+                cur_tiles.extend_from_slice(&entry.4);
+            }
 
             let surf = wa.layer.wl_surface();
             if wa.buf_w == wa.log_w * wa.buf_scale && wa.buf_h == wa.log_h * wa.buf_scale {
@@ -4449,12 +4476,7 @@ impl PointerHandler for AppState {
                                 if self.menu.kind.is_some() {
                                     self.close_menu();
                                 }
-                                let c = drag.connector;
-                                let t = drag.tag;
-                                thread::spawn(move || {
-                                    mmsg_dispatch_sync(&[&format!("focusmon,{c}")]);
-                                    mmsg_dispatch_sync(&[&format!("view,{t}")]);
-                                });
+                                focus_monitor_tag(&drag.connector, drag.tag);
                             } else {
                                 if drag.reordered {
                                     save_shell_config(&self.menu.shell_config);
@@ -4619,11 +4641,7 @@ impl PointerHandler for AppState {
                                                     Some(visible[next_idx].index)
                                                 });
                                                 if let Some(target_tag) = next_tag {
-                                                    let c = conn.clone();
-                                                    thread::spawn(move || {
-                                                        mmsg_dispatch_sync(&[&format!("focusmon,{c}")]);
-                                                        mmsg_dispatch_sync(&[&format!("view,{target_tag}")]);
-                                                    });
+                                                    focus_monitor_tag(&conn, target_tag);
                                                 } else {
                                                     handle_bar_workspace_scroll(&conn, prev);
                                                 }
@@ -4848,6 +4866,19 @@ impl wayland_client::Dispatch<WpSinglePixelBufferManagerV1, ()> for AppState {
 }
 
 impl AppState {
+    fn abort_menu_capture_and_open(&mut self, cap: PendingMenuCapture) {
+        cap.frame.destroy();
+        self.menu.blur_backdrop = None;
+        self.finish_open_menu(
+            cap.kind,
+            cap.saved_desktop_pos,
+            Some(cap.target_output),
+            cap.w,
+            cap.h,
+            cap.scale,
+        );
+    }
+
     fn submit_screencopy_copy(&mut self, gen_id: u64) {
         let qh = self.qh.clone();
         let Some(ref mut cap) = self.pending_menu_capture else {
@@ -4857,17 +4888,9 @@ impl AppState {
             return;
         }
         let Some(fmt) = cap.buf_format else {
-            let cap = self.pending_menu_capture.take().unwrap();
-            cap.frame.destroy();
-            self.menu.blur_backdrop = None;
-            self.finish_open_menu(
-                cap.kind,
-                cap.saved_desktop_pos,
-                Some(cap.target_output),
-                cap.w,
-                cap.h,
-                cap.scale,
-            );
+            if let Some(cap) = self.pending_menu_capture.take() {
+                self.abort_menu_capture_and_open(cap);
+            }
             return;
         };
         let size = (cap.buf_stride as usize).saturating_mul(cap.buf_h as usize);
@@ -4888,18 +4911,8 @@ impl AppState {
             cap.raw_pool = Some(pool);
             cap.wl_buf = Some(wb);
             cap.copied = true;
-        } else {
-            let cap = self.pending_menu_capture.take().unwrap();
-            cap.frame.destroy();
-            self.menu.blur_backdrop = None;
-            self.finish_open_menu(
-                cap.kind,
-                cap.saved_desktop_pos,
-                Some(cap.target_output),
-                cap.w,
-                cap.h,
-                cap.scale,
-            );
+        } else if let Some(cap) = self.pending_menu_capture.take() {
+            self.abort_menu_capture_and_open(cap);
         }
     }
 }
@@ -5031,37 +5044,13 @@ impl wayland_client::Dispatch<ZwlrScreencopyFrameV1, u64> for AppState {
     }
 }
 
-fn start_socket_server(
-    ev_tx: CalloopSender<AppEvent>,
-    stop: Arc<AtomicBool>,
-) -> PathBuf {
+fn bind_socket_listener() -> (PathBuf, UnixListener) {
     let sock_path = AppState::sock_path();
     let _ = std::fs::remove_file(&sock_path);
     let listener = UnixListener::bind(&sock_path).expect("UnixListener bind mango-shell.sock");
     let _ = std::fs::set_permissions(&sock_path, std::fs::Permissions::from_mode(0o600));
     let _ = listener.set_nonblocking(true);
-
-    thread::spawn(move || {
-        while !stop.load(Ordering::Relaxed) {
-            match listener.accept() {
-                Ok((mut stream, _)) => {
-                    let mut buf = [0u8; 512];
-                    if let Ok(n) = stream.read(&mut buf) {
-                        let cmd = String::from_utf8_lossy(&buf[..n]).trim().to_string();
-                        if !cmd.is_empty() {
-                            let _ = ev_tx.send(AppEvent::SocketCmd(cmd));
-                        }
-                    }
-                    let _ = stream.write_all(b"OK\n");
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    thread::sleep(Duration::from_millis(15));
-                }
-                Err(_) => break,
-            }
-        }
-    });
-    sock_path
+    (sock_path, listener)
 }
 
 fn start_monitor_watcher(bg_tx: CalloopSender<BgMessage>, stop: Arc<AtomicBool>, watch_child: Arc<Mutex<Option<Child>>>) {
@@ -5114,6 +5103,8 @@ fn start_monitor_watcher(bg_tx: CalloopSender<BgMessage>, stop: Arc<AtomicBool>,
 fn handle_bg_message(msg: BgMessage, state: &mut AppState) {
     match msg {
         BgMessage::MonitorUpdate(mons) => {
+            let prev_sd_len = state.show_desktop_tags.len();
+            let mut any_changed = false;
             for m in mons {
                 state.show_desktop_tags.retain(|conn, (_, dt, _, created_at)| {
                     if conn != &m.name || created_at.elapsed() < Duration::from_millis(450) {
@@ -5124,6 +5115,7 @@ fn handle_bg_message(msg: BgMessage, state: &mut AppState) {
                 });
                 let changed = state.monitors_data.get(&m.name) != Some(&m);
                 if changed {
+                    any_changed = true;
                     for b in &mut state.bars {
                         if b.connector == m.name {
                             b.dirty = true;
@@ -5132,10 +5124,12 @@ fn handle_bg_message(msg: BgMessage, state: &mut AppState) {
                     state.monitors_data.insert(m.name.clone(), m);
                 }
             }
-            state.rebuild_all_docks();
-            state.sync_fullscreen_triggers();
-            state.sync_hot_corners();
-            state.redraw_dirty_bars();
+            if any_changed || state.show_desktop_tags.len() != prev_sd_len {
+                state.rebuild_all_docks();
+                state.sync_fullscreen_triggers();
+                state.sync_hot_corners();
+                state.redraw_dirty_bars();
+            }
         }
         BgMessage::ClientsUpdate(clients) => {
             let geom_changed = clients.iter().any(|nc| {
@@ -5277,7 +5271,7 @@ fn main() {
     let stop = Arc::new(AtomicBool::new(false));
     let watch_mon_child = Arc::new(Mutex::new(None));
 
-    let sock_path = start_socket_server(ev_tx.clone(), Arc::clone(&stop));
+    let (sock_path, sock_listener) = bind_socket_listener();
     start_monitor_watcher(bg_tx.clone(), Arc::clone(&stop), Arc::clone(&watch_mon_child));
     start_desktop_watcher(bg_tx.clone(), Arc::clone(&stop));
 
@@ -5419,27 +5413,56 @@ fn main() {
         });
     }
 
+    let _ = loop_handle.insert_source(
+        Generic::new(sock_listener, Interest::READ, Mode::Level),
+        |_, listener, state| -> std::io::Result<PostAction> {
+            loop {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_read_timeout(Some(Duration::from_millis(150)));
+                        let mut buf = [0u8; 512];
+                        if let Ok(n) = stream.read(&mut buf) {
+                            let cmd = String::from_utf8_lossy(&buf[..n]).trim().to_string();
+                            if !cmd.is_empty() {
+                                state.handle_socket_command(&cmd);
+                            }
+                        }
+                        let _ = stream.write_all(b"OK\n");
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                    Err(_) => break,
+                }
+            }
+            Ok(PostAction::Continue)
+        },
+    );
+
     let _ = loop_handle.insert_source(bg_rx, |event, _, state| {
         if let channel::Event::Msg(msg) = event {
             handle_bg_message(msg, state);
         }
     });
 
-    // ~12.5fps animation tick for low-GPU native-4K sub-region wallpaper animations
+    // Adaptive ~12.5fps animation tick when live wallpaper overlays are active, else 1s idle check
     let _ = loop_handle.insert_source(Timer::from_duration(Duration::from_millis(80)), move |_, _, state| {
-        if state.menu.shell_config.wallpaper_anim_enabled && state.active_anim_scene().is_some() {
-            state.tick_wallpaper_anim();
+        if state.menu.shell_config.wallpaper_anim_enabled {
+            if !state.wallpaper_anims.is_empty() {
+                state.tick_wallpaper_anim();
+                return TimeoutAction::ToDuration(Duration::from_millis(80));
+            }
+            if state.active_anim_scene().is_some() {
+                return TimeoutAction::ToDuration(Duration::from_millis(250));
+            }
         }
-        TimeoutAction::ToDuration(Duration::from_millis(80))
+        TimeoutAction::ToDuration(Duration::from_millis(1000))
     });
 
-    // Periodic 200ms loop tick: fullscreen auto-reveal timeout, clock & scheduled status refreshes
-    let mut tick_count: u64 = 0;
-    let _ = loop_handle.insert_source(Timer::from_duration(Duration::from_millis(200)), move |_, _, state| {
-        tick_count += 1;
-
+    // Adaptive periodic tick: 1s idle cadence (200ms only while a fullscreen bar auto-hide timer is pending)
+    let mut sec_ticks: u64 = 0;
+    let mut last_sec_tick = Instant::now();
+    let _ = loop_handle.insert_source(Timer::from_duration(Duration::from_millis(1000)), move |_, _, state| {
+        let now = Instant::now();
         if state.menu.kind.is_none() {
-            let now = Instant::now();
             for bar in &mut state.bars {
                 if let Some(deadline) = bar.reveal_hide_at {
                     if now >= deadline {
@@ -5454,7 +5477,10 @@ fn main() {
             }
         }
 
-        if tick_count % 5 == 0 {
+        if now.duration_since(last_sec_tick) >= Duration::from_secs(1) {
+            last_sec_tick = now;
+            sec_ticks += 1;
+
             if state.pending_trim {
                 state.pending_trim = false;
                 unsafe {
@@ -5478,30 +5504,31 @@ fn main() {
                 state.mark_all_bars_dirty();
                 state.redraw_dirty_bars();
             }
-        }
-        if tick_count % 25 == 0 {
-            state.request_status_refresh("audio");
-            state.request_status_refresh("media");
-            let dnd_tx = state.bg_tx.clone();
-            thread::spawn(move || {
-                let _ = dnd_tx.send(BgMessage::DndStatus(is_dnd_enabled()));
-            });
-        }
-        if tick_count % 10 == 0 && state.menu.kind == Some(MenuKind::Fan) && !state.menu.fan_busy {
-            state.menu.fan_state = read_fan_state();
-            state.redraw_menu();
-        }
-        if tick_count % 20 == 0 {
-            state.request_status_refresh("fan");
-        }
-        if tick_count % 75 == 0 {
-            state.request_status_refresh("powerprofile");
-        }
-        if tick_count % 150 == 0 {
-            state.request_status_refresh("brightness");
+            if sec_ticks % 5 == 0 {
+                state.request_status_refresh("audio");
+                state.request_status_refresh("media");
+                let dnd_tx = state.bg_tx.clone();
+                thread::spawn(move || {
+                    let _ = dnd_tx.send(BgMessage::DndStatus(is_dnd_enabled()));
+                });
+            }
+            if sec_ticks % 2 == 0 && state.menu.kind == Some(MenuKind::Fan) && !state.menu.fan_busy {
+                state.menu.fan_state = read_fan_state();
+                state.redraw_menu();
+            }
+            if sec_ticks % 4 == 0 {
+                state.request_status_refresh("fan");
+            }
+            if sec_ticks % 15 == 0 {
+                state.request_status_refresh("powerprofile");
+            }
+            if sec_ticks % 30 == 0 {
+                state.request_status_refresh("brightness");
+            }
         }
 
-        TimeoutAction::ToDuration(Duration::from_millis(200))
+        let need_fast_reveal = state.bars.iter().any(|b| b.reveal_hide_at.is_some());
+        TimeoutAction::ToDuration(Duration::from_millis(if need_fast_reveal { 200 } else { 1000 }))
     });
 
     let _ = event_loop.run(None, &mut state, |_| {});
@@ -5515,4 +5542,30 @@ fn main() {
         }
     }
     let _ = std::fs::remove_file(sock_path);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AppState;
+
+    #[test]
+    fn test_rgba_pm_to_bgra_tiles_swizzle_and_dirty_mask() {
+        let w = 260u32; // 3 horizontal 128px tiles: [0..128), [128..256), [256..260)
+        let h = 4u32;
+        let mut src = vec![0u8; (w * h * 4) as usize];
+        // Pixel (10, 1) -> tile 0, RGBA=(0x11, 0x22, 0x33, 0xFF)
+        let p0 = ((1 * w + 10) * 4) as usize;
+        src[p0..p0 + 4].copy_from_slice(&[0x11, 0x22, 0x33, 0xFF]);
+        // Pixel (258, 2) -> tile 2, RGBA=(0xAA, 0xBB, 0xCC, 0x80)
+        let p2 = ((2 * w + 258) * 4) as usize;
+        src[p2..p2 + 4].copy_from_slice(&[0xAA, 0xBB, 0xCC, 0x80]);
+
+        let mut dst = vec![0u8; src.len()];
+        let mut tiles = Vec::new();
+        AppState::rgba_pm_to_bgra_tiles(&src, &mut dst, w, h, &mut tiles);
+
+        assert_eq!(tiles, vec![true, false, true]);
+        assert_eq!(&dst[p0..p0 + 4], &[0x33, 0x22, 0x11, 0xFF]);
+        assert_eq!(&dst[p2..p2 + 4], &[0xCC, 0xBB, 0xAA, 0x80]);
+    }
 }

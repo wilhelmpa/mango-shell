@@ -1526,12 +1526,7 @@ pub fn handle_bar_click(connector: &str, action: &PillAction, right_click: bool)
             if right_click {
                 return Some(format!("workspace:{idx}"));
             }
-            let conn = connector.to_string();
-            let i = *idx;
-            std::thread::spawn(move || {
-                crate::system::mmsg_dispatch_sync(&[&format!("focusmon,{conn}")]);
-                crate::system::mmsg_dispatch_sync(&[&format!("view,{i}")]);
-            });
+            focus_monitor_tag(connector, *idx);
         }
         PillAction::Layout => {
             if right_click {
@@ -1591,6 +1586,14 @@ pub fn handle_bar_scroll(action: &PillAction, delta_y: f64) -> Option<&'static s
         }
         _ => None,
     }
+}
+
+pub fn focus_monitor_tag(connector: &str, tag: i32) {
+    let conn = connector.to_string();
+    std::thread::spawn(move || {
+        crate::system::mmsg_dispatch_sync(&[&format!("focusmon,{conn}")]);
+        crate::system::mmsg_dispatch_sync(&[&format!("view,{tag}")]);
+    });
 }
 
 pub fn handle_bar_workspace_scroll(connector: &str, prev: bool) {
