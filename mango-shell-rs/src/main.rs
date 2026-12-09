@@ -3629,7 +3629,19 @@ impl PointerHandler for AppState {
                         let was_blur_drag = self.menu.blur_dragging;
                         let was_border_drag = self.menu.border_hue_dragging;
                         let was_gap_drag = self.menu.gap_inner_dragging || self.menu.gap_outer_dragging;
+                        let was_svg_hue_drag = self.menu.svg_hue_dragging;
                         self.menu.stop_slider_drag();
+                        if was_svg_hue_drag {
+                            let h = self.menu.svg_tint.hue;
+                            let s = if self.menu.svg_tint.sat == 0 {
+                                74
+                            } else {
+                                self.menu.svg_tint.sat
+                            };
+                            if self.menu.apply_svg_tint(h, s) {
+                                self.handle_menu_result(MenuEventResult::ApplyTheme);
+                            }
+                        }
                         if was_slider_drag {
                             self.theme = load_effective_theme(&self.menu.shell_config);
                             self.request_desktop_redraw();

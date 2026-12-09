@@ -909,6 +909,260 @@ pub struct ThumbRgba {
     pub data: Vec<u8>,
 }
 
+pub fn find_svg_source_for_wallpaper(path: &str, tint: &SvgTintState) -> Option<String> {
+    if path.is_empty() {
+        return None;
+    }
+    if tint.active && !tint.tinted_path.is_empty() && path == tint.tinted_path {
+        let sp = Path::new(&tint.source_path);
+        if sp.is_file() {
+            return Some(
+                fs::canonicalize(sp)
+                    .unwrap_or_else(|_| sp.to_path_buf())
+                    .to_string_lossy()
+                    .to_string(),
+            );
+        }
+    }
+    let p = Path::new(path);
+    let ext = p
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_lowercase())
+        .unwrap_or_default();
+    if ext == "svg" && p.is_file() {
+        return Some(
+            fs::canonicalize(p)
+                .unwrap_or_else(|_| p.to_path_buf())
+                .to_string_lossy()
+                .to_string(),
+        );
+    }
+    if matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp") {
+        if let (Some(parent), Some(stem)) = (p.parent(), p.file_stem()) {
+            let mut candidate = parent.join("svg").join(stem);
+            candidate.set_extension("svg");
+            if candidate.is_file() {
+                return Some(
+                    fs::canonicalize(&candidate)
+                        .unwrap_or(candidate)
+                        .to_string_lossy()
+                        .to_string(),
+                );
+            }
+        }
+    }
+    None
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct SvgTintState {
+    #[serde(default)]
+    pub source_path: String,
+    #[serde(default)]
+    pub tinted_path: String,
+    #[serde(default)]
+    pub active: bool,
+    #[serde(default)]
+    pub hue: u16,
+    #[serde(default)]
+    pub sat: u8,
+}
+
+fn svg_tint_file() -> PathBuf {
+    home_dir().join(".config/mango/svg-tint")
+}
+
+pub fn load_svg_tint_state() -> SvgTintState {
+    fs::read_to_string(svg_tint_file())
+        .ok()
+        .and_then(|s| serde_json::from_str::<SvgTintState>(&s).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_svg_tint_state(st: &SvgTintState) {
+    let file = svg_tint_file();
+    if let Some(parent) = file.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string_pretty(st) {
+        let tmp = file.with_extension("tmp");
+        if fs::write(&tmp, format!("{json}\n")).is_ok() {
+            let _ = fs::rename(&tmp, &file);
+        }
+    }
+}
+
+fn hsl_to_rgb_u8(h_deg: f32, s: f32, l: f32) -> (u8, u8, u8) {
+    let h = h_deg.rem_euclid(360.0) / 360.0;
+    let s = s.clamp(0.0, 1.0);
+    let l = l.clamp(0.0, 1.0);
+    if s <= 1e-6 {
+        let v = (l * 255.0).round().clamp(0.0, 255.0) as u8;
+        return (v, v, v);
+    }
+    let q = if l < 0.5 {
+        l * (1.0 + s)
+    } else {
+        l + s - l * s
+    };
+    let p = 2.0 * l - q;
+    let hue2rgb = |mut t: f32| -> f32 {
+        if t < 0.0 {
+            t += 1.0;
+        }
+        if t > 1.0 {
+            t -= 1.0;
+        }
+        if t < 1.0 / 6.0 {
+            return p + (q - p) * 6.0 * t;
+        }
+        if t < 0.5 {
+            return q;
+        }
+        if t < 2.0 / 3.0 {
+            return p + (q - p) * (2.0 / 3.0 - t) * 6.0;
+        }
+        p
+    };
+    let r = (hue2rgb(h + 1.0 / 3.0) * 255.0).round().clamp(0.0, 255.0) as u8;
+    let g = (hue2rgb(h) * 255.0).round().clamp(0.0, 255.0) as u8;
+    let b = (hue2rgb(h - 1.0 / 3.0) * 255.0).round().clamp(0.0, 255.0) as u8;
+    (r, g, b)
+}
+
+fn parse_hex_color(hex: &str) -> Option<(u8, u8, u8)> {
+    let b = hex.as_bytes();
+    if b.len() == 6 {
+        let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+        let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+        let bl = u8::from_str_radix(&hex[4..6], 16).ok()?;
+        Some((r, g, bl))
+    } else if b.len() == 3 {
+        let r = u8::from_str_radix(&hex[0..1], 16).ok()? * 17;
+        let g = u8::from_str_radix(&hex[1..2], 16).ok()? * 17;
+        let bl = u8::from_str_radix(&hex[2..3], 16).ok()? * 17;
+        Some((r, g, bl))
+    } else {
+        None
+    }
+}
+
+pub fn recolor_svg_content(svg: &str, hue_deg: u16, sat_pct: u8) -> String {
+    let bytes = svg.as_bytes();
+    let len = bytes.len();
+    let mut out = String::with_capacity(len + 64);
+    let mut last_copy = 0usize;
+    let mut i = 0usize;
+    let new_h = (hue_deg % 360) as f32;
+
+    while i < len {
+        if bytes[i] != b'#' {
+            i += 1;
+            continue;
+        }
+        let prev_ok = i > 0
+            && matches!(
+                bytes[i - 1],
+                b'"' | b'\'' | b':' | b',' | b' ' | b'\t' | b'\n' | b'\r'
+            );
+        if !prev_ok {
+            i += 1;
+            continue;
+        }
+        // Protect IDs / URL / href references such as url(#id), href="#id", id="deadbf"
+        let prefix = &svg[..i];
+        let trim_prefix = prefix.trim_end();
+        let is_ref = trim_prefix.ends_with("url(")
+            || prefix.ends_with("href=\"")
+            || prefix.ends_with("href='")
+            || prefix.ends_with("id=\"")
+            || prefix.ends_with("id='");
+        if is_ref {
+            i += 1;
+            continue;
+        }
+        let mut j = i + 1;
+        while j < len && bytes[j].is_ascii_hexdigit() {
+            j += 1;
+        }
+        let hex_len = j - (i + 1);
+        let after_ok = j >= len
+            || !(bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_' || bytes[j] == b'-');
+        if after_ok && (hex_len == 6 || hex_len == 3) {
+            if let Some((r, g, b)) = parse_hex_color(&svg[i + 1..j]) {
+                let rf = r as f32 / 255.0;
+                let gf = g as f32 / 255.0;
+                let bf = b as f32 / 255.0;
+                let max = rf.max(gf).max(bf);
+                let min = rf.min(gf).min(bf);
+                let l = (max + min) * 0.5;
+                if l > 0.004 && l < 0.996 {
+                    let d = max - min;
+                    let orig_s = if d < 1e-6 {
+                        0.0
+                    } else if l > 0.5 {
+                        d / (2.0 - max - min)
+                    } else {
+                        d / (max + min)
+                    };
+                    let new_s = if sat_pct == 0 {
+                        0.0
+                    } else {
+                        let target_s = (sat_pct as f32 / 100.0).clamp(0.0, 1.0);
+                        let mid_curve = (1.0 - (2.0 * l - 1.0).abs()).clamp(0.0, 1.0).powf(0.65);
+                        let base_chroma = (orig_s * 1.15).max(0.32 * mid_curve);
+                        (base_chroma * (target_s / 0.65)).clamp(0.0, 0.88)
+                    };
+                    let (nr, ng, nb) = hsl_to_rgb_u8(new_h, new_s, l);
+                    out.push_str(&svg[last_copy..i]);
+                    out.push_str(&format!("#{nr:02x}{ng:02x}{nb:02x}"));
+                    last_copy = j;
+                }
+            }
+            i = j;
+            continue;
+        }
+        i += 1;
+    }
+
+    if last_copy < len {
+        out.push_str(&svg[last_copy..]);
+    }
+    out
+}
+
+pub fn build_tinted_svg(source_svg: &str, hue_deg: u16, sat_pct: u8) -> Option<String> {
+    let p = Path::new(source_svg);
+    if !p.is_file() {
+        return None;
+    }
+    let meta = fs::metadata(p).ok()?;
+    let mtime_ns = meta.mtime() as i128 * 1_000_000_000 + meta.mtime_nsec() as i128;
+    let key = format!("{source_svg}:{mtime_ns}:{}:{hue_deg}:{sat_pct}", meta.size());
+    let digest = Sha256::digest(key.as_bytes());
+    let hex: String = digest.iter().take(12).map(|b| format!("{b:02x}")).collect();
+    let cache_dir = home_dir().join(".cache/mango-menu/svg-tinted");
+    let target = cache_dir.join(format!("{hex}.svg"));
+    if !target.is_file() {
+        let raw = fs::read_to_string(p).ok()?;
+        let recolored = recolor_svg_content(&raw, hue_deg, sat_pct);
+        let _ = fs::create_dir_all(&cache_dir);
+        let tmp = cache_dir.join(format!("{hex}.tmp.{}", std::process::id()));
+        if fs::write(&tmp, recolored).is_ok() {
+            let _ = fs::rename(&tmp, &target);
+        } else {
+            return None;
+        }
+    }
+    Some(
+        fs::canonicalize(&target)
+            .unwrap_or(target)
+            .to_string_lossy()
+            .to_string(),
+    )
+}
+
 pub fn load_wallpaper_dynamic_image(
     src_path: &str,
     max_w: u32,
@@ -2505,4 +2759,30 @@ pub fn fetch_and_parse_calendars(urls: &[String], force_refresh: bool) -> Vec<Ca
             && a.title == b.title
     });
     all_events
+}
+
+#[cfg(test)]
+mod tests {
+    use super::recolor_svg_content;
+
+    #[test]
+    fn test_recolor_svg_preserves_ids_and_recolors() {
+        let sample = r##"<svg><defs><linearGradient id="dune1"><stop stop-color="#252e3a"/><stop stop-color="#000000"/><stop stop-color="#ffffff"/></linearGradient></defs><g id="abcdef"><path d="M0 0" fill="url(#dune1)" stroke="#abc"/><use href="#foo"/></g></svg>"##;
+        let green = recolor_svg_content(sample, 156, 72);
+        assert!(green.contains(r##"id="dune1""##));
+        assert!(green.contains(r##"id="abcdef""##));
+        assert!(green.contains(r##"url(#dune1)"##));
+        assert!(green.contains(r##"href="#foo""##));
+        assert!(green.contains(r##"stop-color="#000000""##));
+        assert!(green.contains(r##"stop-color="#ffffff""##));
+        assert!(!green.contains("#252e3a"));
+        assert!(!green.contains("#abc"));
+
+        let mono = recolor_svg_content(sample, 156, 0);
+        // Mono conversion sets r == g == b for #252e3a
+        let pos = mono.find("stop-color=\"#").expect("stop-color present");
+        let hex = &mono[pos + 13..pos + 19];
+        assert_eq!(&hex[0..2], &hex[2..4]);
+        assert_eq!(&hex[2..4], &hex[4..6]);
+    }
 }

@@ -2,16 +2,17 @@ use crate::bar::DockItem;
 use crate::icons::{draw_icon, IconResolver, UiIcon};
 use crate::render::{Canvas, TextEngine};
 use crate::system::{
-    active_wallpaper_dir_display, apply_fan_mode, copy_to_clipboard, dismiss_all_mako,
-    eval_math_expr, fetch_and_parse_calendars, fuzzy_subsequence, get_current_wallpaper,
-    get_default_sink_info, get_power_profile, is_dnd_enabled, launch_app, list_audio_sinks,
-    list_audio_streams, list_mako_history, list_mango_layouts, list_minimized_clients,
-    list_wallpapers, load_desktop_apps, load_shell_config, mmsg_dispatch, read_clipboard_text,
-    read_fan_state, save_shell_config, script_path, search_user_files, set_custom_wallpaper_dir,
-    set_power_profile, set_stream_volume, set_wallpaper_theme_enabled, spawn_detached, toggle_dnd,
-    toggle_stream_mute, AppEntry, AudioSink, AudioStream, BarEdge, CalendarEvent, ClientInfo,
-    FileHit, K12FanState, LayoutOption, MediaStatus, NotifItem, ShellConfig, ThumbRgba,
-    WallpaperItem,
+    active_wallpaper_dir_display, apply_fan_mode, build_tinted_svg, copy_to_clipboard,
+    dismiss_all_mako, eval_math_expr, fetch_and_parse_calendars, find_svg_source_for_wallpaper,
+    fuzzy_subsequence, get_current_wallpaper, get_default_sink_info, get_power_profile,
+    is_dnd_enabled, launch_app, list_audio_sinks, list_audio_streams, list_mako_history,
+    list_mango_layouts, list_minimized_clients, list_wallpapers, load_desktop_apps,
+    load_shell_config, load_svg_tint_state, mmsg_dispatch, read_clipboard_text, read_fan_state,
+    save_shell_config, save_svg_tint_state, script_path, search_user_files,
+    set_custom_wallpaper_dir, set_power_profile, set_stream_volume, set_wallpaper_theme_enabled,
+    spawn_detached, toggle_dnd, toggle_stream_mute, AppEntry, AudioSink, AudioStream, BarEdge,
+    CalendarEvent, ClientInfo, FileHit, K12FanState, LayoutOption, MediaStatus, NotifItem,
+    ShellConfig, SvgTintState, ThumbRgba, WallpaperItem,
 };
 use crate::theme::{hls_to_rgba, MenuBlurBackdrop, Rgba, Theme};
 use calloop::channel::Sender;
@@ -129,6 +130,8 @@ pub enum MenuHitAction {
     RandomWallpaper,
     PickWallpaperDir,
     ResetWallpaperDir,
+    ResetSvgTint,
+    SetSvgTint(u16, u8),
     RestoreMinimized(i64),
     RestoreAllMinimized(Vec<i64>),
     MinimizeFocused,
@@ -265,6 +268,9 @@ pub struct MenuState {
     pub wp_dir_label: String,
     pub wp_dir_custom: bool,
     pub wp_tab: WallpaperTab,
+    pub svg_tint: SvgTintState,
+    pub svg_hue_slider: Option<SliderRect>,
+    pub svg_hue_dragging: bool,
     pub thumbs: HashMap<String, ThumbRgba>,
     pub thumbs_pending: std::collections::HashSet<String>,
     pub thumb_gen: u64,
@@ -347,6 +353,7 @@ impl MenuState {
     pub fn new() -> Self {
         let now = Local::now();
         let (wp_dir_label, wp_dir_custom) = active_wallpaper_dir_display();
+        let svg_tint = load_svg_tint_state();
         Self {
             kind: None,
             query: String::new(),
@@ -366,6 +373,9 @@ impl MenuState {
             wp_dir_label,
             wp_dir_custom,
             wp_tab: WallpaperTab::Wallpapers,
+            svg_tint,
+            svg_hue_slider: None,
+            svg_hue_dragging: false,
             thumbs: HashMap::new(),
             thumbs_pending: std::collections::HashSet::new(),
             thumb_gen: 0,
@@ -520,7 +530,15 @@ impl MenuState {
                 self.wp_dir_custom = cust;
                 self.wallpapers = list_wallpapers();
                 self.current_wp = get_current_wallpaper();
-                if let Some(pos) = self.wallpapers.iter().position(|w| w.path == self.current_wp) {
+                self.svg_tint = load_svg_tint_state();
+                if self.svg_tint.active && self.current_wp != self.svg_tint.tinted_path {
+                    self.svg_tint.active = false;
+                    save_svg_tint_state(&self.svg_tint);
+                }
+                if let Some(pos) = self.wallpapers.iter().position(|w| {
+                    w.path == self.current_wp
+                        || (self.svg_tint.active && w.path == self.svg_tint.source_path)
+                }) {
                     self.selected_idx = pos;
                 }
                 self.request_missing_thumbs(bg_tx);
@@ -551,6 +569,54 @@ impl MenuState {
             || self.icon_scale_dragging
             || self.fg_main_hue_dragging
             || self.fg_muted_hue_dragging
+            || self.svg_hue_dragging
+    }
+
+    pub fn active_svg_source(&self) -> Option<String> {
+        find_svg_source_for_wallpaper(&self.current_wp, &self.svg_tint)
+    }
+
+    pub fn apply_svg_tint(&mut self, hue: u16, sat: u8) -> bool {
+        let Some(source) = self.active_svg_source() else {
+            return false;
+        };
+        let Some(tinted) = build_tinted_svg(&source, hue, sat) else {
+            return false;
+        };
+        self.svg_tint = SvgTintState {
+            source_path: source,
+            tinted_path: tinted.clone(),
+            active: true,
+            hue,
+            sat,
+        };
+        save_svg_tint_state(&self.svg_tint);
+        self.current_wp = tinted.clone();
+        let _ = std::fs::write(
+            crate::system::home_dir().join(".config/mango/current-wallpaper"),
+            format!("{tinted}\n"),
+        );
+        spawn_detached(&script_path("wallpaper.sh"), &["set", &tinted]);
+        true
+    }
+
+    pub fn reset_svg_tint(&mut self) -> bool {
+        if !self.svg_tint.active {
+            return false;
+        }
+        let source = self.svg_tint.source_path.clone();
+        self.svg_tint.active = false;
+        save_svg_tint_state(&self.svg_tint);
+        if !source.is_empty() && Path::new(&source).is_file() {
+            self.current_wp = source.clone();
+            let _ = std::fs::write(
+                crate::system::home_dir().join(".config/mango/current-wallpaper"),
+                format!("{source}\n"),
+            );
+            spawn_detached(&script_path("wallpaper.sh"), &["set", &source]);
+            return true;
+        }
+        false
     }
 
     pub fn stop_slider_drag(&mut self) {
@@ -576,6 +642,7 @@ impl MenuState {
         self.icon_scale_dragging = false;
         self.fg_main_hue_dragging = false;
         self.fg_muted_hue_dragging = false;
+        self.svg_hue_dragging = false;
     }
 
     pub fn close(&mut self) {
@@ -721,6 +788,7 @@ impl MenuState {
         self.stream_sliders.clear();
         self.night_slider = None;
         self.hue_slider = None;
+        self.svg_hue_slider = None;
         self.sat_slider = None;
         self.bar_tone_slider = None;
         self.border_hue_slider = None;
@@ -2445,10 +2513,17 @@ impl MenuState {
 
     fn render_wallpaper(&mut self, w: f32, scale: i32, theme: &Theme, text: &mut TextEngine) -> Option<Canvas> {
         let matched = self.filtered_wallpapers();
+        let has_svg_tint = self.wp_tab == WallpaperTab::Wallpapers && self.active_svg_source().is_some();
         let pad_x = 14.0f32;
         let pad_y = 12.0f32;
         let inner_w = w - 2.0 * pad_x;
-        let total_h: u32 = if self.wp_tab == WallpaperTab::Colors { 604 } else { 562 };
+        let total_h: u32 = if self.wp_tab == WallpaperTab::Colors {
+            604
+        } else if has_svg_tint {
+            596
+        } else {
+            562
+        };
 
         let tab_y = pad_y + 34.0;
         let tab_h = 30.0f32;
@@ -2458,8 +2533,14 @@ impl MenuState {
 
         // Grid metrics (used only when WallpaperTab::Wallpapers is active)
         let folder_h = 28.0f32;
-        let folder_gap = 8.0f32;
-        let search_y = body_y + folder_h + folder_gap; // 122.0
+        let folder_gap = if has_svg_tint { 6.0f32 } else { 8.0f32 };
+        let tint_y = body_y + folder_h + folder_gap; // 120.0
+        let tint_h = 30.0f32;
+        let search_y = if has_svg_tint {
+            tint_y + tint_h + 6.0 // 156.0
+        } else {
+            body_y + folder_h + folder_gap // 122.0
+        };
         let search_h = 34.0f32;
         let search_gap = 8.0f32;
         let cols = 2usize;
@@ -2476,7 +2557,7 @@ impl MenuState {
         } else {
             (rows_cnt as f32) * step - row_gap
         };
-        let view_top = search_y + search_h + search_gap; // 164.0
+        let view_top = search_y + search_h + search_gap;
         let view_h = (total_h as f32 - pad_y - view_top).max(80.0); // 386.0
 
         if self.wp_tab == WallpaperTab::Wallpapers {
@@ -2765,6 +2846,129 @@ impl MenuState {
                     });
                 }
 
+                if has_svg_tint {
+                    canvas.fill_rounded_rect(pad_x, tint_y, inner_w, tint_h, 8.0, theme.dialog);
+                    if self.shell_config.inner_border {
+                        canvas.stroke_rounded_rect(pad_x, tint_y, inner_w, tint_h, 8.0, 1.0, theme.border);
+                    }
+                    canvas.draw_text_left(
+                        text,
+                        "SVG-Farbe",
+                        pad_x + 10.0,
+                        tint_y + tint_h * 0.5,
+                        11.5,
+                        theme.fg_soft,
+                        None,
+                    );
+
+                    let orig_x = pad_x + 80.0;
+                    let orig_y = tint_y + 5.0;
+                    let orig_w = 38.0f32;
+                    let orig_h = 20.0f32;
+                    let o_hit = self.hits.len();
+                    let o_hov = self.hover_hit == Some(o_hit);
+                    let o_act = !self.svg_tint.active;
+                    canvas.fill_rounded_rect(
+                        orig_x,
+                        orig_y,
+                        orig_w,
+                        orig_h,
+                        6.0,
+                        if o_act {
+                            theme.active_bg
+                        } else if o_hov {
+                            theme.hover_btn
+                        } else {
+                            theme.popover
+                        },
+                    );
+                    canvas.draw_text_center(
+                        text,
+                        "Orig",
+                        orig_x + orig_w * 0.5,
+                        orig_y + orig_h * 0.5,
+                        11.0,
+                        if o_act {
+                            theme.fg_dark
+                        } else if o_hov {
+                            theme.fg_main
+                        } else {
+                            theme.fg_soft
+                        },
+                        None,
+                    );
+                    self.hits.push(MenuHit {
+                        x: orig_x,
+                        y: orig_y,
+                        w: orig_w,
+                        h: orig_h,
+                        list_idx: None,
+                        action: MenuHitAction::ResetSvgTint,
+                    });
+
+                    let svg_presets: [(u16, u8, Rgba); 7] = [
+                        (0, 0, Rgba::new(0x78, 0x7d, 0x86, 255)),
+                        (212, 72, hls_to_rgba(212.0, 0.56, 0.72, 255)),
+                        (192, 76, hls_to_rgba(192.0, 0.54, 0.76, 255)),
+                        (156, 72, hls_to_rgba(156.0, 0.50, 0.66, 255)),
+                        (30, 78, hls_to_rgba(30.0, 0.56, 0.78, 255)),
+                        (344, 76, hls_to_rgba(344.0, 0.58, 0.72, 255)),
+                        (272, 72, hls_to_rgba(272.0, 0.58, 0.70, 255)),
+                    ];
+                    let dots_x0 = orig_x + orig_w + 15.0;
+                    let tint_cy = tint_y + tint_h * 0.5;
+                    for (si, (ph, ps, col)) in svg_presets.iter().enumerate() {
+                        let sx = dots_x0 + (si as f32) * 19.0;
+                        let hidx = self.hits.len();
+                        let hov = self.hover_hit == Some(hidx);
+                        let sel = self.svg_tint.active
+                            && self.svg_tint.sat == *ps
+                            && (*ps == 0 || self.svg_tint.hue == *ph);
+                        if sel || hov {
+                            let rcol = if sel { theme.active_bg } else { theme.fg_muted };
+                            canvas.fill_circle(sx, tint_cy, 8.4, rcol);
+                            canvas.fill_circle(sx, tint_cy, 6.8, theme.dialog);
+                        }
+                        canvas.fill_circle(sx, tint_cy, 5.4, *col);
+                        self.hits.push(MenuHit {
+                            x: sx - 9.5,
+                            y: tint_y + 3.0,
+                            w: 19.0,
+                            h: 24.0,
+                            list_idx: None,
+                            action: MenuHitAction::SetSvgTint(*ph, *ps),
+                        });
+                    }
+
+                    let sh_x = dots_x0 + 7.0 * 19.0 + 4.0;
+                    let sh_w = (pad_x + inner_w) - sh_x - 10.0;
+                    let segs = 48usize;
+                    let seg_w = sh_w / (segs as f32);
+                    for si in 0..segs {
+                        let deg = (si as f32 / segs as f32) * 360.0;
+                        let col = hls_to_rgba(deg, 0.55, 0.78, 255);
+                        canvas.fill_rect(sh_x + (si as f32) * seg_w, tint_cy - 3.5, seg_w + 0.6, 7.0, col);
+                    }
+                    if self.shell_config.inner_border {
+                        canvas.stroke_rounded_rect(sh_x, tint_cy - 3.5, sh_w, 7.0, 3.5, 1.0, theme.border_strong);
+                    }
+                    let sh_frac = (self.svg_tint.hue.min(360) as f32) / 360.0;
+                    let sh_kx = sh_x + sh_frac * sh_w;
+                    let sh_kcol = if self.svg_tint.active && self.svg_tint.sat == 0 {
+                        Rgba::new(0x78, 0x7d, 0x86, 255)
+                    } else {
+                        hls_to_rgba(self.svg_tint.hue as f32, 0.58, 0.74, 255)
+                    };
+                    canvas.fill_circle(sh_kx, tint_cy, 7.0, theme.fg_main);
+                    canvas.fill_circle(sh_kx, tint_cy, 5.0, sh_kcol);
+                    self.svg_hue_slider = Some(SliderRect {
+                        x: sh_x - 6.0,
+                        y: tint_y + 3.0,
+                        w: sh_w + 12.0,
+                        h: 24.0,
+                    });
+                }
+
                 self.draw_search_box(&mut canvas, text, pad_x, search_y, inner_w, "Wallpaper suchen…", theme);
 
                 let mut view = Canvas::new(w as u32, view_h.ceil() as u32, scale)?;
@@ -2777,7 +2981,13 @@ impl MenuState {
                         continue;
                     }
                     let item = &self.wallpapers[wp_idx];
-                    let is_act = !self.current_wp.is_empty() && item.path == self.current_wp;
+                    let is_act = !self.current_wp.is_empty()
+                        && (item.path == self.current_wp
+                            || (self.svg_tint.active
+                                && (item.path == self.svg_tint.source_path
+                                    || find_svg_source_for_wallpaper(&item.path, &self.svg_tint)
+                                        .as_deref()
+                                        == Some(self.svg_tint.source_path.as_str()))));
                     let hit_idx = self.hits.len();
                     let highlighted = is_act || self.selected_idx == grid_i || self.hover_hit == Some(hit_idx);
 
@@ -3919,6 +4129,7 @@ impl MenuState {
             let mut slider_hit = false;
             for (rect_opt, flag) in [
                 (self.hue_slider, &mut self.hue_dragging),
+                (self.svg_hue_slider, &mut self.svg_hue_dragging),
                 (self.sat_slider, &mut self.sat_dragging),
                 (self.bar_tone_slider, &mut self.bar_tone_dragging),
                 (self.border_hue_slider, &mut self.border_hue_dragging),
@@ -3998,6 +4209,21 @@ impl MenuState {
                     save_shell_config(&self.shell_config);
                     return MenuEventResult::ApplyTheme;
                 }
+            }
+            return MenuEventResult::None;
+        }
+        if self.svg_hue_dragging {
+            if let Some(shsl) = self.svg_hue_slider {
+                let real_x = shsl.x + 6.0;
+                let real_w = (shsl.w - 12.0).max(1.0);
+                let frac = ((x - real_x) / real_w).clamp(0.0, 1.0);
+                let h = (frac * 360.0).round() as u16;
+                self.svg_tint.hue = h;
+                self.svg_tint.active = true;
+                if self.svg_tint.sat == 0 {
+                    self.svg_tint.sat = 74;
+                }
+                return MenuEventResult::Redraw;
             }
             return MenuEventResult::None;
         }
@@ -4642,6 +4868,11 @@ impl MenuState {
                 MenuEventResult::None
             }
             MenuHitAction::ApplyWallpaper(path) => {
+                self.svg_tint.active = false;
+                self.svg_tint.tinted_path.clear();
+                self.svg_tint.source_path =
+                    find_svg_source_for_wallpaper(&path, &self.svg_tint).unwrap_or_default();
+                save_svg_tint_state(&self.svg_tint);
                 self.current_wp = path.clone();
                 let _ = std::fs::write(
                     crate::system::home_dir().join(".config/mango/current-wallpaper"),
@@ -4674,6 +4905,11 @@ impl MenuState {
                         (0, pool[0])
                     };
                     let path = self.wallpapers[wi].path.clone();
+                    self.svg_tint.active = false;
+                    self.svg_tint.tinted_path.clear();
+                    self.svg_tint.source_path =
+                        find_svg_source_for_wallpaper(&path, &self.svg_tint).unwrap_or_default();
+                    save_svg_tint_state(&self.svg_tint);
                     self.current_wp = path.clone();
                     self.selected_idx = gi;
                     self.ensure_selected_visible();
@@ -4685,6 +4921,20 @@ impl MenuState {
                     return MenuEventResult::ApplyTheme;
                 }
                 MenuEventResult::None
+            }
+            MenuHitAction::ResetSvgTint => {
+                if self.reset_svg_tint() {
+                    MenuEventResult::ApplyTheme
+                } else {
+                    MenuEventResult::Redraw
+                }
+            }
+            MenuHitAction::SetSvgTint(h, s) => {
+                if self.apply_svg_tint(h, s) {
+                    MenuEventResult::ApplyTheme
+                } else {
+                    MenuEventResult::Redraw
+                }
             }
             MenuHitAction::PickWallpaperDir => MenuEventResult::PickWallpaperDir,
             MenuHitAction::ResetWallpaperDir => {

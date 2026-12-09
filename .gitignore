@@ -16,5 +16,6 @@ pre-cleanup-packages.txt
 theme-backup/
 current-wallpaper
 wallpaper-dir
+svg-tint
 desktop-positions.json
 disable-wallpaper-theme
