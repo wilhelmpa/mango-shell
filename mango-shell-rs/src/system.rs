@@ -750,107 +750,15 @@ fn clean_wallpaper_name(filename: &str) -> String {
     }
 }
 
-fn wallpaper_dir_file() -> PathBuf {
-    home_dir().join(".config/mango/wallpaper-dir")
-}
-
-fn expand_home_prefix(raw: &str) -> PathBuf {
-    let trimmed = raw.trim();
-    if trimmed == "~" {
-        return home_dir();
-    }
-    if let Some(rest) = trimmed.strip_prefix("~/") {
-        return home_dir().join(rest);
-    }
-    PathBuf::from(trimmed)
-}
-
-pub fn get_custom_wallpaper_dir() -> Option<PathBuf> {
-    let raw = fs::read_to_string(wallpaper_dir_file()).ok()?;
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let p = expand_home_prefix(trimmed);
-    if p.is_dir() {
-        Some(fs::canonicalize(&p).unwrap_or(p))
-    } else {
-        None
-    }
-}
-
-pub fn set_custom_wallpaper_dir(dir: Option<&str>) {
-    let file = wallpaper_dir_file();
-    match dir.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(raw) => {
-            let p = expand_home_prefix(raw);
-            if !p.is_dir() {
-                return;
-            }
-            let canonical = fs::canonicalize(&p).unwrap_or(p);
-            if let Some(parent) = file.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
-            let tmp = file.with_extension("tmp");
-            if fs::write(&tmp, format!("{}\n", canonical.to_string_lossy())).is_ok() {
-                let _ = fs::rename(&tmp, &file);
-            }
-        }
-        None => {
-            let _ = fs::remove_file(&file);
-        }
-    }
-}
-
-pub fn active_wallpaper_dir_path() -> PathBuf {
-    if let Some(custom) = get_custom_wallpaper_dir() {
-        return custom;
-    }
-    let home = home_dir();
-    for rel in ["Bilder/Wallpaper", "Wallpapers", "Pictures/Wallpaper"] {
-        let p = home.join(rel);
-        if p.is_dir() {
-            return p;
-        }
-    }
-    home
-}
-
-pub fn active_wallpaper_dir_display() -> (String, bool) {
-    let custom = get_custom_wallpaper_dir();
-    let is_custom = custom.is_some();
-    let p = custom.unwrap_or_else(active_wallpaper_dir_path);
-    let home = home_dir();
-    let label = if let Ok(rel) = p.strip_prefix(&home) {
-        let rel_s = rel.to_string_lossy();
-        if rel_s.is_empty() {
-            "~".to_string()
-        } else {
-            format!("~/{rel_s}")
-        }
-    } else {
-        p.to_string_lossy().to_string()
-    };
-    (label, is_custom)
+pub fn builtin_wallpapers_dir() -> PathBuf {
+    home_dir().join(".config/mango/wallpapers")
 }
 
 pub fn list_wallpapers() -> Vec<WallpaperItem> {
-    let home = home_dir();
-    let dirs = if let Some(custom) = get_custom_wallpaper_dir() {
-        vec![custom]
-    } else {
-        vec![
-            home.join("Bilder/Wallpaper"),
-            home.join("Wallpapers"),
-            home.join("Pictures/Wallpaper"),
-        ]
-    };
+    let dir = builtin_wallpapers_dir();
     let mut seen = HashSet::new();
     let mut items = Vec::new();
-    for dir in &dirs {
-        let Ok(rd) = fs::read_dir(dir) else {
-            continue;
-        };
+    if let Ok(rd) = fs::read_dir(&dir) {
         for ent in rd.flatten() {
             let p = ent.path();
             if !p.is_file() {

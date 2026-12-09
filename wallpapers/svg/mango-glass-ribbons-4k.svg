@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="3840" height="2560" viewBox="0 0 3840 2560">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#040507"/>
+      <stop offset="50%" stop-color="#0b0f16"/>
+      <stop offset="100%" stop-color="#040508"/>
+    </linearGradient>
+    <linearGradient id="ribbonA" x1="0" y1="0.2" x2="1" y2="0.8">
+      <stop offset="0%" stop-color="#1a222e" stop-opacity="0.1"/>
+      <stop offset="32%" stop-color="#7c94b3" stop-opacity="0.34"/>
+      <stop offset="58%" stop-color="#dce7f7" stop-opacity="0.48"/>
+      <stop offset="85%" stop-color="#5a6f8a" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#0d1118" stop-opacity="0.05"/>
+    </linearGradient>
+    <linearGradient id="ribbonB" x1="0" y1="0.8" x2="1" y2="0.1">
+      <stop offset="0%" stop-color="#0f141c" stop-opacity="0.05"/>
+      <stop offset="38%" stop-color="#607693" stop-opacity="0.28"/>
+      <stop offset="65%" stop-color="#eef4fc" stop-opacity="0.44"/>
+      <stop offset="100%" stop-color="#1c2430" stop-opacity="0.08"/>
+    </linearGradient>
+    <linearGradient id="ribbonC" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#9cb2cd" stop-opacity="0.08"/>
+      <stop offset="45%" stop-color="#c4d6ec" stop-opacity="0.30"/>
+      <stop offset="100%" stop-color="#222a36" stop-opacity="0.04"/>
+    </linearGradient>
+    <linearGradient id="edgeGlow" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="50%" stop-color="#f2f7ff" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="ambient" cx="54%" cy="46%" r="52%">
+      <stop offset="0%" stop-color="#95adc9" stop-opacity="0.16"/>
+      <stop offset="60%" stop-color="#293546" stop-opacity="0.05"/>
+      <stop offset="100%" stop-color="#040507" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="glassBlur" x="-15%" y="-15%" width="130%" height="130%">
+      <feGaussianBlur stdDeviation="32"/>
+    </filter>
+    <filter id="crispGlow" x="-10%" y="-10%" width="120%" height="120%">
+      <feGaussianBlur stdDeviation="5"/>
+    </filter>
+  </defs>
+
+  <rect width="3840" height="2560" fill="url(#bg)"/>
+  <rect width="3840" height="2560" fill="url(#ambient)"/>
+
+  <!-- Background luminous caustic folds -->
+  <path d="M -200 1850 C 650 1120, 1480 1490, 2320 960 C 2960 560, 3440 820, 4040 420 L 4040 1240 C 3340 1620, 2680 1260, 1980 1710 C 1220 2190, 560 1840, -200 2320 Z" fill="url(#ribbonC)" filter="url(#glassBlur)"/>
+
+  <!-- Primary sweeping frosted glass ribbon -->
+  <path d="M -180 1620 C 520 820, 1420 1320, 2240 760 C 2880 320, 3420 620, 4040 240 L 4040 780 C 3360 1180, 2760 880, 2060 1350 C 1260 1880, 520 1420, -180 2080 Z" fill="url(#ribbonA)"/>
+  <path d="M -180 1620 C 520 820, 1420 1320, 2240 760 C 2880 320, 3420 620, 4040 240" fill="none" stroke="url(#edgeGlow)" stroke-width="5" filter="url(#crispGlow)" opacity="0.8"/>
+  <path d="M -180 1620 C 520 820, 1420 1320, 2240 760 C 2880 320, 3420 620, 4040 240" fill="none" stroke="url(#edgeGlow)" stroke-width="1.5" opacity="0.9"/>
+
+  <!-- Crossing secondary silk glass ribbon -->
+  <path d="M -160 720 C 640 1240, 1520 740, 2340 1290 C 2980 1720, 3480 1380, 4020 1820 L 4020 2260 C 3340 1860, 2780 2140, 2040 1660 C 1260 1150, 540 1620, -160 1180 Z" fill="url(#ribbonB)"/>
+  <path d="M -160 720 C 640 1240, 1520 740, 2340 1290 C 2980 1720, 3480 1380, 4020 1820" fill="none" stroke="url(#edgeGlow)" stroke-width="4" filter="url(#crispGlow)" opacity="0.72"/>
+  <path d="M -160 720 C 640 1240, 1520 740, 2340 1290 C 2980 1720, 3480 1380, 4020 1820" fill="none" stroke="url(#edgeGlow)" stroke-width="1.4" opacity="0.85"/>
+</svg>

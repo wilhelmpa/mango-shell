@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="3840" height="2560" viewBox="0 0 3840 2560">
+  <defs>
+    <linearGradient id="nightSky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#030508"/>
+      <stop offset="52%" stop-color="#0b1018"/>
+      <stop offset="70%" stop-color="#17202c"/>
+      <stop offset="100%" stop-color="#05070a"/>
+    </linearGradient>
+    <radialGradient id="corona" cx="50%" cy="42%" r="32%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.85"/>
+      <stop offset="28%" stop-color="#cddbef" stop-opacity="0.36"/>
+      <stop offset="55%" stop-color="#6b819e" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#05070a" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="haloWide" cx="50%" cy="42%" r="48%">
+      <stop offset="0%" stop-color="#9db4d0" stop-opacity="0.18"/>
+      <stop offset="55%" stop-color="#3c4c61" stop-opacity="0.07"/>
+      <stop offset="100%" stop-color="#030508" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="lake" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#111722"/>
+      <stop offset="40%" stop-color="#090d14"/>
+      <stop offset="100%" stop-color="#030406"/>
+    </linearGradient>
+    <linearGradient id="waterRefl" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#c9d7ea" stop-opacity="0.32"/>
+      <stop offset="40%" stop-color="#7c91ad" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#05070a" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="glowSoft" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="28"/>
+    </filter>
+    <filter id="mist" x="-15%" y="-30%" width="130%" height="160%">
+      <feGaussianBlur stdDeviation="42"/>
+    </filter>
+  </defs>
+
+  <rect width="3840" height="2560" fill="url(#nightSky)"/>
+  <rect width="3840" height="2560" fill="url(#haloWide)"/>
+
+  <!-- Subtle crisp stars -->
+  <g fill="#e4edf7">
+    <circle cx="420" cy="280" r="2.2" opacity="0.45"/>
+    <circle cx="790" cy="190" r="1.6" opacity="0.32"/>
+    <circle cx="1140" cy="360" r="2.0" opacity="0.38"/>
+    <circle cx="1390" cy="160" r="1.4" opacity="0.28"/>
+    <circle cx="2480" cy="210" r="1.8" opacity="0.42"/>
+    <circle cx="2890" cy="330" r="2.3" opacity="0.48"/>
+    <circle cx="3260" cy="180" r="1.5" opacity="0.35"/>
+    <circle cx="3520" cy="410" r="2.0" opacity="0.36"/>
+    <circle cx="610" cy="590" r="1.4" opacity="0.25"/>
+    <circle cx="3110" cy="640" r="1.7" opacity="0.30"/>
+  </g>
+
+  <!-- Eclipse corona & rings -->
+  <circle cx="1920" cy="1075" r="560" fill="url(#corona)"/>
+  <circle cx="1920" cy="1075" r="245" fill="none" stroke="#dbe6f5" stroke-width="6" opacity="0.55" filter="url(#glowSoft)"/>
+  <circle cx="1920" cy="1075" r="228" fill="none" stroke="#f2f7ff" stroke-width="2.5" opacity="0.72"/>
+  <circle cx="1920" cy="1075" r="222" fill="#05070a"/>
+
+  <!-- Distant mountain silhouette 1 -->
+  <path d="M -20 1690 L 340 1480 L 680 1560 L 1060 1360 L 1460 1520 L 1760 1430 L 2110 1445 L 2460 1330 L 2880 1510 L 3280 1410 L 3620 1540 L 3860 1450 L 3860 1760 L -20 1760 Z" fill="#0d1219"/>
+
+  <!-- Mist layer behind foreground peaks -->
+  <rect x="-40" y="1610" width="3920" height="150" fill="#8ca2bd" opacity="0.14" filter="url(#mist)"/>
+
+  <!-- Foreground dark basalt peaks -->
+  <path d="M -20 1740 L 290 1540 L 620 1650 L 940 1470 L 1280 1640 L 1600 1575 L 1920 1665 L 2260 1560 L 2590 1465 L 2960 1630 L 3360 1495 L 3860 1640 L 3860 1750 L -20 1750 Z" fill="#06080c"/>
+
+  <!-- Lake surface -->
+  <rect x="0" y="1745" width="3840" height="815" fill="url(#lake)"/>
+  <ellipse cx="1920" cy="1860" rx="340" ry="620" fill="url(#waterRefl)" filter="url(#glowSoft)"/>
+
+  <!-- Horizon highlight + subtle water ripples -->
+  <line x1="0" y1="1746" x2="3840" y2="1746" stroke="#8aa1be" stroke-width="2" opacity="0.24"/>
+  <g stroke="#dce7f5" stroke-linecap="round" opacity="0.18">
+    <line x1="1680" y1="1810" x2="2160" y2="1810" stroke-width="3"/>
+    <line x1="1730" y1="1875" x2="2110" y2="1875" stroke-width="2.5"/>
+    <line x1="1770" y1="1948" x2="2070" y2="1948" stroke-width="2"/>
+    <line x1="1805" y1="2035" x2="2035" y2="2035" stroke-width="1.8"/>
+    <line x1="1835" y1="2140" x2="2005" y2="2140" stroke-width="1.5"/>
+  </g>
+</svg>

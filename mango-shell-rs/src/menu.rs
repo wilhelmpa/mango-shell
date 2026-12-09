@@ -2,17 +2,17 @@ use crate::bar::DockItem;
 use crate::icons::{draw_icon, IconResolver, UiIcon};
 use crate::render::{Canvas, TextEngine};
 use crate::system::{
-    active_wallpaper_dir_display, apply_fan_mode, build_tinted_svg, copy_to_clipboard,
-    dismiss_all_mako, eval_math_expr, fetch_and_parse_calendars, find_svg_source_for_wallpaper,
-    fuzzy_subsequence, get_current_wallpaper, get_default_sink_info, get_power_profile,
-    is_dnd_enabled, launch_app, list_audio_sinks, list_audio_streams, list_mako_history,
-    list_mango_layouts, list_minimized_clients, list_wallpapers, load_desktop_apps,
-    load_shell_config, load_svg_tint_state, mmsg_dispatch, read_clipboard_text, read_fan_state,
-    save_calendar_urls, save_shell_config, save_svg_tint_state, script_path, search_user_files,
-    set_custom_wallpaper_dir, set_power_profile, set_stream_volume, set_wallpaper_theme_enabled,
-    spawn_detached, toggle_dnd, toggle_stream_mute, AppEntry, AudioSink, AudioStream, BarEdge,
-    BarStyle, CalendarEvent, ClientInfo, FileHit, K12FanState, LayoutOption, MediaStatus,
-    NotifItem, ShellConfig, SvgTintState, ThumbRgba, WallpaperItem,
+    apply_fan_mode, build_tinted_svg, copy_to_clipboard, dismiss_all_mako, eval_math_expr,
+    fetch_and_parse_calendars, find_svg_source_for_wallpaper, fuzzy_subsequence,
+    get_current_wallpaper, get_default_sink_info, get_power_profile, is_dnd_enabled, launch_app,
+    list_audio_sinks, list_audio_streams, list_mako_history, list_mango_layouts,
+    list_minimized_clients, list_wallpapers, load_desktop_apps, load_shell_config,
+    load_svg_tint_state, mmsg_dispatch, read_clipboard_text, read_fan_state, save_calendar_urls,
+    save_shell_config, save_svg_tint_state, script_path, search_user_files, set_power_profile,
+    set_stream_volume, set_wallpaper_theme_enabled, spawn_detached, toggle_dnd,
+    toggle_stream_mute, AppEntry, AudioSink, AudioStream, BarEdge, BarStyle, CalendarEvent,
+    ClientInfo, FileHit, K12FanState, LayoutOption, MediaStatus, NotifItem, ShellConfig,
+    SvgTintState, ThumbRgba, WallpaperItem,
 };
 use crate::theme::{hls_to_rgba, MenuBlurBackdrop, Rgba, Theme};
 use calloop::channel::Sender;
@@ -143,8 +143,6 @@ pub enum MenuHitAction {
     SetFanMode(String),
     ApplyWallpaper(String),
     RandomWallpaper,
-    PickWallpaperDir,
-    ResetWallpaperDir,
     ResetSvgTint,
     SetSvgTint(u16, u8),
     RestoreMinimized(i64),
@@ -234,7 +232,6 @@ pub enum MenuEventResult {
     ApplyTheme,
     ApplyBlur,
     ApplyWallpaperDim,
-    PickWallpaperDir,
     ApplyBarLayout,
     ApplyWallpaperAnim,
     ApplyFolderAccent,
@@ -262,7 +259,6 @@ pub enum BgMessage {
     DndStatus(bool),
     DesktopChanged,
     ThumbLoaded(u64, String, ThumbRgba),
-    WallpaperDirPicked(Option<String>, Option<String>),
     FolderIconsUpdated,
     FanChanged,
     RedrawMenu,
@@ -292,8 +288,6 @@ pub struct MenuState {
     pub session_feedback: Option<String>,
     pub wallpapers: Vec<WallpaperItem>,
     pub current_wp: String,
-    pub wp_dir_label: String,
-    pub wp_dir_custom: bool,
     pub wp_tab: WallpaperTab,
     pub svg_tint: SvgTintState,
     pub svg_hue_slider: Option<SliderRect>,
@@ -384,7 +378,6 @@ pub struct MenuState {
 impl MenuState {
     pub fn new() -> Self {
         let now = Local::now();
-        let (wp_dir_label, wp_dir_custom) = active_wallpaper_dir_display();
         let svg_tint = load_svg_tint_state();
         Self {
             kind: None,
@@ -408,8 +401,6 @@ impl MenuState {
             session_feedback: None,
             wallpapers: list_wallpapers(),
             current_wp: get_current_wallpaper(),
-            wp_dir_label,
-            wp_dir_custom,
             wp_tab: WallpaperTab::Wallpapers,
             svg_tint,
             svg_hue_slider: None,
@@ -581,9 +572,6 @@ impl MenuState {
                 self.minimized = list_minimized_clients();
             }
             MenuKind::Wallpaper => {
-                let (lbl, cust) = active_wallpaper_dir_display();
-                self.wp_dir_label = lbl;
-                self.wp_dir_custom = cust;
                 self.wallpapers = list_wallpapers();
                 self.current_wp = get_current_wallpaper();
                 self.svg_tint = load_svg_tint_state();
@@ -3097,9 +3085,9 @@ impl MenuState {
         } else if self.wp_tab == WallpaperTab::Layout {
             636
         } else if has_svg_tint {
-            596
-        } else {
             562
+        } else {
+            528
         };
 
         let tab_y = pad_y + 34.0;
@@ -3109,14 +3097,12 @@ impl MenuState {
         self.card_height = total_h;
 
         // Grid metrics (used only when WallpaperTab::Wallpapers is active)
-        let folder_h = 28.0f32;
-        let folder_gap = if has_svg_tint { 6.0f32 } else { 8.0f32 };
-        let tint_y = body_y + folder_h + folder_gap; // 120.0
+        let tint_y = body_y;
         let tint_h = 30.0f32;
         let search_y = if has_svg_tint {
-            tint_y + tint_h + 6.0 // 156.0
+            tint_y + tint_h + 6.0
         } else {
-            body_y + folder_h + folder_gap // 122.0
+            body_y
         };
         let search_h = 34.0f32;
         let search_gap = 8.0f32;
@@ -3320,114 +3306,6 @@ impl MenuState {
 
         match self.wp_tab {
             WallpaperTab::Wallpapers => {
-                let folder_y = body_y;
-                let reset_w = 26.0f32;
-                let reset_gap = 6.0f32;
-                let btn_w = if self.wp_dir_custom {
-                    inner_w - reset_w - reset_gap
-                } else {
-                    inner_w
-                };
-                let f_hit_idx = self.hits.len();
-                let f_hov = self.hover_hit == Some(f_hit_idx);
-                canvas.fill_rounded_rect(
-                    pad_x,
-                    folder_y,
-                    btn_w,
-                    folder_h,
-                    8.0,
-                    if f_hov { theme.hover_btn } else { theme.popover },
-                );
-                if self.shell_config.inner_border {
-                    canvas.stroke_rounded_rect(
-                        pad_x,
-                        folder_y,
-                        btn_w,
-                        folder_h,
-                        8.0,
-                        1.0,
-                        if f_hov { theme.scrollbar_hover } else { theme.border },
-                    );
-                }
-                draw_icon(
-                    &mut canvas,
-                    UiIcon::Folder,
-                    pad_x + 15.0,
-                    folder_y + folder_h * 0.5,
-                    12.5,
-                    if f_hov { theme.fg_main } else { theme.fg_icon },
-                );
-                let action_lbl = "Ordner wählen";
-                let action_w = text.measure_width(action_lbl, 11.5);
-                let max_dir_w = (btn_w - 30.0 - action_w - 18.0).max(60.0);
-                canvas.draw_text_left(
-                    text,
-                    &self.wp_dir_label,
-                    pad_x + 28.0,
-                    folder_y + folder_h * 0.5,
-                    11.5,
-                    if f_hov { theme.fg_main } else { theme.fg_soft },
-                    Some(max_dir_w),
-                );
-                canvas.draw_text_right(
-                    text,
-                    action_lbl,
-                    pad_x + btn_w - 10.0,
-                    folder_y + folder_h * 0.5,
-                    11.5,
-                    if f_hov { theme.fg_main } else { theme.active_bg },
-                );
-                self.hits.push(MenuHit {
-                    x: pad_x,
-                    y: folder_y,
-                    w: btn_w,
-                    h: folder_h,
-                    list_idx: None,
-                    action: MenuHitAction::PickWallpaperDir,
-                });
-
-                if self.wp_dir_custom {
-                    let rx = pad_x + btn_w + reset_gap;
-                    let r_idx = self.hits.len();
-                    let r_hov = self.hover_hit == Some(r_idx);
-                    canvas.fill_rounded_rect(
-                        rx,
-                        folder_y,
-                        reset_w,
-                        folder_h,
-                        8.0,
-                        if r_hov { theme.hover_btn } else { theme.popover },
-                    );
-                    if self.shell_config.inner_border {
-                        canvas.stroke_rounded_rect(
-                            rx,
-                            folder_y,
-                            reset_w,
-                            folder_h,
-                            8.0,
-                            1.0,
-                            if r_hov { theme.scrollbar_hover } else { theme.border },
-                        );
-                    }
-                    canvas.draw_text_center(
-                        text,
-                        "×",
-                        rx + reset_w * 0.5,
-                        folder_y + folder_h * 0.5,
-                        13.5,
-                        if r_hov { theme.fg_main } else { theme.fg_soft },
-                        None,
-                    );
-                    self.hits.push(MenuHit {
-                        x: rx,
-                        y: folder_y,
-                        w: reset_w,
-                        h: folder_h,
-                        list_idx: None,
-                        action: MenuHitAction::ResetWallpaperDir,
-                    });
-                }
-
                 if has_svg_tint {
                     canvas.fill_rounded_rect(pad_x, tint_y, inner_w, tint_h, 8.0, theme.dialog);
                     if self.shell_config.inner_border {
@@ -5866,20 +5744,6 @@ impl MenuState {
                 } else {
                     MenuEventResult::Redraw
                 }
-            }
-            MenuHitAction::PickWallpaperDir => MenuEventResult::PickWallpaperDir,
-            MenuHitAction::ResetWallpaperDir => {
-                set_custom_wallpaper_dir(None);
-                let (lbl, cust) = active_wallpaper_dir_display();
-                self.wp_dir_label = lbl;
-                self.wp_dir_custom = cust;
-                self.wallpapers = list_wallpapers();
-                self.thumbs.clear();
-                self.thumbs_pending.clear();
-                self.scroll_y = 0.0;
-                self.selected_idx = 0;
-                self.request_missing_thumbs(bg_tx);
-                MenuEventResult::Redraw
             }
             MenuHitAction::MinimizeFocused => {
                 mmsg_dispatch(&["minimized"]);

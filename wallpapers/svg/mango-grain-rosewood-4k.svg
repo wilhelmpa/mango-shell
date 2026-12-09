@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="3840" height="2560" viewBox="0 0 3840 2560">
+<defs>
+
+  <linearGradient id="baseGrad" x1="0%" y1="10%" x2="100%" y2="90%">
+    <stop offset="0%" stop-color="#09070b"/>
+    <stop offset="52%" stop-color="#160f17"/>
+    <stop offset="100%" stop-color="#120c0e"/>
+  </linearGradient>
+  <radialGradient id="g1" cx="62%" cy="32%" r="58%">
+    <stop offset="0%" stop-color="#b56e7c" stop-opacity="0.24"/>
+    <stop offset="40%" stop-color="#613344" stop-opacity="0.10"/>
+    <stop offset="78%" stop-color="#291620" stop-opacity="0.03"/>
+    <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+  </radialGradient>
+  <radialGradient id="g2" cx="26%" cy="76%" r="52%">
+    <stop offset="0%" stop-color="#8f5d4e" stop-opacity="0.16"/>
+    <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+  </radialGradient>
+
+</defs>
+  <rect width="3840" height="2560" fill="url(#baseGrad)"/>
+  <rect width="3840" height="2560" fill="url(#g1)"/>
+  <rect width="3840" height="2560" fill="url(#g2)"/>
+</svg>

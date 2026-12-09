@@ -98,25 +98,6 @@ chmod +x "$REPO_DIR"/scripts/*.sh "$REPO_DIR"/scripts/*.py "$REPO_DIR"/scripts/m
 chmod +x "$REPO_DIR"/webapps/*.sh 2>/dev/null || true
 "$REPO_DIR/scripts/restore-theme.sh"
 
-# Wallpaper-Zielverzeichnis (sprach- & distro-unabhängig via xdg-user-dir)
-PIC_DIR=""
-if command -v xdg-user-dir >/dev/null 2>&1; then
-  PIC_DIR="$(xdg-user-dir PICTURES 2>/dev/null || true)"
-fi
-if [ -d "$HOME/Bilder/Wallpaper" ]; then
-  WP_DEST="$HOME/Bilder/Wallpaper"
-elif [ -n "$PIC_DIR" ]; then
-  WP_DEST="$PIC_DIR/Wallpaper"
-else
-  WP_DEST="$HOME/Pictures/Wallpaper"
-fi
-
-if [ -d "$REPO_DIR/wallpapers" ]; then
-  mkdir -p "$WP_DEST"
-  cp -an "$REPO_DIR/wallpapers/"* "$WP_DEST/" 2>/dev/null || true
-  echo "==> Wallpaper kopiert nach: $WP_DEST"
-fi
-
 if [ "$BUILD_SHELL" -eq 1 ]; then
   if command -v cargo >/dev/null 2>&1; then
     echo "==> Kompiliere mango-shell-rs (release) ..."

@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="3840" height="2560" viewBox="0 0 3840 2560">
+<defs>
+
+  <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+    <stop offset="0%" stop-color="#11151c"/>
+    <stop offset="55%" stop-color="#0a0c10"/>
+    <stop offset="100%" stop-color="#050608"/>
+  </linearGradient>
+  <radialGradient id="topLight" cx="18%" cy="14%" r="72%">
+    <stop offset="0%" stop-color="#dce6f5" stop-opacity="0.18"/>
+    <stop offset="45%" stop-color="#6b809c" stop-opacity="0.06"/>
+    <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+  </radialGradient>
+  <linearGradient id="slab1" x1="0%" y1="0%" x2="100%" y2="100%">
+    <stop offset="0%" stop-color="#2a323f" stop-opacity="0.72"/>
+    <stop offset="50%" stop-color="#171b23" stop-opacity="0.58"/>
+    <stop offset="100%" stop-color="#0b0d12" stop-opacity="0.82"/>
+  </linearGradient>
+  <linearGradient id="slab2" x1="15%" y1="0%" x2="85%" y2="100%">
+    <stop offset="0%" stop-color="#374252" stop-opacity="0.62"/>
+    <stop offset="48%" stop-color="#1c222b" stop-opacity="0.48"/>
+    <stop offset="100%" stop-color="#0c0f14" stop-opacity="0.76"/>
+  </linearGradient>
+  <linearGradient id="slab3" x1="0%" y1="0%" x2="100%" y2="100%">
+    <stop offset="0%" stop-color="#475569" stop-opacity="0.45"/>
+    <stop offset="40%" stop-color="#202733" stop-opacity="0.34"/>
+    <stop offset="100%" stop-color="#0b0d11" stop-opacity="0.65"/>
+  </linearGradient>
+  <linearGradient id="edgeHi" x1="0%" y1="0%" x2="100%" y2="100%">
+    <stop offset="0%" stop-color="#ffffff" stop-opacity="0.52"/>
+    <stop offset="35%" stop-color="#b6c7de" stop-opacity="0.24"/>
+    <stop offset="100%" stop-color="#ffffff" stop-opacity="0.04"/>
+  </linearGradient>
+  <linearGradient id="beam" x1="0%" y1="0%" x2="100%" y2="0%">
+    <stop offset="0%" stop-color="#d8e4f5" stop-opacity="0"/>
+    <stop offset="22%" stop-color="#b2c6df" stop-opacity="0.028"/>
+    <stop offset="50%" stop-color="#e3ecf8" stop-opacity="0.095"/>
+    <stop offset="78%" stop-color="#b2c6df" stop-opacity="0.028"/>
+    <stop offset="100%" stop-color="#d8e4f5" stop-opacity="0"/>
+  </linearGradient>
+  <linearGradient id="beamFade" x1="0%" y1="0%" x2="0%" y2="100%">
+    <stop offset="0%" stop-color="#ffffff" stop-opacity="0"/>
+    <stop offset="20%" stop-color="#ffffff" stop-opacity="1"/>
+    <stop offset="75%" stop-color="#ffffff" stop-opacity="0.55"/>
+    <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+  </linearGradient>
+  <mask id="beamMask">
+    <rect x="-600" y="-1200" width="5200" height="5200" fill="url(#beamFade)"/>
+  </mask>
+  <filter id="shadowBlur" x="-20%" y="-20%" width="140%" height="140%">
+    <feGaussianBlur stdDeviation="42"/>
+  </filter>
+
+</defs>
+
+  <rect width="3840" height="2560" fill="url(#bg)"/>
+  <rect width="3840" height="2560" fill="url(#topLight)"/>
+
+  <!-- Pure vector 32-bit-float diagonal light shafts (no 8-bit blur banding) -->
+  <g mask="url(#beamMask)">
+    <rect x="-150" y="-900" width="1650" height="4600" transform="rotate(-27 900 1000)" fill="url(#beam)"/>
+    <rect x="1080" y="-900" width="1350" height="4600" transform="rotate(-27 1750 1000)" fill="url(#beam)" opacity="0.65"/>
+  </g>
+
+  <!-- Background smoked glass monolith -->
+  <rect x="640" y="340" width="1540" height="1960" rx="56" transform="rotate(-11 1410 1320)"
+        fill="#000000" opacity="0.55" filter="url(#shadowBlur)"/>
+  <rect x="640" y="320" width="1540" height="1960" rx="56" transform="rotate(-11 1410 1300)"
+        fill="url(#slab1)" stroke="url(#edgeHi)" stroke-width="2.2"/>
+
+  <!-- Mid titanium glass plane -->
+  <rect x="1340" y="420" width="1380" height="1680" rx="48" transform="rotate(-11 2030 1260)"
+        fill="#000000" opacity="0.60" filter="url(#shadowBlur)"/>
+  <rect x="1340" y="400" width="1380" height="1680" rx="48" transform="rotate(-11 2030 1240)"
+        fill="url(#slab2)" stroke="url(#edgeHi)" stroke-width="2.4"/>
+
+  <!-- Foreground crisp prism slab -->
+  <rect x="1820" y="540" width="1220" height="1460" rx="44" transform="rotate(-11 2430 1270)"
+        fill="#000000" opacity="0.65" filter="url(#shadowBlur)"/>
+  <rect x="1820" y="520" width="1220" height="1460" rx="44" transform="rotate(-11 2430 1250)"
+        fill="url(#slab3)" stroke="url(#edgeHi)" stroke-width="2.6"/>
+
+  <!-- Inner minimal accent rings -->
+  <circle cx="1920" cy="1280" r="640" fill="none" stroke="#dce6f4" stroke-width="1.4" opacity="0.09"/>
+  <circle cx="1920" cy="1280" r="420" fill="none" stroke="#dce6f4" stroke-width="1.2" opacity="0.12"/>
+</svg>
+

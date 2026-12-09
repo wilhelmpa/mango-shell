@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="3840" height="2560" viewBox="0 0 3840 2560">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0.2" y2="1">
+      <stop offset="0%" stop-color="#050608"/>
+      <stop offset="45%" stop-color="#0d1117"/>
+      <stop offset="100%" stop-color="#171e28"/>
+    </linearGradient>
+    <radialGradient id="moonGlow" cx="72%" cy="22%" r="48%">
+      <stop offset="0%" stop-color="#d8e4f2" stop-opacity="0.26"/>
+      <stop offset="28%" stop-color="#7c92ad" stop-opacity="0.12"/>
+      <stop offset="70%" stop-color="#222d3a" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#050608" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="dune1" x1="0" y1="0" x2="0.3" y2="1">
+      <stop offset="0%" stop-color="#252e3a"/>
+      <stop offset="30%" stop-color="#131820"/>
+      <stop offset="100%" stop-color="#07090d"/>
+    </linearGradient>
+    <linearGradient id="dune2" x1="0.8" y1="0" x2="0.1" y2="1">
+      <stop offset="0%" stop-color="#313d4c"/>
+      <stop offset="25%" stop-color="#181f29"/>
+      <stop offset="100%" stop-color="#06080b"/>
+    </linearGradient>
+    <linearGradient id="dune3" x1="0.1" y1="0" x2="0.7" y2="1">
+      <stop offset="0%" stop-color="#3d4b5d"/>
+      <stop offset="22%" stop-color="#1c232d"/>
+      <stop offset="100%" stop-color="#050609"/>
+    </linearGradient>
+    <linearGradient id="dune4" x1="0.7" y1="0" x2="0.2" y2="1">
+      <stop offset="0%" stop-color="#28313e"/>
+      <stop offset="32%" stop-color="#11151b"/>
+      <stop offset="100%" stop-color="#030406"/>
+    </linearGradient>
+    <linearGradient id="dune5" x1="0" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#1a2029"/>
+      <stop offset="45%" stop-color="#0a0c10"/>
+      <stop offset="100%" stop-color="#020304"/>
+    </linearGradient>
+    <linearGradient id="rimLight" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#c2d2e5" stop-opacity="0"/>
+      <stop offset="35%" stop-color="#d8e4f2" stop-opacity="0.38"/>
+      <stop offset="68%" stop-color="#eef5ff" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#9db1c9" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="mistBlur" x="-10%" y="-10%" width="120%" height="120%">
+      <feGaussianBlur stdDeviation="55"/>
+    </filter>
+    <filter id="rimBlur" x="-5%" y="-20%" width="110%" height="140%">
+      <feGaussianBlur stdDeviation="6"/>
+    </filter>
+  </defs>
+
+  <rect width="3840" height="2560" fill="url(#sky)"/>
+  <rect width="3840" height="2560" fill="url(#moonGlow)"/>
+
+  <!-- Atmospheric soft mist band -->
+  <ellipse cx="2200" cy="1120" rx="1850" ry="260" fill="#8ca3bf" opacity="0.09" filter="url(#mistBlur)"/>
+
+  <!-- Far dune ridge 1 -->
+  <path d="M -40 1240 C 520 1030, 1080 960, 1740 1090 C 2380 1215, 3040 940, 3880 1050 L 3880 2600 L -40 2600 Z" fill="url(#dune1)"/>
+  <path d="M -40 1240 C 520 1030, 1080 960, 1740 1090 C 2380 1215, 3040 940, 3880 1050" fill="none" stroke="url(#rimLight)" stroke-width="3" filter="url(#rimBlur)" opacity="0.55"/>
+
+  <!-- Ridge 2 -->
+  <path d="M -40 1440 C 660 1280, 1280 1420, 1980 1240 C 2660 1065, 3260 1210, 3880 1130 L 3880 2600 L -40 2600 Z" fill="url(#dune2)"/>
+  <path d="M -40 1440 C 660 1280, 1280 1420, 1980 1240 C 2660 1065, 3260 1210, 3880 1130" fill="none" stroke="url(#rimLight)" stroke-width="4" filter="url(#rimBlur)" opacity="0.72"/>
+
+  <!-- Soft valley mist between dune 2 and 3 -->
+  <ellipse cx="1480" cy="1480" rx="1450" ry="180" fill="#a8bed6" opacity="0.06" filter="url(#mistBlur)"/>
+
+  <!-- Sweeping hero ridge 3 -->
+  <path d="M -40 1580 C 560 1320, 1180 1540, 1860 1480 C 2540 1420, 3140 1180, 3880 1380 L 3880 2600 L -40 2600 Z" fill="url(#dune3)"/>
+  <path d="M -40 1580 C 560 1320, 1180 1540, 1860 1480 C 2540 1420, 3140 1180, 3880 1380" fill="none" stroke="url(#rimLight)" stroke-width="4.5" filter="url(#rimBlur)" opacity="0.85"/>
+  <path d="M -40 1580 C 560 1320, 1180 1540, 1860 1480 C 2540 1420, 3140 1180, 3880 1380" fill="none" stroke="url(#rimLight)" stroke-width="1.5" opacity="0.65"/>
+
+  <!-- Lower sweeping ridge 4 -->
+  <path d="M -40 1890 C 620 1740, 1340 1980, 2140 1790 C 2820 1630, 3360 1750, 3880 1650 L 3880 2600 L -40 2600 Z" fill="url(#dune4)"/>
+  <path d="M -40 1890 C 620 1740, 1340 1980, 2140 1790 C 2820 1630, 3360 1750, 3880 1650" fill="none" stroke="url(#rimLight)" stroke-width="3.5" filter="url(#rimBlur)" opacity="0.6"/>
+
+  <!-- Foreground dark obsidian shadow ridge 5 -->
+  <path d="M -40 2180 C 780 2060, 1520 2230, 2360 2070 C 3040 1940, 3480 2050, 3880 1990 L 3880 2600 L -40 2600 Z" fill="url(#dune5)"/>
+  <path d="M -40 2180 C 780 2060, 1520 2230, 2360 2070 C 3040 1940, 3480 2050, 3880 1990" fill="none" stroke="url(#rimLight)" stroke-width="2" opacity="0.35"/>
+</svg>

@@ -4,36 +4,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MANGO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 STATE_FILE="$MANGO_DIR/current-wallpaper"
-DIR_FILE="$MANGO_DIR/wallpaper-dir"
-CUSTOM_WP_DIR=""
-if [ -f "$DIR_FILE" ]; then
-    CUSTOM_WP_DIR="$(tr -d '\r\n' < "$DIR_FILE")"
-    if [ "$CUSTOM_WP_DIR" = "~" ]; then
-        CUSTOM_WP_DIR="$HOME"
-    elif [[ "$CUSTOM_WP_DIR" == "~/"* ]]; then
-        CUSTOM_WP_DIR="$HOME/${CUSTOM_WP_DIR:2}"
-    fi
-fi
-XDG_PIC_DIR=""
-if command -v xdg-user-dir >/dev/null 2>&1; then
-    XDG_PIC_DIR="$(xdg-user-dir PICTURES 2>/dev/null || true)"
-fi
-if [ -n "${MANGO_WALLPAPER_DIR:-}" ]; then
-    WALLPAPER_DIR="$MANGO_WALLPAPER_DIR"
-elif [ -n "$CUSTOM_WP_DIR" ] && [ -d "$CUSTOM_WP_DIR" ]; then
-    WALLPAPER_DIR="$CUSTOM_WP_DIR"
-elif [ -n "$XDG_PIC_DIR" ] && [ -d "$XDG_PIC_DIR/Wallpaper" ]; then
-    WALLPAPER_DIR="$XDG_PIC_DIR/Wallpaper"
-elif [ -d "$HOME/Pictures/Wallpaper" ]; then
-    WALLPAPER_DIR="$HOME/Pictures/Wallpaper"
-elif [ -d "$HOME/Bilder/Wallpaper" ]; then
-    WALLPAPER_DIR="$HOME/Bilder/Wallpaper"
-elif [ -d "$HOME/Wallpapers" ]; then
-    WALLPAPER_DIR="$HOME/Wallpapers"
-else
-    WALLPAPER_DIR="$HOME/Pictures/Wallpaper"
-fi
-DEFAULT_WP=""
+WALLPAPER_DIR="${MANGO_WALLPAPER_DIR:-$MANGO_DIR/wallpapers}"
+DEFAULT_WP="$MANGO_DIR/wallpapers/mango-lofi-fireplace-cabin.jpg"
 LOCK_FILE="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/mango-wallpaper.lock"
 
 apply_wallpaper() {
