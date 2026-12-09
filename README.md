@@ -78,8 +78,12 @@ Das mitgelieferte `shell-config.json` enthält die aktuellen Standardwerte für 
 ```text
 .
 ├── config.conf                  # MangoWM-Hauptkonfiguration (Keybinds, Layer-Rules, Blur, Gaps, Schatten)
+├── install.sh                   # Distro-agnostisches Setup-Skript (Arch, Fedora, Debian/Ubuntu, openSUSE)
 ├── shell-config.json            # Persistiertes Default-Preset für Bar, Design-Panel, Blur & Abstände
 ├── theme.json                   # Aktuelle Wallpaper-abgeleitete Farbpalette
+├── wallpapers/                  # 32 mitgelieferte 4K-Wallpaper (3840×2560, inkl. Lofi-, Grain- & Abstract-Motive)
+├── webapps/
+│   └── install-webapps.sh       # Optionaler Installer für rahmenlose GPU-WebApps (Brave Origin/Brave/Chromium)
 ├── dotfiles/                    # Komplettes GTK4/GTK3-, Ghostty- & Mako-Setup für 1:1-Wiederherstellung
 │   ├── gtk-4.0/                 # gtk.css, mango-wallpaper-colors.css, settings.ini & colloid-grey-nord/
 │   ├── gtk-3.0/                 # gtk.css & settings.ini
@@ -131,68 +135,35 @@ Das mitgelieferte `shell-config.json` enthält die aktuellen Standardwerte für 
 
 ---
 
-## Installation
+## Installation (Arch, Fedora, Debian/Ubuntu, openSUSE)
 
-Alle Skripte und Konfigurationsdateien verwenden dynamisch `$HOME` bzw. skript-relative Pfade — es ist kein fester Benutzername eingetragen.
+Alle Skripte verwenden dynamisch `$HOME`, `xdg-user-dir` bzw. relative Pfade — es ist kein fester Benutzername oder Distributions-Pfad eingetragen. Das Repository enthält bereits alle **32 nativen 4K-Wallpaper** (`wallpapers/`), alle **GTK4/GTK3/Colloid/Ghostty/Mako-Dotfiles** (`dotfiles/`) sowie den gesamten **Rust-Quellcode**.
 
-### 1. Abhängigkeiten installieren
-
-**Build- & Laufzeit-Abhängigkeiten:**
-- **Compositor & Basis:** `mango` (`MangoWM`, `mmsg`), Rust (`cargo`, `rustc`), `swaybg`, `mako` (`makoctl`), `swayidle`
-- **Audio & Medien:** `wireplumber`, `pipewire` (`pw-dump`, `wpctl`), optional `playerctl` (MPRIS2-Steuerung)
-- **Capture & Zwischenablage:** `grim`, `wl-clipboard` (`wl-copy`), optional `wf-recorder` (Bildschirmvideos)
-- **System & Hardware:** `glib2` (`gio` für `.desktop`-Starts & Papierkorb), `ddcutil` (Monitorhelligkeit), `power-profiles-daemon` (`powerprofilesctl`), `lxqt-policykit` (oder ein Polkit-Agent)
-- **Schrift & Icons:** **Inter** (v4.x empfohlen für variable Gewichte `300–700`) und das **Colloid**-Icon-Theme (z. B. `~/.local/share/icons/Colloid-Grey-Dark`)
-
-**Beispiel für Fedora:**
-```bash
-sudo dnf install -y \
-  cargo rust swaybg mako swayidle wireplumber pipewire \
-  grim wl-clipboard wf-recorder glib2 ddcutil \
-  power-profiles-daemon playerctl lxqt-policykit
-```
-*(Unter Arch/Debian/anderen Distros die entsprechenden Paketnamen inkl. `mangowm`/`mango` aus dem Paketmanager bzw. AUR/Quelltext installieren.)*
-
-### 2. Repository nach `~/.config/mango` klonen
+### Schnellstart (Empfohlen)
 
 ```bash
-# Bestehende Mango-Konfiguration ggf. sichern
+# Bestehende Konfiguration ggf. sichern
 [ -d ~/.config/mango ] && mv ~/.config/mango ~/.config/mango.bak
 
 git clone https://github.com/wilhelmpa/mango-shell.git ~/.config/mango
-chmod +x ~/.config/mango/scripts/*
+cd ~/.config/mango
+chmod +x install.sh
+./install.sh              # oder: ./install.sh --with-webapps
 ```
 
-### 3. `mango-shell-rs` bauen
+`install.sh` erkennt automatisch **Arch / CachyOS / EndeavourOS (`pacman`)**, **Fedora / Nobara (`dnf`)**, **Debian / Ubuntu (`apt`)** und **openSUSE (`zypper`)**, installiert alle benötigten Pakete, stellt GTK4/GTK3/Ghostty/Mako 1:1 wieder her, kopiert alle 32 mitgelieferten 4K-Wallpaper nach `$(xdg-user-dir PICTURES)/Wallpaper` und kompiliert `mango-shell-rs` (`--release`).
 
-```bash
-cd ~/.config/mango/mango-shell-rs
-cargo build --release
-```
+*Optionen für `./install.sh`:* `--with-webapps` (richtet zusätzlich GPU-optimierte, rahmenlose WebApps für YouTube, Gmail, Google Kalender, WhatsApp, Docs, Sheets & Slides über Brave Origin/Brave/Chromium ein), `--no-pkgs` (ohne Paketmanager-Aufruf), `--no-build` (ohne Rust-Build).
 
-### 4. GTK4/GTK3-Theme, Ghostty & Mako wiederherstellen
+*(Hinweis für Arch Linux: Falls `mango` / MangoWM nicht im Basis-Repo liegt, vorab aus dem AUR installieren, z. B. `paru -S mangowm-git`.)*
 
-Mit dem beiliegenden Restore-Skript wird das komplette visuelle Setup (`GTK4` inkl. `colloid-grey-nord`, `GTK3`, `Colloid-Grey-Dark-Nord`, `Ghostty`, `Mako` sowie passende `gsettings`) 1:1 installiert:
+### Manuelle Schritte / Hinweise
 
-```bash
-~/.config/mango/scripts/restore-theme.sh
-```
-
-`mango-shell-rs` aktualisiert danach bei jedem Farb-, Blur-, Opacity- oder Rahmenwechsel automatisch:
-- `~/.config/gtk-4.0/mango-wallpaper-colors.css` (`@wp_bg`, `@wp_win_bg`, `@wp_card_bg`, `@wp_dialog`, `@wp_fg_main`, `@wp_fg_muted` usw.)
-- `~/.config/ghostty/themes/Neutral Dark` sowie `background-opacity` in `~/.config/ghostty/config.ghostty` (Live-Reload per `SIGUSR2`)
-
-### 5. Monitore & Wallpaper anpassen
-
-- **Monitore:** In [`config.conf`](config.conf) die `monitor_rule`-Zeilen (und ggf. die Output-Namen in [`scripts/idle.sh`](scripts/idle.sh)) an die eigenen Anschlüsse anpassen (ermittelbar über `wlr-randr` oder `mmsg -g -o`).
-- **Wallpaper:** Eigene Hintergrundbilder in `~/Pictures/Wallpaper`, `~/Bilder/Wallpaper` oder `~/Wallpapers` ablegen (alternativ `MANGO_WALLPAPER_DIR` setzen).
-
-### 6. Starten & Konfig neu laden
-
-```bash
-# MangoWM-Konfiguration neu laden (oder MangoWM neu starten)
-mmsg dispatch reload_config
-
-# Shell-Daemon starten bzw. neu starten
-~/.config/mango/scripts/mango-shell restart
-```
+1. **GTK4/GTK3-Theme, Ghostty & Mako separat wiederherstellen:** `~/.config/mango/scripts/restore-theme.sh`
+2. **Icons:** Optional das **Colloid**-Icon-Theme (`Colloid-Nord-Yaru-Blue` / `Colloid-Nord-*`) nach `~/.local/share/icons/` legen.
+3. **Monitore prüfen:** In [`config.conf`](config.conf) die `monitor_rule`-Zeilen an die eigenen Anschlüsse anpassen (ermittelbar über `wlr-randr` oder `mmsg get all-monitors`); [`scripts/idle.sh`](scripts/idle.sh) erkennt Monitore automatisch dynamisch.
+4. **Live neu laden:**
+   ```bash
+   mmsg dispatch reload_config
+   ~/.config/mango/scripts/mango-shell restart
+   ```

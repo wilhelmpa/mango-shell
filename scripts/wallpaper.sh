@@ -14,14 +14,20 @@ if [ -f "$DIR_FILE" ]; then
         CUSTOM_WP_DIR="$HOME/${CUSTOM_WP_DIR:2}"
     fi
 fi
+XDG_PIC_DIR=""
+if command -v xdg-user-dir >/dev/null 2>&1; then
+    XDG_PIC_DIR="$(xdg-user-dir PICTURES 2>/dev/null || true)"
+fi
 if [ -n "${MANGO_WALLPAPER_DIR:-}" ]; then
     WALLPAPER_DIR="$MANGO_WALLPAPER_DIR"
 elif [ -n "$CUSTOM_WP_DIR" ] && [ -d "$CUSTOM_WP_DIR" ]; then
     WALLPAPER_DIR="$CUSTOM_WP_DIR"
-elif [ -d "$HOME/Bilder/Wallpaper" ]; then
-    WALLPAPER_DIR="$HOME/Bilder/Wallpaper"
+elif [ -n "$XDG_PIC_DIR" ] && [ -d "$XDG_PIC_DIR/Wallpaper" ]; then
+    WALLPAPER_DIR="$XDG_PIC_DIR/Wallpaper"
 elif [ -d "$HOME/Pictures/Wallpaper" ]; then
     WALLPAPER_DIR="$HOME/Pictures/Wallpaper"
+elif [ -d "$HOME/Bilder/Wallpaper" ]; then
+    WALLPAPER_DIR="$HOME/Bilder/Wallpaper"
 elif [ -d "$HOME/Wallpapers" ]; then
     WALLPAPER_DIR="$HOME/Wallpapers"
 else
@@ -58,7 +64,7 @@ apply_wallpaper() {
     local old_pids
     old_pids="$(pgrep -x swaybg || true)"
 
-    setsid -f /usr/bin/swaybg -i "$render_target" -m fill </dev/null >/dev/null 2>&1 9>&-
+    setsid -f swaybg -i "$render_target" -m fill </dev/null >/dev/null 2>&1 9>&-
     sleep 0.25
 
     if [ -n "$old_pids" ]; then

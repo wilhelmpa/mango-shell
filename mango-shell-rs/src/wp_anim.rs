@@ -128,6 +128,7 @@ impl AnimScene {
             || lower.contains("lofi-vinyl-study")
             || lower.contains("lofi-synth-studio")
             || lower.contains("lofi-bakery-dawn")
+            || lower.contains("lofi-liminal-forest")
             || lower.contains("lofi-bedroom")
         {
             Some(Self::StarryNight)
@@ -1002,6 +1003,10 @@ mod tests {
         );
         assert_eq!(
             AnimScene::from_wallpaper_path("/tmp/lofi-bedroom-night-5120x2880-15300.jpg"),
+            Some(AnimScene::StarryNight)
+        );
+        assert_eq!(
+            AnimScene::from_wallpaper_path("/tmp/mango-lofi-liminal-forest.png"),
             Some(AnimScene::StarryNight)
         );
         assert_eq!(

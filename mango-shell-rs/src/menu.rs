@@ -5410,6 +5410,13 @@ impl MenuState {
                 MenuEventResult::Close
             }
             MenuHitAction::OpenUrl(url) => {
+                if url.to_ascii_lowercase().contains("calendar.google.com") {
+                    let cal_bin = crate::system::home_dir().join(".local/bin/google-calendar-webapp");
+                    if cal_bin.is_file() {
+                        spawn_detached(&cal_bin.to_string_lossy(), &[&url]);
+                        return MenuEventResult::Close;
+                    }
+                }
                 spawn_detached("xdg-open", &[&url]);
                 MenuEventResult::Close
             }

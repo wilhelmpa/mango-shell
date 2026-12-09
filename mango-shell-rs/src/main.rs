@@ -3728,7 +3728,10 @@ impl AppState {
         self.close_menu();
         if let Some(url) = crate::system::extract_first_url(summary) {
             let ulow = url.to_lowercase();
-            if !ulow.contains("mail.google.com") && !ulow.contains("web.whatsapp.com") {
+            if !ulow.contains("mail.google.com")
+                && !ulow.contains("web.whatsapp.com")
+                && !ulow.contains("calendar.google.com")
+            {
                 crate::system::spawn_detached("xdg-open", &[&url]);
                 return;
             }
@@ -3736,6 +3739,11 @@ impl AppState {
         let combined_low = format!("{desktop_entry} {app_name} {summary}").to_lowercase();
         let pref = if combined_low.contains("mail.google") || combined_low.contains("gmail") {
             Some(("brave-mail.google.com__-default", "gmail-webapp"))
+        } else if combined_low.contains("calendar.google")
+            || combined_low.contains("google calendar")
+            || combined_low.contains("google kalender")
+        {
+            Some(("brave-calendar.google.com__-default", "google-calendar-webapp"))
         } else if combined_low.contains("whatsapp") {
             Some(("brave-web.whatsapp.com__-default", "whatsapp-webapp"))
         } else if combined_low.contains("docs.google.com/spreadsheets")

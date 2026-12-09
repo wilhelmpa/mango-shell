@@ -583,7 +583,7 @@ pub fn start_video_recording(
                 "-a",
                 "Screen-Recording",
                 "wf-recorder nicht installiert",
-                "Für Videoaufnahmen: sudo dnf install -y wf-recorder",
+                "Für Videoaufnahmen bitte wf-recorder installieren",
             ],
         );
         return Err("wf-recorder missing".into());

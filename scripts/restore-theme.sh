@@ -43,6 +43,10 @@ if command -v gsettings >/dev/null 2>&1; then
 
   if [ -d "$HOME/.local/share/icons/Colloid-Nord-Yaru-Blue" ] || [ -d "/usr/share/icons/Colloid-Nord-Yaru-Blue" ]; then
     gsettings set org.gnome.desktop.interface icon-theme 'Colloid-Nord-Yaru-Blue' || true
+    COLLOID_SCALABLE="$HOME/.local/share/icons/Colloid-Nord-Yaru-Blue/apps/scalable"
+    if [ -f "$COLLOID_SCALABLE/brave.svg" ] && [ ! -e "$COLLOID_SCALABLE/brave-origin.svg" ]; then
+      ln -sf brave.svg "$COLLOID_SCALABLE/brave-origin.svg" || true
+    fi
   else
     echo "Hinweis: Icon-Theme 'Colloid-Nord-Yaru-Blue' nicht gefunden — bitte bei Bedarf nach ~/.local/share/icons/ installieren."
   fi
