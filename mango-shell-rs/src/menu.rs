@@ -98,7 +98,7 @@ impl MenuKind {
             Self::Wallpaper => 560,
             Self::Minimized => 360,
             Self::Power => 248,
-            Self::Calendar => 364,
+            Self::Calendar => 392,
             Self::DockContext => 256,
             Self::Display => 304,
             Self::DesktopContext => 236,
@@ -1445,9 +1445,9 @@ impl MenuState {
     fn render_calendar(&mut self, w: f32, scale: i32, theme: &Theme, text: &mut TextEngine) -> Option<Canvas> {
         let pad_x = 12.0f32;
         let pad_y = 12.0f32;
-        let nav_h = 28.0f32;
-        let wd_h = 22.0f32;
-        let cell_h = 28.0f32;
+        let nav_h = 30.0f32;
+        let wd_h = 24.0f32;
+        let cell_h = 31.0f32;
         let grid_h = 6.0 * cell_h;
 
         let today = Local::now().date_naive();
@@ -1459,31 +1459,31 @@ impl MenuState {
             .collect();
         let has_ics = !self.shell_config.calendar_ics_urls.is_empty();
         let shown_events = day_events.len().min(5);
-        let ev_hdr_h = 28.0f32;
-        let ev_row_h = 28.0f32;
+        let ev_hdr_h = 30.0f32;
+        let ev_row_h = 32.0f32;
         let ev_gap = 4.0f32;
         let ev_body_h = if !has_ics {
-            if self.cal_status_msg.is_some() { 52.0 } else { 34.0 }
+            if self.cal_status_msg.is_some() { 54.0 } else { 36.0 }
         } else if shown_events == 0 {
-            28.0
+            30.0
         } else {
             (shown_events as f32) * (ev_row_h + ev_gap) - ev_gap
         };
-        let ev_block_h = 8.0 + ev_hdr_h + ev_body_h + 6.0;
+        let ev_block_h = 11.0 + ev_hdr_h + ev_body_h + 6.0;
 
-        let media_block_h = if self.media.is_some() { 46.0 } else { 0.0 };
+        let media_block_h = if self.media.is_some() { 50.0 } else { 0.0 };
 
-        let notif_hdr_h = 28.0f32;
-        let row_h = 38.0f32;
-        let row_gap = 4.0f32;
+        let notif_hdr_h = 30.0f32;
+        let row_h = 44.0f32;
+        let row_gap = 5.0f32;
         let step = row_h + row_gap;
         let notif_content_h = if self.notifs.is_empty() {
-            32.0
+            36.0
         } else {
             (self.notifs.len() as f32) * step - row_gap
         };
-        let notif_view_h = notif_content_h.min(3.0 * step - row_gap).max(32.0);
-        let view_top = pad_y + nav_h + 6.0 + wd_h + grid_h + ev_block_h + media_block_h + 8.0 + notif_hdr_h;
+        let notif_view_h = notif_content_h.min(3.0 * step - row_gap).max(36.0);
+        let view_top = pad_y + nav_h + 6.0 + wd_h + grid_h + ev_block_h + media_block_h + 6.0 + notif_hdr_h;
         let total_h = (view_top + notif_view_h + pad_y).ceil() as u32;
 
         self.card_height = total_h;
@@ -1515,38 +1515,38 @@ impl MenuState {
         canvas.fill_rounded_rect(
             pad_x,
             pad_y,
-            26.0,
+            28.0,
             nav_h,
             7.0,
             if self.hover_hit == Some(prev_idx) { theme.elevated } else { theme.popover },
         );
-        draw_icon(&mut canvas, UiIcon::ChevronLeft, pad_x + 13.0, pad_y + nav_h * 0.5, 13.0, theme.fg_main);
+        draw_icon(&mut canvas, UiIcon::ChevronLeft, pad_x + 14.0, pad_y + nav_h * 0.5, 14.0, theme.fg_main);
         self.hits.push(MenuHit {
             x: pad_x,
             y: pad_y,
-            w: 26.0,
+            w: 28.0,
             h: nav_h,
             list_idx: None,
             action: MenuHitAction::CalPrevMonth,
         });
 
-        canvas.draw_text_center(text, &hdr_lbl, w * 0.5, pad_y + nav_h * 0.5, 13.0, theme.fg_main, None);
+        canvas.draw_text_center(text, &hdr_lbl, w * 0.5, pad_y + nav_h * 0.5, 15.0, theme.fg_main, None);
 
-        let next_x = w - pad_x - 26.0;
+        let next_x = w - pad_x - 28.0;
         let next_idx = self.hits.len();
         canvas.fill_rounded_rect(
             next_x,
             pad_y,
-            26.0,
+            28.0,
             nav_h,
             7.0,
             if self.hover_hit == Some(next_idx) { theme.elevated } else { theme.popover },
         );
-        draw_icon(&mut canvas, UiIcon::ChevronRight, next_x + 13.0, pad_y + nav_h * 0.5, 13.0, theme.fg_main);
+        draw_icon(&mut canvas, UiIcon::ChevronRight, next_x + 14.0, pad_y + nav_h * 0.5, 14.0, theme.fg_main);
         self.hits.push(MenuHit {
             x: next_x,
             y: pad_y,
-            w: 26.0,
+            w: 28.0,
             h: nav_h,
             list_idx: None,
             action: MenuHitAction::CalNextMonth,
@@ -1561,7 +1561,7 @@ impl MenuState {
                 wd,
                 pad_x + (i as f32 + 0.5) * col_w,
                 wy + wd_h * 0.5,
-                11.5,
+                13.0,
                 theme.fg_muted,
                 None,
             );
@@ -1587,14 +1587,14 @@ impl MenuState {
             let hovered = self.hover_hit == Some(hidx);
 
             if is_today {
-                canvas.fill_rounded_rect(cx - 13.0, cy - 10.0, 26.0, 20.0, 7.0, theme.active_bg);
+                canvas.fill_rounded_rect(cx - 15.0, cy - 11.0, 30.0, 22.0, 7.0, theme.active_bg);
             } else if is_sel {
-                canvas.fill_rounded_rect(cx - 13.0, cy - 10.0, 26.0, 20.0, 7.0, theme.elevated);
+                canvas.fill_rounded_rect(cx - 15.0, cy - 11.0, 30.0, 22.0, 7.0, theme.elevated);
                 if self.shell_config.inner_border {
-                    canvas.stroke_rounded_rect(cx - 13.0, cy - 10.0, 26.0, 20.0, 7.0, 1.0, theme.border_focus);
+                    canvas.stroke_rounded_rect(cx - 15.0, cy - 11.0, 30.0, 22.0, 7.0, 1.0, theme.border_focus);
                 }
             } else if hovered {
-                canvas.fill_rounded_rect(cx - 13.0, cy - 10.0, 26.0, 20.0, 7.0, theme.hover_btn);
+                canvas.fill_rounded_rect(cx - 15.0, cy - 11.0, 30.0, 22.0, 7.0, theme.hover_btn);
             }
 
             let tcol = if is_today {
@@ -1604,14 +1604,14 @@ impl MenuState {
             } else {
                 theme.fg_muted
             };
-            canvas.draw_text_center(text, &d.day().to_string(), cx, cy, 12.0, tcol, None);
+            canvas.draw_text_center(text, &d.day().to_string(), cx, cy, 13.5, tcol, None);
             if has_ev {
                 let dcol = if is_today {
                     theme.fg_dark
                 } else {
                     theme.active_bg
                 };
-                canvas.fill_circle(cx, cell_y + cell_h - 3.5, 1.7, dcol);
+                canvas.fill_circle(cx, cell_y + cell_h - 3.5, 1.9, dcol);
             }
             self.hits.push(MenuHit {
                 x: cell_x,
@@ -1637,7 +1637,7 @@ impl MenuState {
                 self.cal_selected_date.year()
             )
         };
-        canvas.draw_text_left(text, &date_hdr, pad_x + 2.0, cur_y + 12.0, 12.0, theme.fg_muted, None);
+        canvas.draw_text_left(text, &date_hdr, pad_x + 2.0, cur_y + 13.0, 13.5, theme.fg_muted, None);
         if has_ics {
             let mut bx = w - pad_x;
             for (lbl, act, ic_opt) in [
@@ -1645,7 +1645,7 @@ impl MenuState {
                 ("", MenuHitAction::CalRefresh, Some(UiIcon::Refresh)),
                 ("+", MenuHitAction::CalPasteUrl, None),
             ] {
-                let bw = 22.0f32;
+                let bw = 24.0f32;
                 bx -= bw;
                 let hidx = self.hits.len();
                 let hov = self.hover_hit == Some(hidx);
@@ -1653,20 +1653,20 @@ impl MenuState {
                     bx,
                     cur_y + 1.0,
                     bw,
-                    22.0,
+                    24.0,
                     6.0,
                     if hov { theme.elevated } else { theme.popover },
                 );
                 if let Some(ico) = ic_opt {
-                    draw_icon(&mut canvas, ico, bx + bw * 0.5, cur_y + 12.0, 11.5, theme.fg_soft);
+                    draw_icon(&mut canvas, ico, bx + bw * 0.5, cur_y + 13.0, 12.5, theme.fg_soft);
                 } else {
-                    canvas.draw_text_center(text, lbl, bx + bw * 0.5, cur_y + 12.0, 13.0, theme.fg_soft, None);
+                    canvas.draw_text_center(text, lbl, bx + bw * 0.5, cur_y + 13.0, 14.0, theme.fg_soft, None);
                 }
                 self.hits.push(MenuHit {
                     x: bx,
                     y: cur_y + 1.0,
                     w: bw,
-                    h: 22.0,
+                    h: 24.0,
                     list_idx: None,
                     action: act,
                 });
@@ -1682,7 +1682,7 @@ impl MenuState {
                 pad_x,
                 cur_y,
                 grid_w,
-                34.0,
+                36.0,
                 8.0,
                 if hov { theme.hover_btn } else { theme.popover },
             );
@@ -1690,35 +1690,35 @@ impl MenuState {
                 text,
                 "Google Kalender (.ics)",
                 pad_x + 10.0,
-                cur_y + 17.0,
-                12.0,
+                cur_y + 18.0,
+                13.5,
                 theme.fg_soft,
-                Some(grid_w - 145.0),
+                Some(grid_w - 160.0),
             );
             canvas.draw_text_right(
                 text,
                 "Aus Zwischenablage",
                 w - pad_x - 10.0,
-                cur_y + 17.0,
-                11.5,
+                cur_y + 18.0,
+                12.5,
                 theme.active_bg,
             );
             self.hits.push(MenuHit {
                 x: pad_x,
                 y: cur_y,
                 w: grid_w,
-                h: 34.0,
+                h: 36.0,
                 list_idx: None,
                 action: MenuHitAction::CalPasteUrl,
             });
-            cur_y += 34.0;
+            cur_y += 36.0;
             if let Some(ref msg) = self.cal_status_msg {
                 canvas.draw_text_center(
                     text,
                     msg,
                     w * 0.5,
                     cur_y + 10.0,
-                    11.5,
+                    12.5,
                     theme.alert_fg,
                     Some(grid_w - 8.0),
                 );
@@ -1730,8 +1730,8 @@ impl MenuState {
             } else {
                 "Keine Termine an diesem Tag"
             };
-            canvas.draw_text_center(text, empty_txt, w * 0.5, cur_y + 14.0, 12.0, theme.fg_muted, None);
-            cur_y += 28.0;
+            canvas.draw_text_center(text, empty_txt, w * 0.5, cur_y + 15.0, 13.5, theme.fg_muted, None);
+            cur_y += 30.0;
         } else {
             for (ei, ev) in day_events.iter().take(shown_events).enumerate() {
                 let ry = cur_y + (ei as f32) * (ev_row_h + ev_gap);
@@ -1759,19 +1759,19 @@ impl MenuState {
                     &time_lbl,
                     pad_x + 10.0,
                     ry + ev_row_h * 0.5,
-                    11.5,
+                    13.0,
                     if ev.all_day { theme.active_bg } else { theme.fg_muted },
                     None,
                 );
-                let title_x = pad_x + 92.0;
+                let title_x = pad_x + 104.0;
                 canvas.draw_text_left(
                     text,
                     &ev.title,
                     title_x,
                     ry + ev_row_h * 0.5,
-                    12.5,
+                    14.0,
                     if hov { theme.fg_main } else { theme.fg_soft },
-                    Some(w - pad_x - title_x - 24.0),
+                    Some(w - pad_x - title_x - 26.0),
                 );
                 if hov || ev.url.is_some() {
                     canvas.draw_text_right(
@@ -1779,7 +1779,7 @@ impl MenuState {
                         "↗",
                         w - pad_x - 9.0,
                         ry + ev_row_h * 0.5,
-                        11.5,
+                        13.0,
                         if hov { theme.active_bg } else { theme.fg_muted },
                     );
                 }
@@ -1808,7 +1808,7 @@ impl MenuState {
         if let Some(ref media) = self.media {
             canvas.fill_rect(pad_x, cur_y, grid_w, 1.0, theme.sep);
             let my = cur_y + 6.0;
-            let mh = 34.0f32;
+            let mh = 38.0f32;
             canvas.fill_rounded_rect(pad_x, my, grid_w, mh, 8.0, theme.dialog);
             let track_lbl = if !media.artist.is_empty() && !media.title.is_empty() {
                 format!("{} — {}", media.artist, media.title)
@@ -1823,7 +1823,7 @@ impl MenuState {
                 &track_lbl,
                 pad_x + 10.0,
                 my + mh * 0.5,
-                12.5,
+                14.0,
                 if media.playing { theme.fg_main } else { theme.fg_soft },
                 Some(grid_w - btns_w - 22.0),
             );
@@ -1836,14 +1836,14 @@ impl MenuState {
                 let hidx = self.hits.len();
                 let hov = self.hover_hit == Some(hidx);
                 if hov {
-                    canvas.fill_rounded_rect(bx, my + 5.0, 24.0, 24.0, 6.0, theme.elevated);
+                    canvas.fill_rounded_rect(bx, my + 7.0, 24.0, 24.0, 6.0, theme.elevated);
                 }
                 draw_icon(
                     &mut canvas,
                     ico,
                     bx + 12.0,
                     my + mh * 0.5,
-                    13.0,
+                    14.0,
                     if hov || (act == "play-pause" && media.playing) {
                         theme.fg_main
                     } else {
@@ -1852,7 +1852,7 @@ impl MenuState {
                 );
                 self.hits.push(MenuHit {
                     x: bx,
-                    y: my + 5.0,
+                    y: my + 7.0,
                     w: 24.0,
                     h: 24.0,
                     list_idx: None,
@@ -1866,30 +1866,30 @@ impl MenuState {
         // --- Notifications header + DND toggle + Clear ---
         canvas.fill_rect(pad_x, cur_y, grid_w, 1.0, theme.sep);
         let nh_y = cur_y + 6.0;
-        canvas.draw_text_left(text, "Benachrichtigungen", pad_x + 2.0, nh_y + 12.0, 12.0, theme.fg_muted, None);
+        canvas.draw_text_left(text, "Benachrichtigungen", pad_x + 2.0, nh_y + 13.0, 13.5, theme.fg_muted, None);
 
-        let clr_w = 56.0f32;
+        let clr_w = 62.0f32;
         let clr_x = w - pad_x - clr_w;
         let clr_idx = self.hits.len();
         canvas.fill_rounded_rect(
             clr_x,
             nh_y + 1.0,
             clr_w,
-            22.0,
+            24.0,
             6.0,
             if self.hover_hit == Some(clr_idx) { theme.elevated } else { theme.popover },
         );
-        canvas.draw_text_center(text, "Leeren", clr_x + clr_w * 0.5, nh_y + 12.0, 11.5, theme.fg_soft, None);
+        canvas.draw_text_center(text, "Leeren", clr_x + clr_w * 0.5, nh_y + 13.0, 12.5, theme.fg_soft, None);
         self.hits.push(MenuHit {
             x: clr_x,
             y: nh_y + 1.0,
             w: clr_w,
-            h: 22.0,
+            h: 24.0,
             list_idx: None,
             action: MenuHitAction::DismissAllNotifs,
         });
 
-        let dnd_w = 68.0f32;
+        let dnd_w = 74.0f32;
         let dnd_x = clr_x - 6.0 - dnd_w;
         let dnd_idx = self.hits.len();
         let dnd_bg = if self.dnd_enabled {
@@ -1900,21 +1900,21 @@ impl MenuState {
             theme.popover
         };
         let dnd_fg = if self.dnd_enabled { theme.alert_fg } else { theme.fg_soft };
-        canvas.fill_rounded_rect(dnd_x, nh_y + 1.0, dnd_w, 22.0, 6.0, dnd_bg);
+        canvas.fill_rounded_rect(dnd_x, nh_y + 1.0, dnd_w, 24.0, 6.0, dnd_bg);
         draw_icon(
             &mut canvas,
             if self.dnd_enabled { UiIcon::BellOff } else { UiIcon::Bell },
-            dnd_x + 12.0,
-            nh_y + 12.0,
-            11.5,
+            dnd_x + 13.0,
+            nh_y + 13.0,
+            12.5,
             dnd_fg,
         );
-        canvas.draw_text_left(text, "Ruhe", dnd_x + 23.0, nh_y + 12.0, 11.5, dnd_fg, None);
+        canvas.draw_text_left(text, "Ruhe", dnd_x + 25.0, nh_y + 13.0, 12.5, dnd_fg, None);
         self.hits.push(MenuHit {
             x: dnd_x,
             y: nh_y + 1.0,
             w: dnd_w,
-            h: 22.0,
+            h: 24.0,
             list_idx: None,
             action: MenuHitAction::ToggleDnd,
         });
@@ -1932,7 +1932,7 @@ impl MenuState {
                 },
                 w * 0.5,
                 notif_view_h * 0.5,
-                12.0,
+                13.5,
                 theme.fg_muted,
                 None,
             );
@@ -1953,18 +1953,18 @@ impl MenuState {
                     if hov { theme.hover_btn } else { theme.popover },
                 );
                 let app_lbl = if n.app_name.is_empty() { "System" } else { &n.app_name };
-                view.draw_text_left(text, app_lbl, pad_x + 10.0, ry + 11.5, 11.5, theme.fg_muted, Some(item_w - 28.0));
+                view.draw_text_left(text, app_lbl, pad_x + 10.0, ry + 13.5, 13.0, theme.fg_muted, Some(item_w - 28.0));
                 view.draw_text_left(
                     text,
                     &n.summary,
                     pad_x + 10.0,
-                    ry + 26.5,
-                    12.5,
+                    ry + 30.5,
+                    14.0,
                     if hov { theme.fg_main } else { theme.fg_soft },
                     Some(item_w - 28.0),
                 );
                 if hov {
-                    view.draw_text_right(text, "↗", pad_x + item_w - 9.0, ry + 19.0, 11.5, theme.active_bg);
+                    view.draw_text_right(text, "↗", pad_x + item_w - 9.0, ry + 22.0, 13.0, theme.active_bg);
                 }
                 let vy0 = (view_top + ry).max(view_top);
                 let vy1 = (view_top + ry + row_h).min(view_top + notif_view_h);
