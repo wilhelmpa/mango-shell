@@ -314,7 +314,6 @@ fn probe_remote_ssh_commands(host: &str) -> VecDeque<String> {
     struct RemoteProc {
         pid: i32,
         ppid: i32,
-        tty: String,
         cmd: String,
     }
 
@@ -335,15 +334,15 @@ fn probe_remote_ssh_commands(host: &str) -> VecDeque<String> {
             parts.next().unwrap_or("")
         );
         let mut tparts = rest_all.trim_start().splitn(2, char::is_whitespace);
-        let tty = tparts.next().unwrap_or("").to_string();
+        let tty = tparts.next().unwrap_or("");
         let cmd = tparts.next().unwrap_or("").trim().to_string();
         if !tty.starts_with("pts/") || cmd.is_empty() {
             continue;
         }
-        list.push(RemoteProc { pid, ppid, tty, cmd });
+        list.push(RemoteProc { pid, ppid, cmd });
     }
 
-    // Group shells on pts/* ordered by pts index / pid
+    // Group shells on pts/* ordered by PID creation order (Linux recycles pts/N indices)
     let mut shells: Vec<&RemoteProc> = list
         .iter()
         .filter(|p| {
@@ -351,14 +350,7 @@ fn probe_remote_ssh_commands(host: &str) -> VecDeque<String> {
             is_shell_exe(exe)
         })
         .collect();
-    shells.sort_by_key(|s| {
-        let pts_num = s
-            .tty
-            .strip_prefix("pts/")
-            .and_then(|n| n.parse::<i32>().ok())
-            .unwrap_or(i32::MAX);
-        (pts_num, s.pid)
-    });
+    shells.sort_by_key(|s| s.pid);
 
     for sh in shells {
         let mut children: Vec<&RemoteProc> = list.iter().filter(|c| c.ppid == sh.pid).collect();
@@ -385,7 +377,9 @@ pub fn build_ghostty_restore_cmd(
     if let Some(host) = extract_ssh_target(fg_argv) {
         let qhost = shell_quote(&host);
         let script = if let Some(rcmd) = remote_cmd.map(str::trim).filter(|s| !s.is_empty()) {
-            let remote_script = format!("{rcmd}; exec $SHELL -l");
+            let remote_script = format!(
+                "export PATH=\"$HOME/.local/bin:$HOME/bin:$PATH\"; {rcmd}; exec $SHELL -l"
+            );
             let qremote = shell_quote(&remote_script);
             format!(
                 "for _i in $(seq 1 25); do ssh -o BatchMode=yes -o ConnectTimeout=2 {qhost} true 2>/dev/null && break; sleep 1; done; ssh -t {qhost} {qremote}; exec bash"
@@ -416,7 +410,10 @@ pub fn build_ghostty_restore_cmd(
         cmd.push("-e".to_string());
         cmd.push("bash".to_string());
         cmd.push("-lc".to_string());
-        cmd.push(format!("{}; exec bash", join_shell_cmd(fg_argv)));
+        cmd.push(format!(
+            "export PATH=\"$HOME/.local/bin:$HOME/bin:$PATH\"; {}; exec bash",
+            join_shell_cmd(fg_argv)
+        ));
         return cmd;
     }
 
@@ -895,10 +892,9 @@ mod tests {
         assert_eq!(local_cmd[0], "ghostty");
         assert!(local_cmd.contains(&"--gtk-single-instance=false".to_string()));
         assert!(local_cmd.contains(&"--working-directory=/tmp/proj".to_string()));
-        assert!(local_cmd
-            .last()
-            .unwrap()
-            .contains("agy --dangerously-skip-permissions --continue; exec bash"));
+        assert!(local_cmd.last().unwrap().contains(
+            r#"export PATH="$HOME/.local/bin:$HOME/bin:$PATH"; agy --dangerously-skip-permissions --continue; exec bash"#
+        ));
 
         let ssh_cmd = build_ghostty_restore_cmd(
             Some("/tmp"),
@@ -907,6 +903,8 @@ mod tests {
         );
         let script = ssh_cmd.last().unwrap();
         assert!(script.contains("ssh -o BatchMode=yes -o ConnectTimeout=2 workbox true"));
-        assert!(script.contains("ssh -t workbox 'btop; exec $SHELL -l'; exec bash"));
+        assert!(script.contains(
+            r#"ssh -t workbox 'export PATH="$HOME/.local/bin:$HOME/bin:$PATH"; btop; exec $SHELL -l'; exec bash"#
+        ));
     }
 }

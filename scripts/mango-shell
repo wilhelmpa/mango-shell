@@ -20,7 +20,7 @@ PY
 }
 
 start_daemon() {
-    setsid -f "$BIN" </dev/null >/dev/null 2>&1
+    setsid -f "$BIN" "$@" </dev/null >/dev/null 2>&1
 }
 
 wait_and_send() {
@@ -74,7 +74,7 @@ case "$cmd" in
         sleep 0.4
         pkill -x mango-shell-rs 2>/dev/null || true
         sleep 0.1
-        start_daemon
+        start_daemon --no-restore
         wait_and_send ""
         ;;
     refresh)
