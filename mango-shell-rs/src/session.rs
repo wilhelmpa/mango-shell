@@ -1,10 +1,11 @@
 use crate::system::{
-    config_dir, get_all_clients, get_all_monitors, list_mango_layouts, load_desktop_apps,
-    mmsg_dispatch_sync, spawn_detached, AppEntry, ClientInfo,
+    config_dir, get_all_clients, get_all_monitors, home_dir, list_mango_layouts,
+    load_desktop_apps, mmsg_dispatch_sync, run_capture, spawn_detached, AppEntry, ClientInfo,
 };
 use chrono::Local;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::PathBuf;
 use std::thread;
@@ -115,6 +116,327 @@ fn should_skip_client(c: &ClientInfo) -> bool {
         || low.contains("lxqt-policykit")
 }
 
+fn shell_quote(s: &str) -> String {
+    if !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | ':' | '=' | '@' | '+' | ','))
+    {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('\'');
+    for ch in s.chars() {
+        if ch == '\'' {
+            out.push_str("'\\''");
+        } else {
+            out.push(ch);
+        }
+    }
+    out.push('\'');
+    out
+}
+
+fn join_shell_cmd(argv: &[String]) -> String {
+    argv.iter()
+        .map(|a| shell_quote(a))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[derive(Clone, Debug)]
+struct ProcInfo {
+    pid: i32,
+    ppid: i32,
+    argv: Vec<String>,
+}
+
+fn read_all_procs() -> Vec<ProcInfo> {
+    let mut out = Vec::new();
+    let Ok(entries) = fs::read_dir("/proc") else {
+        return out;
+    };
+    for ent in entries.flatten() {
+        let name = ent.file_name();
+        let Ok(pid) = name.to_string_lossy().parse::<i32>() else {
+            continue;
+        };
+        let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
+            continue;
+        };
+        let Some(rparen) = stat.rfind(')') else {
+            continue;
+        };
+        let rest = stat.get(rparen + 2..).unwrap_or("");
+        let mut fields = rest.split_whitespace();
+        let _state = fields.next();
+        let Ok(ppid) = fields.next().unwrap_or("0").parse::<i32>() else {
+            continue;
+        };
+        let argv = read_proc_cmdline(pid);
+        if !argv.is_empty() {
+            out.push(ProcInfo { pid, ppid, argv });
+        }
+    }
+    out.sort_by_key(|p| p.pid);
+    out
+}
+
+fn read_proc_cwd(pid: i32) -> Option<String> {
+    let link = fs::read_link(format!("/proc/{pid}/cwd")).ok()?;
+    let s = link.to_string_lossy().to_string();
+    if s.is_empty() || s.contains(" (deleted)") {
+        None
+    } else {
+        Some(s)
+    }
+}
+
+fn exe_basename(arg0: &str) -> &str {
+    let base = arg0.rsplit('/').next().unwrap_or(arg0);
+    base.strip_prefix('-').unwrap_or(base)
+}
+
+fn is_shell_exe(arg0: &str) -> bool {
+    matches!(
+        exe_basename(arg0).to_ascii_lowercase().as_str(),
+        "bash" | "zsh" | "fish" | "sh" | "dash" | "nu" | "elvish"
+    )
+}
+
+fn is_terminal_appid(appid: &str) -> bool {
+    let low = appid.to_ascii_lowercase();
+    low.contains("ghostty")
+        || low.contains("kitty")
+        || low.contains("alacritty")
+        || low.contains("foot")
+        || low.contains("wezterm")
+}
+
+#[derive(Clone, Debug)]
+struct TermShellSession {
+    shell_pid: i32,
+    cwd: Option<String>,
+    fg_argv: Vec<String>,
+}
+
+fn unwrap_shell_command(pid: i32, procs: &[ProcInfo], depth: u8) -> Vec<String> {
+    if depth > 3 {
+        return Vec::new();
+    }
+    let Some(proc_info) = procs.iter().find(|p| p.pid == pid) else {
+        return Vec::new();
+    };
+    if is_shell_exe(&proc_info.argv[0]) {
+        // Look for an inner child process first (e.g. `bash -lc "agy ..."` -> `agy`)
+        if let Some(child) = procs.iter().filter(|p| p.ppid == pid).min_by_key(|p| p.pid) {
+            let inner = unwrap_shell_command(child.pid, procs, depth + 1);
+            if !inner.is_empty() {
+                return inner;
+            }
+        }
+        return Vec::new();
+    }
+    proc_info.argv.clone()
+}
+
+fn collect_terminal_shells(term_pid: i32, procs: &[ProcInfo]) -> Vec<TermShellSession> {
+    let mut shells: Vec<TermShellSession> = procs
+        .iter()
+        .filter(|p| p.ppid == term_pid && is_shell_exe(&p.argv[0]))
+        .map(|sh| {
+            let fg_argv = procs
+                .iter()
+                .filter(|c| c.ppid == sh.pid)
+                .filter_map(|c| {
+                    let unwrapped = unwrap_shell_command(c.pid, procs, 0);
+                    if unwrapped.is_empty() {
+                        None
+                    } else {
+                        Some((c.pid, unwrapped))
+                    }
+                })
+                .min_by_key(|(pid, _)| *pid)
+                .map(|(_, argv)| argv)
+                .unwrap_or_default();
+            TermShellSession {
+                shell_pid: sh.pid,
+                cwd: read_proc_cwd(sh.pid),
+                fg_argv,
+            }
+        })
+        .collect();
+    shells.sort_by_key(|s| s.shell_pid);
+    shells
+}
+
+fn extract_ssh_target(argv: &[String]) -> Option<String> {
+    let first = argv.first()?;
+    if !exe_basename(first).eq_ignore_ascii_case("ssh") {
+        return None;
+    }
+    // Options in OpenSSH that consume a separate following argument
+    const OPTS_WITH_VAL: &str = "bcDEeFIiJLlmOopQRSWw";
+    let mut skip_next = false;
+    let mut positional: Vec<&str> = Vec::new();
+    for tok in &argv[1..] {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if let Some(rest) = tok.strip_prefix('-') {
+            if !rest.is_empty() && rest.chars().count() == 1 && OPTS_WITH_VAL.contains(rest) {
+                skip_next = true;
+            }
+            continue;
+        }
+        positional.push(tok.as_str());
+    }
+    positional.first().map(|s| (*s).to_string())
+}
+
+fn probe_remote_ssh_commands(host: &str) -> VecDeque<String> {
+    let mut out = VecDeque::new();
+    let Some(raw) = run_capture(
+        "ssh",
+        &[
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ConnectTimeout=2",
+            host,
+            "ps -eo pid,ppid,tty,args",
+        ],
+    ) else {
+        return out;
+    };
+
+    #[derive(Clone)]
+    struct RemoteProc {
+        pid: i32,
+        ppid: i32,
+        tty: String,
+        cmd: String,
+    }
+
+    let mut list = Vec::new();
+    for line in raw.lines().skip(1) {
+        let trimmed = line.trim_start();
+        let mut parts = trimmed.splitn(4, char::is_whitespace);
+        let Some(Ok(pid)) = parts.next().map(|s| s.parse::<i32>()) else {
+            continue;
+        };
+        let Some(Ok(ppid)) = parts.next().map(|s| s.trim_start().parse::<i32>()) else {
+            continue;
+        };
+        let rest_after_ppid = parts.next().unwrap_or("");
+        let rest_all = format!(
+            "{} {}",
+            rest_after_ppid,
+            parts.next().unwrap_or("")
+        );
+        let mut tparts = rest_all.trim_start().splitn(2, char::is_whitespace);
+        let tty = tparts.next().unwrap_or("").to_string();
+        let cmd = tparts.next().unwrap_or("").trim().to_string();
+        if !tty.starts_with("pts/") || cmd.is_empty() {
+            continue;
+        }
+        list.push(RemoteProc { pid, ppid, tty, cmd });
+    }
+
+    // Group shells on pts/* ordered by pts index / pid
+    let mut shells: Vec<&RemoteProc> = list
+        .iter()
+        .filter(|p| {
+            let exe = p.cmd.split_whitespace().next().unwrap_or("");
+            is_shell_exe(exe)
+        })
+        .collect();
+    shells.sort_by_key(|s| {
+        let pts_num = s
+            .tty
+            .strip_prefix("pts/")
+            .and_then(|n| n.parse::<i32>().ok())
+            .unwrap_or(i32::MAX);
+        (pts_num, s.pid)
+    });
+
+    for sh in shells {
+        let mut children: Vec<&RemoteProc> = list.iter().filter(|c| c.ppid == sh.pid).collect();
+        children.sort_by_key(|c| c.pid);
+        let fg = children
+            .into_iter()
+            .find(|c| {
+                let exe = c.cmd.split_whitespace().next().unwrap_or("");
+                let base = exe_basename(exe);
+                !is_shell_exe(exe) && base != "ps" && base != "sshd"
+            })
+            .map(|c| c.cmd.clone())
+            .unwrap_or_default();
+        out.push_back(fg);
+    }
+    out
+}
+
+pub fn build_ghostty_restore_cmd(
+    cwd: Option<&str>,
+    fg_argv: &[String],
+    remote_cmd: Option<&str>,
+) -> Vec<String> {
+    if let Some(host) = extract_ssh_target(fg_argv) {
+        let qhost = shell_quote(&host);
+        let script = if let Some(rcmd) = remote_cmd.map(str::trim).filter(|s| !s.is_empty()) {
+            let remote_script = format!("{rcmd}; exec $SHELL -l");
+            let qremote = shell_quote(&remote_script);
+            format!(
+                "for _i in $(seq 1 25); do ssh -o BatchMode=yes -o ConnectTimeout=2 {qhost} true 2>/dev/null && break; sleep 1; done; ssh -t {qhost} {qremote}; exec bash"
+            )
+        } else {
+            format!(
+                "for _i in $(seq 1 25); do ssh -o BatchMode=yes -o ConnectTimeout=2 {qhost} true 2>/dev/null && break; sleep 1; done; ssh {qhost}; exec bash"
+            )
+        };
+        return vec![
+            "ghostty".to_string(),
+            "--gtk-single-instance=false".to_string(),
+            "-e".to_string(),
+            "bash".to_string(),
+            "-lc".to_string(),
+            script,
+        ];
+    }
+
+    if !fg_argv.is_empty() {
+        let mut cmd = vec![
+            "ghostty".to_string(),
+            "--gtk-single-instance=false".to_string(),
+        ];
+        if let Some(dir) = cwd.filter(|d| !d.is_empty()) {
+            cmd.push(format!("--working-directory={dir}"));
+        }
+        cmd.push("-e".to_string());
+        cmd.push("bash".to_string());
+        cmd.push("-lc".to_string());
+        cmd.push(format!("{}; exec bash", join_shell_cmd(fg_argv)));
+        return cmd;
+    }
+
+    if let Some(dir) = cwd.filter(|d| !d.is_empty()) {
+        let home_str = home_dir().to_string_lossy().to_string();
+        if dir != home_str {
+            return vec![
+                "ghostty".to_string(),
+                "--gtk-single-instance=false".to_string(),
+                format!("--working-directory={dir}"),
+            ];
+        }
+    }
+
+    vec![
+        "ghostty".to_string(),
+        "--gtk-single-instance=true".to_string(),
+    ]
+}
+
 fn read_proc_cmdline(pid: i32) -> Vec<String> {
     if pid <= 0 {
         return Vec::new();
@@ -132,8 +454,11 @@ fn read_proc_cmdline(pid: i32) -> Vec<String> {
 fn resolve_client_exec(c: &ClientInfo, apps: &[AppEntry]) -> Vec<String> {
     let app_low = c.appid.to_ascii_lowercase();
 
-    // Known wrapper / webapp mappings first so WebApps reopen cleanly via their desktop launcher
-    if app_low.starts_with("brave-") || app_low == "brave-browser" {
+    // Known webapp mappings only for Chrome/Brave app-mode IDs (never hijack normal browser searches by tab title)
+    if app_low.starts_with("brave-")
+        && app_low != "brave-origin"
+        && app_low != "brave-browser"
+    {
         let title_low = c.title.to_ascii_lowercase();
         let webapp_hint = if app_low.contains("youtube") || title_low.contains("youtube") {
             Some("youtube-webapp")
@@ -141,8 +466,6 @@ fn resolve_client_exec(c: &ClientInfo, apps: &[AppEntry]) -> Vec<String> {
             Some("gmail-webapp")
         } else if app_low.contains("whatsapp") || title_low.contains("whatsapp") {
             Some("whatsapp-webapp")
-        } else if app_low.contains("ava.volition.one") || title_low == "ava" {
-            Some("ava-webapp")
         } else if app_low.contains("calendar") || title_low.contains("google calendar") {
             Some("google-calendar-webapp")
         } else if title_low.contains("google docs") {
@@ -228,14 +551,114 @@ pub fn save_current_session() -> Result<SavedSession, String> {
         }
     }
 
-    let clients = get_all_clients();
+    let mut clients = get_all_clients();
+    clients.retain(|c| !should_skip_client(c));
+    // Stable ordering so multi-window terminals match left-to-right / creation order deterministically
+    clients.sort_by(|a, b| {
+        let at = a.tags.first().copied().unwrap_or(1);
+        let bt = b.tags.first().copied().unwrap_or(1);
+        a.monitor
+            .cmp(&b.monitor)
+            .then_with(|| at.cmp(&bt))
+            .then_with(|| a.x.cmp(&b.x))
+            .then_with(|| a.y.cmp(&b.y))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+
+    let all_procs = read_all_procs();
+    let mut term_shells_by_pid: HashMap<i32, Vec<TermShellSession>> = HashMap::new();
+    let mut remote_cmds_by_host: HashMap<String, VecDeque<String>> = HashMap::new();
+
+    // First pass: assign the best matching shell per terminal client
+    let mut assigned_term_shell: HashMap<i64, TermShellSession> = HashMap::new();
+    let term_indices: Vec<usize> = clients
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| is_terminal_appid(&c.appid))
+        .map(|(i, _)| i)
+        .collect();
+
+    // Pre-collect shells for every terminal PID once
+    for &idx in &term_indices {
+        let pid = clients[idx].pid;
+        term_shells_by_pid
+            .entry(pid)
+            .or_insert_with(|| collect_terminal_shells(pid, &all_procs));
+    }
+
+    // Score match between window title and shell command/cwd so e.g. `agy` matches `'agy ...'` and `ssh m5` matches `'@m5:'`
+    let mut used_shells: HashSet<i32> = HashSet::new();
+    for pass in 0..2 {
+        for &idx in &term_indices {
+            let c = &clients[idx];
+            if assigned_term_shell.contains_key(&c.id) {
+                continue;
+            }
+            let Some(shells) = term_shells_by_pid.get(&c.pid) else {
+                continue;
+            };
+            let tlow = c.title.to_ascii_lowercase();
+            let chosen = if pass == 0 {
+                shells.iter().find(|sh| {
+                    if used_shells.contains(&sh.shell_pid) || sh.fg_argv.is_empty() {
+                        return false;
+                    }
+                    if let Some(host) = extract_ssh_target(&sh.fg_argv) {
+                        tlow.contains(&host.to_ascii_lowercase())
+                    } else {
+                        let base = exe_basename(&sh.fg_argv[0]).to_ascii_lowercase();
+                        !base.is_empty() && tlow.contains(&base)
+                    }
+                })
+            } else {
+                shells.iter().find(|sh| !used_shells.contains(&sh.shell_pid))
+            };
+            if let Some(sh) = chosen {
+                used_shells.insert(sh.shell_pid);
+                assigned_term_shell.insert(c.id, sh.clone());
+            }
+        }
+    }
+
+    // Pre-assign remote SSH commands in ascending local shell_pid order so moving windows across monitors preserves pts/0 vs pts/2 mapping
+    let mut assigned_pairs: Vec<(i64, String, Vec<String>, i32)> = Vec::new();
+    for (&cid, sh) in &assigned_term_shell {
+        if let Some(host) = extract_ssh_target(&sh.fg_argv) {
+            assigned_pairs.push((cid, host, sh.fg_argv.clone(), sh.shell_pid));
+        }
+    }
+    assigned_pairs.sort_by_key(|(_, _, _, shell_pid)| *shell_pid);
+    let mut remote_cmd_for_client: HashMap<i64, String> = HashMap::new();
+    for (cid, host, _, _) in assigned_pairs {
+        let q = remote_cmds_by_host
+            .entry(host.clone())
+            .or_insert_with(|| probe_remote_ssh_commands(&host));
+        if let Some(rcmd) = q.pop_front().filter(|s| !s.is_empty()) {
+            remote_cmd_for_client.insert(cid, rcmd);
+        }
+    }
+
     let apps = load_desktop_apps();
     let mut windows = Vec::new();
     for c in clients {
-        if should_skip_client(&c) {
-            continue;
-        }
-        let exec_cmd = resolve_client_exec(&c, &apps);
+        let exec_cmd = if is_terminal_appid(&c.appid) {
+            if let Some(sh) = assigned_term_shell.get(&c.id) {
+                let remote_cmd = remote_cmd_for_client.get(&c.id).map(String::as_str);
+                if c.appid.to_ascii_lowercase().contains("ghostty") {
+                    build_ghostty_restore_cmd(
+                        sh.cwd.as_deref(),
+                        &sh.fg_argv,
+                        remote_cmd,
+                    )
+                } else {
+                    resolve_client_exec(&c, &apps)
+                }
+            } else {
+                resolve_client_exec(&c, &apps)
+            }
+        } else {
+            resolve_client_exec(&c, &apps)
+        };
         if exec_cmd.is_empty() {
             continue;
         }
@@ -293,8 +716,10 @@ fn place_client(cur: &ClientInfo, saved: &SavedWindow) {
         mmsg_dispatch_sync(&[&format!("focusmon,{}", cur.monitor)]);
         mmsg_dispatch_sync(&[&format!("tagmon,{}", saved.monitor), &cid_arg]);
     }
-    mmsg_dispatch_sync(&[&format!("focusmon,{}", saved.monitor)]);
-    mmsg_dispatch_sync(&[&format!("tag,{},0", saved.tag), &cid_arg]);
+    if cur.monitor != saved.monitor || cur.tags.as_slice() != [saved.tag] {
+        mmsg_dispatch_sync(&[&format!("focusmon,{}", saved.monitor)]);
+        mmsg_dispatch_sync(&[&format!("tag,{},0", saved.tag), &cid_arg]);
+    }
 
     if cur.is_floating != saved.is_floating {
         mmsg_dispatch_sync(&["togglefloating", &cid_arg]);
@@ -331,17 +756,31 @@ pub fn restore_saved_session_async() {
             mmsg_dispatch_sync(&[&format!("setlayout,{}", tl.layout)]);
         }
 
-        // Phase B: place matching already-open clients or spawn missing ones
+        // Phase B: sort so rightmost tiled clients spawn first and leftmost (master) spawn last for new_is_master=1
+        let mut ordered_windows = session.windows.clone();
+        ordered_windows.sort_by_key(|w| {
+            (
+                w.monitor.clone(),
+                w.tag,
+                w.is_floating,
+                Reverse(w.x),
+                Reverse(w.y),
+            )
+        });
+
         let mut used_ids: HashSet<i64> = HashSet::new();
-        for sw in &session.windows {
+        for sw in &ordered_windows {
             let current = get_all_clients();
-            if let Some(existing) = current
-                .iter()
-                .find(|c| !used_ids.contains(&c.id) && c.appid.eq_ignore_ascii_case(&sw.appid))
-            {
-                used_ids.insert(existing.id);
-                place_client(existing, sw);
-                continue;
+            let has_explicit_cmd = sw.exec_cmd.iter().any(|a| a == "-e");
+            if !has_explicit_cmd {
+                if let Some(existing) = current
+                    .iter()
+                    .find(|c| !used_ids.contains(&c.id) && c.appid.eq_ignore_ascii_case(&sw.appid))
+                {
+                    used_ids.insert(existing.id);
+                    place_client(existing, sw);
+                    continue;
+                }
             }
 
             let before_ids: HashSet<i64> = current.iter().map(|c| c.id).collect();
@@ -351,7 +790,7 @@ pub fn restore_saved_session_async() {
                 continue;
             }
 
-            let deadline = Instant::now() + Duration::from_millis(4500);
+            let deadline = Instant::now() + Duration::from_millis(5500);
             while Instant::now() < deadline {
                 thread::sleep(Duration::from_millis(180));
                 let after = get_all_clients();
@@ -431,5 +870,43 @@ mod tests {
         let back: SavedSession = serde_json::from_str(&json).expect("deserialize session");
         assert_eq!(back, sess);
         assert_eq!(session_summary(&back), "1 Apps · 1 Monitore · 21:30");
+    }
+
+    #[test]
+    fn test_terminal_restore_cmd_and_quoting() {
+        use super::{build_ghostty_restore_cmd, join_shell_cmd, shell_quote};
+        assert_eq!(shell_quote("simple-arg"), "simple-arg");
+        assert_eq!(shell_quote("two words"), "'two words'");
+        assert_eq!(shell_quote("it's"), "'it'\\''s'");
+        assert_eq!(
+            join_shell_cmd(&["agy".into(), "--continue".into(), "with space".into()]),
+            "agy --continue 'with space'"
+        );
+
+        let local_cmd = build_ghostty_restore_cmd(
+            Some("/tmp/proj"),
+            &[
+                "agy".into(),
+                "--dangerously-skip-permissions".into(),
+                "--continue".into(),
+            ],
+            None,
+        );
+        assert_eq!(local_cmd[0], "ghostty");
+        assert!(local_cmd.contains(&"--gtk-single-instance=false".to_string()));
+        assert!(local_cmd.contains(&"--working-directory=/tmp/proj".to_string()));
+        assert!(local_cmd
+            .last()
+            .unwrap()
+            .contains("agy --dangerously-skip-permissions --continue; exec bash"));
+
+        let ssh_cmd = build_ghostty_restore_cmd(
+            Some("/tmp"),
+            &["ssh".into(), "workbox".into()],
+            Some("btop"),
+        );
+        let script = ssh_cmd.last().unwrap();
+        assert!(script.contains("ssh -o BatchMode=yes -o ConnectTimeout=2 workbox true"));
+        assert!(script.contains("ssh -t workbox 'btop; exec $SHELL -l'; exec bash"));
     }
 }
