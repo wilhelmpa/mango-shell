@@ -510,6 +510,7 @@ pub fn render_bar(
     icon_resolver: &mut IconResolver,
     mon: &MonitorState,
     workspace_names: &std::collections::BTreeMap<String, String>,
+    workspace_show_numbers: bool,
     dock_items: &[DockItem],
     status: &BarSharedStatus,
     hover_idx: Option<usize>,
@@ -535,6 +536,7 @@ pub fn render_bar(
             icon_resolver,
             mon,
             workspace_names,
+            workspace_show_numbers,
             dock_items,
             status,
             hover_idx,
@@ -560,6 +562,7 @@ pub fn render_bar(
         icon_resolver,
         mon,
         workspace_names,
+        workspace_show_numbers,
         dock_items,
         status,
         hover_idx,
@@ -587,6 +590,7 @@ fn render_bar_horizontal(
     icon_resolver: &mut IconResolver,
     mon: &MonitorState,
     workspace_names: &std::collections::BTreeMap<String, String>,
+    workspace_show_numbers: bool,
     dock_items: &[DockItem],
     status: &BarSharedStatus,
     hover_idx: Option<usize>,
@@ -629,7 +633,11 @@ fn render_bar_horizontal(
             if show_desktop_tag == Some(t.index) && t.client_count == 0 {
                 (String::new(), ws_slot)
             } else if let Some(name) = lookup_workspace_name(workspace_names, &mon.name, t.index) {
-                let lbl = format!("{} {}", t.index, name);
+                let lbl = if workspace_show_numbers {
+                    format!("{} {}", t.index, name)
+                } else {
+                    name.to_string()
+                };
                 let ew = (text.measure_width(&lbl, FONT_SIZE) + 12.0).ceil().max(ws_slot);
                 (lbl, ew)
             } else {
@@ -1067,6 +1075,7 @@ fn render_bar_vertical(
     icon_resolver: &mut IconResolver,
     mon: &MonitorState,
     _workspace_names: &std::collections::BTreeMap<String, String>,
+    _workspace_show_numbers: bool,
     dock_items: &[DockItem],
     status: &BarSharedStatus,
     hover_idx: Option<usize>,

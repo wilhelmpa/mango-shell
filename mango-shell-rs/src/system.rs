@@ -1510,6 +1510,8 @@ pub struct ShellConfig {
     pub fg_muted_light: u8,
     #[serde(default)]
     pub workspace_names: BTreeMap<String, String>,
+    #[serde(default = "default_true")]
+    pub workspace_show_numbers: bool,
     #[serde(default)]
     pub auto_restore_session: bool,
 }
@@ -1566,6 +1568,7 @@ impl Default for ShellConfig {
             fg_muted_sat: 0,
             fg_muted_light: 74,
             workspace_names: BTreeMap::new(),
+            workspace_show_numbers: true,
             auto_restore_session: false,
         }
     }
@@ -1581,6 +1584,7 @@ impl ShellConfig {
         def.night_light_temp = self.night_light_temp;
         def.calendar_ics_urls = std::mem::take(&mut self.calendar_ics_urls);
         def.workspace_names = std::mem::take(&mut self.workspace_names);
+        def.workspace_show_numbers = self.workspace_show_numbers;
         def.auto_restore_session = self.auto_restore_session;
         *self = def;
     }
@@ -3196,9 +3200,12 @@ mod tests {
         cfg.set_workspace_name("DP-3", 1, "   ");
         assert_eq!(cfg.workspace_name("DP-3", 1), None);
 
+        assert!(cfg.workspace_show_numbers);
+        cfg.workspace_show_numbers = false;
         cfg.auto_restore_session = true;
         let json = serde_json::to_string(&cfg).expect("serialize ShellConfig");
         let parsed: ShellConfig = serde_json::from_str(&json).expect("deserialize ShellConfig");
+        assert!(!parsed.workspace_show_numbers);
         assert!(parsed.auto_restore_session);
         assert_eq!(parsed.workspace_name("DP-3", 2), cfg.workspace_name("DP-3", 2));
     }

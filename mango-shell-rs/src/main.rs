@@ -247,12 +247,17 @@ struct WallpaperAnimOverlay {
     viewport: Option<WpViewport>,
     pool: SlotPool,
     pixmap: Option<tiny_skia::Pixmap>,
+    left: i32,
+    top: i32,
     log_w: u32,
     log_h: u32,
     buf_w: u32,
     buf_h: u32,
     buf_scale: u32,
     configured: bool,
+    has_committed: bool,
+    prev_nonempty_tiles: Vec<bool>,
+    prev2_nonempty_tiles: Vec<bool>,
     frame_pending: bool,
     frame_sent_at: Option<Instant>,
 }
@@ -320,7 +325,8 @@ struct AppState {
     dock_drag: Option<DockDragState>,
     dock_unpinned_order: Vec<i64>,
     wallpaper_anims: Vec<WallpaperAnimOverlay>,
-    anim_bgra_cache: Vec<(crate::wp_anim::AnimRegionKind, u32, u32, Vec<u8>)>,
+    anim_bgra_cache: Vec<(crate::wp_anim::AnimRegionKind, u32, u32, Vec<u8>, Vec<bool>)>,
+    anim_tick_counter: u64,
     anim_start: Instant,
     anim_pause_until: Instant,
     wallpaper_dims: Vec<WallpaperDimOverlay>,
@@ -1229,17 +1235,116 @@ impl AppState {
             .unwrap_or(2)
     }
 
-    fn is_monitor_covered_for_anim(&self, connector: &str) -> bool {
-        let active_tag = self
-            .monitors_data
-            .get(connector)
-            .and_then(|m| m.tags.iter().find(|t| t.is_active).map(|t| t.index));
+    fn is_opaque_appid(appid: &str) -> bool {
+        let low = appid.to_ascii_lowercase();
+        low == "brave-browser"
+            || low.starts_with("brave-")
+            || low.contains("chromium")
+            || low.contains("google-chrome")
+            || low.contains("firefox")
+            || low == "mpv"
+            || low == "vlc"
+            || low == "org.gnome.totem"
+    }
+
+    fn is_region_occluded(&self, wa: &WallpaperAnimOverlay) -> bool {
+        let Some(mon) = self.monitors_data.get(&wa.connector) else {
+            return false;
+        };
+        let wa_area = (wa.log_w as i64) * (wa.log_h as i64);
+        if wa_area <= 0 {
+            return false;
+        }
+        let active_tag = mon.tags.iter().find(|t| t.is_active).map(|t| t.index);
+        let rx0 = mon.x + wa.left;
+        let ry0 = mon.y + wa.top;
+        let rx1 = rx0 + wa.log_w as i32;
+        let ry1 = ry0 + wa.log_h as i32;
         self.clients.iter().any(|c| {
-            c.monitor == connector
-                && !c.is_minimized
-                && active_tag.map_or(true, |at| c.tags.is_empty() || c.tags.contains(&at))
-                && c.is_fullscreen
+            if c.monitor != wa.connector
+                || c.is_minimized
+                || !active_tag.map_or(true, |at| c.tags.is_empty() || c.tags.contains(&at))
+                || !(c.is_fullscreen || !c.is_floating || Self::is_opaque_appid(&c.appid))
+            {
+                return false;
+            }
+            let ix0 = rx0.max(c.x);
+            let iy0 = ry0.max(c.y);
+            let ix1 = rx1.min(c.x + c.width);
+            let iy1 = ry1.min(c.y + c.height);
+            ix1 > ix0
+                && iy1 > iy0
+                && ((ix1 - ix0) as i64 * (iy1 - iy0) as i64) * 100 >= wa_area * 85
         })
+    }
+
+    fn rgba_pm_to_bgra_tiles(src: &[u8], dst: &mut [u8], w: u32, h: u32) -> Vec<bool> {
+        const TILE: usize = 128;
+        let wu = w as usize;
+        let hu = h as usize;
+        let cols = (wu + TILE - 1) / TILE;
+        let rows = (hu + TILE - 1) / TILE;
+        let mut tiles = vec![false; cols * rows];
+        for py in 0..hu {
+            let row_off = py * wu * 4;
+            let tr = (py / TILE) * cols;
+            for px in 0..wu {
+                let si = row_off + px * 4;
+                let word = u32::from_le_bytes([src[si], src[si + 1], src[si + 2], src[si + 3]]);
+                if (word & 0xFF00_0000) != 0 {
+                    tiles[tr + (px / TILE)] = true;
+                }
+                let bgra = (word & 0xFF00_FF00)
+                    | ((word & 0x00FF_0000) >> 16)
+                    | ((word & 0x0000_00FF) << 16);
+                dst[si..si + 4].copy_from_slice(&bgra.to_le_bytes());
+            }
+        }
+        tiles
+    }
+
+    fn emit_sparse_tile_damage(
+        surf: &wl_surface::WlSurface,
+        w: u32,
+        h: u32,
+        cur: &[bool],
+        prev1: &[bool],
+        prev2: &[bool],
+    ) {
+        const TILE: i32 = 128;
+        let cols = (w as usize + 127) / 128;
+        let rows = (h as usize + 127) / 128;
+        for ty in 0..rows {
+            let y_px = (ty as i32) * TILE;
+            let tile_h = (h as i32 - y_px).min(TILE);
+            let row_base = ty * cols;
+            let mut tx = 0usize;
+            while tx < cols {
+                let idx = row_base + tx;
+                let dirty = cur.get(idx).copied().unwrap_or(true)
+                    || prev1.get(idx).copied().unwrap_or(false)
+                    || prev2.get(idx).copied().unwrap_or(false);
+                if !dirty {
+                    tx += 1;
+                    continue;
+                }
+                let start_tx = tx;
+                tx += 1;
+                while tx < cols {
+                    let nidx = row_base + tx;
+                    let nd = cur.get(nidx).copied().unwrap_or(true)
+                        || prev1.get(nidx).copied().unwrap_or(false)
+                        || prev2.get(nidx).copied().unwrap_or(false);
+                    if !nd {
+                        break;
+                    }
+                    tx += 1;
+                }
+                let x_px = (start_tx as i32) * TILE;
+                let x_end = ((tx as i32) * TILE).min(w as i32);
+                surf.damage_buffer(x_px, y_px, x_end - x_px, tile_h);
+            }
+        }
     }
 
     fn create_wallpaper_anim_for_output(
@@ -1289,12 +1394,17 @@ impl AppState {
             viewport,
             pool,
             pixmap: tiny_skia::Pixmap::new(buf_w, buf_h),
+            left,
+            top,
             log_w,
             log_h,
             buf_w,
             buf_h,
             buf_scale,
             configured: false,
+            has_committed: false,
+            prev_nonempty_tiles: Vec::new(),
+            prev2_nonempty_tiles: Vec::new(),
             frame_pending: false,
             frame_sent_at: None,
         });
@@ -1360,7 +1470,7 @@ impl AppState {
     }
 
     fn tick_wallpaper_anim(&mut self) {
-        let Some(_scene) = self.active_anim_scene() else {
+        let Some(scene) = self.active_anim_scene() else {
             return;
         };
         if !self.menu.shell_config.wallpaper_anim_enabled || self.wallpaper_anims.is_empty() {
@@ -1369,65 +1479,63 @@ impl AppState {
         if Instant::now() < self.anim_pause_until {
             return;
         }
+        self.anim_tick_counter = self.anim_tick_counter.wrapping_add(1);
+        if scene == crate::wp_anim::AnimScene::StarryNight && (self.anim_tick_counter % 2) != 0 {
+            return;
+        }
+
         let wp_path = if !self.menu.current_wp.is_empty() {
             self.menu.current_wp.clone()
         } else {
             crate::system::get_current_wallpaper()
         };
         let t = self.anim_start.elapsed().as_secs_f32();
-        let covered_conns: Vec<String> = self
-            .bars
+
+        let eligible: Vec<bool> = self
+            .wallpaper_anims
             .iter()
-            .filter(|b| self.is_monitor_covered_for_anim(&b.connector))
-            .map(|b| b.connector.clone())
+            .map(|wa| {
+                wa.configured
+                    && wa.buf_w > 0
+                    && wa.buf_h > 0
+                    && !self.is_region_occluded(wa)
+                    && !(wa.frame_pending
+                        && wa
+                            .frame_sent_at
+                            .map_or(false, |st| st.elapsed() < Duration::from_millis(160)))
+            })
             .collect();
 
-        let mut rendered_this_tick: Vec<usize> = Vec::new();
-        let qh = &self.qh;
-        for wa in &mut self.wallpaper_anims {
-            if !wa.configured || wa.buf_w == 0 || wa.buf_h == 0 {
-                continue;
-            }
-            if !wa.connector.is_empty() && covered_conns.iter().any(|c| c == &wa.connector) {
-                continue;
-            }
-            if wa.frame_pending
-                && wa
-                    .frame_sent_at
-                    .map_or(false, |st| st.elapsed() < Duration::from_millis(160))
-            {
+        if !eligible.iter().any(|&ok| ok) {
+            return;
+        }
+
+        let mut key_counts: Vec<((crate::wp_anim::AnimRegionKind, u32, u32), usize)> = Vec::new();
+        for (i, wa) in self.wallpaper_anims.iter().enumerate() {
+            if !eligible[i] {
                 continue;
             }
             let key = (wa.spec.kind, wa.buf_w, wa.buf_h);
-            let slot_idx = if let Some(pos) = self
-                .anim_bgra_cache
-                .iter()
-                .position(|(k, w, h, _)| *k == key.0 && *w == key.1 && *h == key.2)
-            {
-                pos
+            if let Some((_, cnt)) = key_counts.iter_mut().find(|(k, _)| *k == key) {
+                *cnt += 1;
             } else {
-                self.anim_bgra_cache.push((key.0, key.1, key.2, Vec::new()));
-                self.anim_bgra_cache.len() - 1
-            };
-            if !rendered_this_tick.contains(&slot_idx) {
-                let Some(ref mut pm) = wa.pixmap else {
-                    continue;
-                };
-                render_anim_region(wa.spec.kind, &wp_path, pm, t);
-                let px_bytes = pm.data();
-                let bgra = &mut self.anim_bgra_cache[slot_idx].3;
-                if bgra.len() != px_bytes.len() {
-                    bgra.resize(px_bytes.len(), 0);
-                }
-                for (s, d) in px_bytes.chunks_exact(4).zip(bgra.chunks_exact_mut(4)) {
-                    let src = u32::from_le_bytes([s[0], s[1], s[2], s[3]]);
-                    let dst_w = (src & 0xFF00_FF00)
-                        | ((src & 0x00FF_0000) >> 16)
-                        | ((src & 0x0000_00FF) << 16);
-                    d.copy_from_slice(&dst_w.to_le_bytes());
-                }
-                rendered_this_tick.push(slot_idx);
+                key_counts.push((key, 1));
             }
+        }
+
+        let mut rendered_this_tick: Vec<usize> = Vec::new();
+        let qh = &self.qh;
+        for (i, wa) in self.wallpaper_anims.iter_mut().enumerate() {
+            if !eligible[i] {
+                continue;
+            }
+            let key = (wa.spec.kind, wa.buf_w, wa.buf_h);
+            let share_count = key_counts
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map(|(_, c)| *c)
+                .unwrap_or(1);
+            let need_bytes = (wa.buf_w as usize) * (wa.buf_h as usize) * 4;
             let Ok((buf, dst)) = wa.pool.create_buffer(
                 wa.buf_w as i32,
                 wa.buf_h as i32,
@@ -1436,11 +1544,51 @@ impl AppState {
             ) else {
                 continue;
             };
-            let src_bytes = &self.anim_bgra_cache[slot_idx].3;
-            if dst.len() < src_bytes.len() {
+            if dst.len() < need_bytes {
                 continue;
             }
-            dst[..src_bytes.len()].copy_from_slice(src_bytes);
+
+            let cur_tiles = if share_count <= 1 {
+                let Some(ref mut pm) = wa.pixmap else {
+                    continue;
+                };
+                render_anim_region(wa.spec.kind, &wp_path, pm, t);
+                Self::rgba_pm_to_bgra_tiles(pm.data(), &mut dst[..need_bytes], wa.buf_w, wa.buf_h)
+            } else {
+                let slot_idx = if let Some(pos) = self
+                    .anim_bgra_cache
+                    .iter()
+                    .position(|(k, w, h, _, _)| *k == key.0 && *w == key.1 && *h == key.2)
+                {
+                    pos
+                } else {
+                    self.anim_bgra_cache
+                        .push((key.0, key.1, key.2, Vec::new(), Vec::new()));
+                    self.anim_bgra_cache.len() - 1
+                };
+                if !rendered_this_tick.contains(&slot_idx) {
+                    let Some(ref mut pm) = wa.pixmap else {
+                        continue;
+                    };
+                    render_anim_region(wa.spec.kind, &wp_path, pm, t);
+                    let px_bytes = pm.data();
+                    let entry = &mut self.anim_bgra_cache[slot_idx];
+                    if entry.3.len() != px_bytes.len() {
+                        entry.3.resize(px_bytes.len(), 0);
+                    }
+                    entry.4 = Self::rgba_pm_to_bgra_tiles(
+                        px_bytes,
+                        &mut entry.3,
+                        wa.buf_w,
+                        wa.buf_h,
+                    );
+                    rendered_this_tick.push(slot_idx);
+                }
+                let entry = &self.anim_bgra_cache[slot_idx];
+                dst[..need_bytes].copy_from_slice(&entry.3[..need_bytes]);
+                entry.4.clone()
+            };
+
             let surf = wa.layer.wl_surface();
             if wa.buf_w == wa.log_w * wa.buf_scale && wa.buf_h == wa.log_h * wa.buf_scale {
                 surf.set_buffer_scale(wa.buf_scale as i32);
@@ -1451,7 +1599,25 @@ impl AppState {
                 surf.set_buffer_scale(1);
             }
             let _ = buf.attach_to(surf);
-            surf.damage_buffer(0, 0, wa.buf_w as i32, wa.buf_h as i32);
+            if wa.has_committed
+                && wa.buf_w * wa.buf_h > 250_000
+                && wa.prev_nonempty_tiles.len() == cur_tiles.len()
+            {
+                Self::emit_sparse_tile_damage(
+                    surf,
+                    wa.buf_w,
+                    wa.buf_h,
+                    &cur_tiles,
+                    &wa.prev_nonempty_tiles,
+                    &wa.prev2_nonempty_tiles,
+                );
+            } else {
+                surf.damage_buffer(0, 0, wa.buf_w as i32, wa.buf_h as i32);
+            }
+            wa.prev2_nonempty_tiles = std::mem::take(&mut wa.prev_nonempty_tiles);
+            wa.prev_nonempty_tiles = cur_tiles;
+            wa.has_committed = true;
+
             surf.frame(qh, surf.clone());
             surf.commit();
             wa.frame_pending = true;
@@ -1587,6 +1753,7 @@ impl AppState {
                 &mut self.menu.icon_resolver,
                 &mon_data,
                 &self.menu.shell_config.workspace_names,
+                self.menu.shell_config.workspace_show_numbers,
                 &bar.dock_items,
                 &self.status,
                 bar.hover_idx,
@@ -4988,6 +5155,7 @@ fn main() {
         dock_unpinned_order: Vec::new(),
         wallpaper_anims: Vec::new(),
         anim_bgra_cache: Vec::new(),
+        anim_tick_counter: 0,
         anim_start: Instant::now(),
         anim_pause_until: Instant::now() - Duration::from_secs(1),
         wallpaper_dims: Vec::new(),
@@ -5070,12 +5238,12 @@ fn main() {
         }
     });
 
-    // ~16fps animation tick for zero-stutter native-4K sub-region wallpaper animations
-    let _ = loop_handle.insert_source(Timer::from_duration(Duration::from_millis(62)), move |_, _, state| {
+    // ~12.5fps animation tick for low-GPU native-4K sub-region wallpaper animations
+    let _ = loop_handle.insert_source(Timer::from_duration(Duration::from_millis(80)), move |_, _, state| {
         if state.menu.shell_config.wallpaper_anim_enabled && state.active_anim_scene().is_some() {
             state.tick_wallpaper_anim();
         }
-        TimeoutAction::ToDuration(Duration::from_millis(62))
+        TimeoutAction::ToDuration(Duration::from_millis(80))
     });
 
     // Periodic 200ms loop tick: fullscreen auto-reveal timeout, clock & scheduled status refreshes

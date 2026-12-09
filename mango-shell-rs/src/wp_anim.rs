@@ -863,9 +863,9 @@ fn render_cabin_back_window(pixmap: &mut Pixmap, t: f32) {
         .collect();
         draw_twinkling_stars(pixmap, w, h, t, &stars, 1.45 * sf, Some(win_clip));
 
-        draw_rain_streaks(pixmap, w, h, t, 48, 11, 0.85, 42, 0.95 * sf, Some(win_clip));
-        draw_rain_streaks(pixmap, w, h, t, 36, 73, 1.25, 62, 1.20 * sf, Some(win_clip));
-        draw_rain_streaks(pixmap, w, h, t, 24, 151, 1.65, 80, 1.45 * sf, Some(win_clip));
+        draw_rain_streaks(pixmap, w, h, t, 28, 11, 0.85, 42, 0.95 * sf, Some(win_clip));
+        draw_rain_streaks(pixmap, w, h, t, 20, 73, 1.25, 62, 1.20 * sf, Some(win_clip));
+        draw_rain_streaks(pixmap, w, h, t, 14, 151, 1.65, 80, 1.45 * sf, Some(win_clip));
     });
 }
 
@@ -888,8 +888,8 @@ fn render_cabin_side_window(pixmap: &mut Pixmap, t: f32) {
             .collect();
         draw_twinkling_stars(pixmap, w, h, t, &stars, 1.45 * sf, Some(win_clip));
 
-        draw_rain_streaks(pixmap, w, h, t, 22, 19, 0.68, 40, 0.95 * sf, Some(win_clip));
-        draw_rain_streaks(pixmap, w, h, t, 16, 89, 1.05, 64, 1.30 * sf, Some(win_clip));
+        draw_rain_streaks(pixmap, w, h, t, 14, 19, 0.68, 40, 0.95 * sf, Some(win_clip));
+        draw_rain_streaks(pixmap, w, h, t, 10, 89, 1.05, 64, 1.30 * sf, Some(win_clip));
     });
 }
 
@@ -904,8 +904,8 @@ pub fn render_anim_region(kind: AnimRegionKind, wp_path: &str, pixmap: &mut Pixm
         AnimRegionKind::CabinSideWindow => render_cabin_side_window(pixmap, t),
         AnimRegionKind::FullCozyRain => {
             let sf = (w / 1920.0).clamp(1.0, 3.0);
-            draw_rain_streaks(pixmap, w, h, t, 48, 5, 0.72, 42, 0.95 * sf, None);
-            draw_rain_streaks(pixmap, w, h, t, 32, 73, 1.08, 66, 1.30 * sf, None);
+            draw_rain_streaks(pixmap, w, h, t, 32, 5, 0.72, 42, 0.95 * sf, None);
+            draw_rain_streaks(pixmap, w, h, t, 20, 73, 1.08, 66, 1.30 * sf, None);
             let glints = [
                 (0.14, 0.22, 0.4),
                 (0.23, 0.38, 1.3),

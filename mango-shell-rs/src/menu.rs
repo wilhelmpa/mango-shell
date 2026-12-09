@@ -133,6 +133,7 @@ pub enum MenuHitAction {
     SaveSession,
     RestoreSession,
     ToggleAutoRestoreSession,
+    ToggleWorkspaceShowNumbers,
     PowerAction(PowerOp),
     SetPowerProfile(String),
     ToggleMute,
@@ -951,13 +952,34 @@ impl MenuState {
                 },
             );
         }
-        let (disp, col) = if self.query.is_empty() {
-            (placeholder.to_string(), theme.fg_muted)
-        } else {
-            (format!("{}|", self.query), theme.fg_main)
-        };
         draw_icon(canvas, UiIcon::Search, x + 17.0, y + h * 0.5, 13.5, theme.fg_muted);
-        canvas.draw_text_left(text, &disp, x + 31.0, y + h * 0.5, 13.0, col, Some(w - 42.0));
+        let text_x = x + 31.0;
+        let caret_y = y + (h - 15.0) * 0.5;
+        if self.query.is_empty() {
+            canvas.fill_rounded_rect(text_x, caret_y, 1.5, 15.0, 0.75, theme.fg_main);
+            canvas.draw_text_left(
+                text,
+                placeholder,
+                text_x + 5.0,
+                y + h * 0.5,
+                13.0,
+                theme.fg_muted,
+                Some(w - 47.0),
+            );
+        } else {
+            canvas.draw_text_left(
+                text,
+                &self.query,
+                text_x,
+                y + h * 0.5,
+                13.0,
+                theme.fg_main,
+                Some(w - 46.0),
+            );
+            let qw = text.measure_width(&self.query, 13.0);
+            let caret_x = (text_x + qw + 1.0).min(x + w - 12.0);
+            canvas.fill_rounded_rect(caret_x, caret_y, 1.5, 15.0, 0.75, theme.fg_main);
+        }
     }
 
     fn draw_scrollbar(
@@ -1244,7 +1266,7 @@ impl MenuState {
                 self.max_scroll = 0.0;
                 self.scroll_y = 0.0;
                 let extra = if self.session_feedback.is_some() { 18.0 } else { 0.0 };
-                (body_y + 266.0 + extra + pad_y).ceil() as u32
+                (body_y + 318.0 + extra + pad_y).ceil() as u32
             }
         };
         self.card_height = total_h;
@@ -1426,30 +1448,36 @@ impl MenuState {
                 }
                 y += th + 8.0;
 
-                // Input box
+                // Input box with crisp visible caret
                 let inp_h = 30.0f32;
                 canvas.fill_rounded_rect(pad_x, y, inner_w, inp_h, 8.0, theme.dialog);
                 canvas.stroke_rounded_rect(pad_x, y, inner_w, inp_h, 8.0, 1.0, theme.border);
+                let inp_tx = pad_x + 10.0;
+                let caret_y = y + (inp_h - 15.0) * 0.5;
                 if self.ws_name_input.is_empty() {
+                    canvas.fill_rounded_rect(inp_tx, caret_y, 1.5, 15.0, 0.75, theme.fg_main);
                     canvas.draw_text_left(
                         text,
                         "Name eintippen + Enter...",
-                        pad_x + 10.0,
+                        inp_tx + 5.0,
                         y + inp_h * 0.5,
                         12.0,
                         theme.fg_muted,
-                        Some(inner_w - 20.0),
+                        Some(inner_w - 25.0),
                     );
                 } else {
                     canvas.draw_text_left(
                         text,
-                        &format!("{}_", self.ws_name_input),
-                        pad_x + 10.0,
+                        &self.ws_name_input,
+                        inp_tx,
                         y + inp_h * 0.5,
                         12.5,
                         theme.fg_main,
-                        Some(inner_w - 20.0),
+                        Some(inner_w - 24.0),
                     );
+                    let nw = text.measure_width(&self.ws_name_input, 12.5);
+                    let caret_x = (inp_tx + nw + 1.0).min(pad_x + inner_w - 10.0);
+                    canvas.fill_rounded_rect(caret_x, caret_y, 1.5, 15.0, 0.75, theme.fg_main);
                 }
                 y += inp_h + 6.0;
 
@@ -1493,7 +1521,60 @@ impl MenuState {
                         action: act,
                     });
                 }
-                y += bh + 10.0;
+                y += bh + 6.0;
+
+                // Show workspace numbers toggle (Ja / Nein)
+                let row_h = 30.0f32;
+                let num_hidx = self.hits.len();
+                let num_hov = self.hover_hit == Some(num_hidx);
+                let show_nums = self.shell_config.workspace_show_numbers;
+                canvas.fill_rounded_rect(
+                    pad_x,
+                    y,
+                    inner_w,
+                    row_h,
+                    8.0,
+                    if num_hov { theme.hover_btn } else { theme.dialog },
+                );
+                canvas.draw_text_left(
+                    text,
+                    "Nummer anzeigen",
+                    pad_x + 10.0,
+                    y + row_h * 0.5,
+                    12.0,
+                    if num_hov { theme.fg_main } else { theme.fg_soft },
+                    Some(inner_w - 64.0),
+                );
+                let pill_w = 42.0f32;
+                let pill_h = 18.0f32;
+                let npx = pad_x + inner_w - pill_w - 8.0;
+                let npy = y + (row_h - pill_h) * 0.5;
+                canvas.fill_rounded_rect(
+                    npx,
+                    npy,
+                    pill_w,
+                    pill_h,
+                    pill_h * 0.5,
+                    if show_nums { theme.active_bg } else { theme.elevated },
+                );
+                canvas.draw_text_center(
+                    text,
+                    if show_nums { "Ja" } else { "Nein" },
+                    npx + pill_w * 0.5,
+                    npy + pill_h * 0.5,
+                    10.5,
+                    if show_nums { theme.fg_dark } else { theme.fg_muted },
+                    None,
+                );
+                self.hits.push(MenuHit {
+                    x: pad_x,
+                    y,
+                    w: inner_w,
+                    h: row_h,
+                    list_idx: None,
+                    action: MenuHitAction::ToggleWorkspaceShowNumbers,
+                });
+                y += row_h + 10.0;
 
                 // Divider + Session section
                 canvas.fill_rect(pad_x + 2.0, y, inner_w - 4.0, 1.0, theme.sep);
@@ -1537,7 +1618,6 @@ impl MenuState {
                 }
 
                 // Action rows
-                let row_h = 30.0f32;
                 for (ico, lbl, act) in [
                     (UiIcon::Refresh, "Aktuelles Setup speichern", MenuHitAction::SaveSession),
                     (UiIcon::Desktop, "Setup wiederherstellen", MenuHitAction::RestoreSession),
@@ -5409,6 +5489,11 @@ impl MenuState {
                 self.shell_config.auto_restore_session = !self.shell_config.auto_restore_session;
                 save_shell_config(&self.shell_config);
                 MenuEventResult::Redraw
+            }
+            MenuHitAction::ToggleWorkspaceShowNumbers => {
+                self.shell_config.workspace_show_numbers = !self.shell_config.workspace_show_numbers;
+                save_shell_config(&self.shell_config);
+                MenuEventResult::ApplyBarLayout
             }
             MenuHitAction::PowerAction(op) => {
                 match op {
