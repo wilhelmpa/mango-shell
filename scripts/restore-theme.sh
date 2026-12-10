@@ -40,6 +40,7 @@ if command -v gsettings >/dev/null 2>&1; then
   gsettings set org.gnome.desktop.interface document-font-name 'Adwaita Sans 12' || true
   gsettings set org.gnome.desktop.interface monospace-font-name 'Adwaita Mono 11' || true
   gsettings set org.gnome.desktop.interface cursor-theme 'Adwaita' || true
+  gsettings set org.gnome.TextEditor recolor-window false 2>/dev/null || true
 
   if [ -d "$HOME/.local/share/icons/Colloid-Nord-Yaru-Blue" ] || [ -d "/usr/share/icons/Colloid-Nord-Yaru-Blue" ]; then
     gsettings set org.gnome.desktop.interface icon-theme 'Colloid-Nord-Yaru-Blue' || true
