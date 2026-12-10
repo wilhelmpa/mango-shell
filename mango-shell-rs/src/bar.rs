@@ -1,7 +1,7 @@
 use crate::icons::{draw_icon, IconResolver, UiIcon};
 use crate::render::{Canvas, TextEngine};
 use crate::system::{
-    format_de_clock, mmsg_dispatch, script_path, spawn_detached, BarEdge, BarStyle, MediaStatus,
+    format_clock, mmsg_dispatch, script_path, spawn_detached, BarEdge, BarStyle, MediaStatus,
     MonitorState, TagState,
 };
 use crate::theme::{Rgba, Theme};
@@ -80,7 +80,7 @@ impl Default for BarSharedStatus {
             powerprofile: "◆ —".to_string(),
             brightness: "☀ —".to_string(),
             audio: "♪ —".to_string(),
-            clock: format_de_clock(),
+            clock: format_clock(),
             dnd_enabled: false,
             notif_count: 0,
             has_calendar_soon: false,

@@ -33,7 +33,7 @@ def clean_sender(raw: str) -> str:
             return name
         addr = decoded.split("<", 1)[1].split(">", 1)[0].strip()
         return addr or decoded
-    return decoded or "Unbekannt"
+    return decoded or "Unknown"
 
 
 def extract_headers(header_bytes: bytes) -> tuple[str, str]:
@@ -61,7 +61,7 @@ def extract_headers(header_bytes: bytes) -> tuple[str, str]:
         sender = " ".join(cur_val)
     elif cur_key == "subject":
         subject = " ".join(cur_val)
-    return clean_sender(sender), (decode_mime(subject) or "(Kein Betreff)")
+    return clean_sender(sender), (decode_mime(subject) or "(No subject)")
 
 
 def load_accounts() -> list[dict]:

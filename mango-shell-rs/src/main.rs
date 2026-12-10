@@ -28,7 +28,7 @@ use crate::menu::{
 use crate::render::{Canvas, TextEngine};
 use crate::system::{
     apply_mango_geometry_config, apply_mango_window_style, bar_float_margin, bar_thickness,
-    control_media, format_de_clock, get_all_clients, get_all_monitors, is_dnd_enabled, launch_app,
+    control_media, format_clock, get_all_clients, get_all_monitors, is_dnd_enabled, launch_app,
     load_desktop_apps, match_app_for_client, mmsg_dispatch, mmsg_dispatch_sync, read_audio_label,
     read_fan_state, read_media_status, run_capture, save_shell_config, script_path, BarEdge,
     BarStyle, ClientInfo, MonitorState,
@@ -421,7 +421,7 @@ impl AppState {
         if !alerts.is_empty() {
             for al in &alerts {
                 crate::system::send_desktop_notification(
-                    "Google Kalender",
+                    "Google Calendar",
                     "google-calendar-webapp",
                     &al.title,
                     &al.body,
@@ -5282,14 +5282,14 @@ fn handle_bg_message(msg: BgMessage, state: &mut AppState) {
                             if cur > prev {
                                 let diff = cur - prev;
                                 let body = if diff == 1 {
-                                    "1 neue ungelesene E-Mail im Posteingang".to_string()
+                                    "1 new unread email in inbox".to_string()
                                 } else {
-                                    format!("{diff} neue ungelesene E-Mails im Posteingang")
+                                    format!("{diff} new unread emails in inbox")
                                 };
                                 crate::system::send_desktop_notification(
                                     "Gmail",
                                     "gmail-webapp",
-                                    "Neue E-Mail",
+                                    "New Email",
                                     &body,
                                 );
                                 let tx = state.bg_tx.clone();
@@ -5687,7 +5687,7 @@ fn main() {
                 }
             }
 
-            let clk = format_de_clock();
+            let clk = format_clock();
             if state.status.clock != clk {
                 state.status.clock = clk;
                 state.mark_all_bars_dirty();

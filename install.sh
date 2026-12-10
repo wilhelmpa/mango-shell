@@ -9,11 +9,11 @@ INSTALL_WEBAPPS=0
 
 usage() {
   cat <<'EOF'
-Verwendung: ./install.sh [Optionen]
-  --no-pkgs        Keine Systempakete installieren
-  --no-build       mango-shell-rs nicht kompilieren
-  --with-webapps   Zusätzlich rahmenlose GPU-WebApps (YouTube, Gmail, Calendar, WhatsApp, Docs/Sheets/Slides) installieren
-  -h, --help       Diese Hilfe anzeigen
+Usage: ./install.sh [options]
+  --no-pkgs        Skip system package installation
+  --no-build       Skip building mango-shell-rs
+  --with-webapps   Also install frameless GPU WebApps (YouTube, Gmail, Calendar, WhatsApp, Docs/Sheets/Slides)
+  -h, --help       Show this help
 EOF
 }
 
@@ -23,7 +23,7 @@ for arg in "$@"; do
     --no-build) BUILD_SHELL=0 ;;
     --with-webapps) INSTALL_WEBAPPS=1 ;;
     -h|--help) usage; exit 0 ;;
-    *) echo "Unbekannte Option: $arg" >&2; usage >&2; exit 2 ;;
+    *) echo "Unknown option: $arg" >&2; usage >&2; exit 2 ;;
   esac
 done
 
@@ -49,7 +49,7 @@ detect_distro() {
 
 install_packages() {
   local distro="$1"
-  echo "==> Erkannte Distribution: $distro"
+  echo "==> Detected distribution: $distro"
   case "$distro" in
     arch)
       sudo pacman -S --needed --noconfirm \
@@ -60,7 +60,7 @@ install_packages() {
         rustup default stable
       fi
       if ! command -v mango >/dev/null 2>&1; then
-        echo "Hinweis: 'mango' (MangoWM) ggf. noch über AUR installieren, z. B.: paru -S mangowm-git"
+        echo "Note: 'mango' (MangoWM) may need to be installed from AUR, e.g.: paru -S mangowm-git"
       fi
       ;;
     fedora)
@@ -84,7 +84,7 @@ install_packages() {
         lxqt-policykit python3 ImageMagick xdg-user-dirs xdg-utils
       ;;
     *)
-      echo "Unbekannte Distribution — bitte Abhängigkeiten manuell installieren (siehe README.md)." >&2
+      echo "Unknown distribution — please install dependencies manually (see README.md)." >&2
       ;;
   esac
 }
@@ -93,34 +93,33 @@ if [ "$INSTALL_PKGS" -eq 1 ]; then
   install_packages "$(detect_distro)"
 fi
 
-echo "==> Berechtigungen & Themes einrichten ..."
+echo "==> Setting permissions & restoring themes ..."
 chmod +x "$REPO_DIR"/scripts/*.sh "$REPO_DIR"/scripts/*.py "$REPO_DIR"/scripts/mango-* 2>/dev/null || true
 chmod +x "$REPO_DIR"/webapps/*.sh 2>/dev/null || true
 "$REPO_DIR/scripts/restore-theme.sh"
 
 if [ "$BUILD_SHELL" -eq 1 ]; then
   if command -v cargo >/dev/null 2>&1; then
-    echo "==> Kompiliere mango-shell-rs (release) ..."
+    echo "==> Building mango-shell-rs (release) ..."
     (cd "$REPO_DIR/mango-shell-rs" && cargo build --release)
   else
-    echo "Warnung: cargo nicht gefunden — bitte Rust installieren und 'cargo build --release' in $REPO_DIR/mango-shell-rs ausführen." >&2
+    echo "Warning: cargo not found — please install Rust and run 'cargo build --release' in $REPO_DIR/mango-shell-rs." >&2
   fi
 fi
 
 if [ "$INSTALL_WEBAPPS" -eq 1 ]; then
-  echo "==> Installiere WebApps ..."
+  echo "==> Installing WebApps ..."
   "$REPO_DIR/webapps/install-webapps.sh" || true
 fi
 
 cat <<EOF
 
-Installation abgeschlossen!
-Nächste Schritte:
-  1. Monitore prüfen (wlr-randr oder mmsg get all-monitors) und monitor_rule in:
+Installation complete!
+Next steps:
+  1. Check your monitors (wlr-randr or mmsg get all-monitors) and update monitor_rule in:
      $REPO_DIR/config.conf
-     anpassen.
-  2. Falls noch nicht geschehen, das Colloid-Icon-Theme (z. B. Colloid-Nord-Yaru-Blue) nach ~/.local/share/icons/ legen.
-  3. Shell & Compositor laden:
+  2. If not already installed, place your Colloid icon theme (e.g. Colloid-Nord-Yaru-Blue) in ~/.local/share/icons/.
+  3. Reload compositor & start shell:
      mmsg dispatch reload_config
      "$REPO_DIR/scripts/mango-shell" restart
 EOF

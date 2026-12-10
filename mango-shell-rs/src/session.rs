@@ -60,7 +60,7 @@ pub fn session_summary(session: &SavedSession) -> String {
         .last()
         .unwrap_or(&session.saved_at);
     format!(
-        "{} Apps · {} Monitore · {}",
+        "{} Apps · {} Monitors · {}",
         session.windows.len(),
         mons,
         time_part
@@ -514,7 +514,7 @@ fn resolve_client_exec(c: &ClientInfo, apps: &[AppEntry]) -> Vec<String> {
 pub fn save_current_session() -> Result<SavedSession, String> {
     let monitors = get_all_monitors();
     if monitors.is_empty() {
-        return Err("Keine aktiven Monitore gefunden".into());
+        return Err("No active monitors found".into());
     }
     let layouts = list_mango_layouts();
     let sym_to_name: HashMap<String, String> = layouts
@@ -688,13 +688,13 @@ pub fn save_current_session() -> Result<SavedSession, String> {
 
     let path = saved_session_path();
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("Verzeichnis-Fehler: {e}"))?;
+        fs::create_dir_all(parent).map_err(|e| format!("Directory error: {e}"))?;
     }
     let tmp = path.with_extension("json.tmp");
     let json = serde_json::to_string_pretty(&session)
-        .map_err(|e| format!("Serialisierungs-Fehler: {e}"))?;
-    fs::write(&tmp, json).map_err(|e| format!("Schreibfehler: {e}"))?;
-    fs::rename(&tmp, &path).map_err(|e| format!("Rename-Fehler: {e}"))?;
+        .map_err(|e| format!("Serialization error: {e}"))?;
+    fs::write(&tmp, json).map_err(|e| format!("Write error: {e}"))?;
+    fs::rename(&tmp, &path).map_err(|e| format!("Rename error: {e}"))?;
     Ok(session)
 }
 
@@ -866,7 +866,7 @@ mod tests {
         let json = serde_json::to_string(&sess).expect("serialize session");
         let back: SavedSession = serde_json::from_str(&json).expect("deserialize session");
         assert_eq!(back, sess);
-        assert_eq!(session_summary(&back), "1 Apps · 1 Monitore · 21:30");
+        assert_eq!(session_summary(&back), "1 Apps · 1 Monitors · 21:30");
     }
 
     #[test]

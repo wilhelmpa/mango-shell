@@ -30,7 +30,7 @@ find_browser() {
 
 BROWSER_BIN="${MANGO_WEBAPP_BROWSER:-$(find_browser || true)}"
 if [ -z "$BROWSER_BIN" ]; then
-  echo "Kein unterstützter Browser (brave-origin, brave-browser, chromium, google-chrome) gefunden — WebApp-Installation übersprungen." >&2
+  echo "No supported browser (brave-origin, brave-browser, chromium, google-chrome) found — skipping WebApp installation." >&2
   exit 1
 fi
 
@@ -201,7 +201,7 @@ write_webapp "gmail-webapp" "gmail-webapp" "https://mail.google.com" "https://ma
   "Gmail" "Gmail Web App (frameless)" "gmail" "Network;Email;" "Gmail;Mail;Google Mail;Email;" "brave-mail.google.com__-Default"
 
 write_webapp "google-calendar-webapp" "gmail-webapp" "https://calendar.google.com" "https://calendar.google.com:443,*" "1" \
-  "Google Kalender" "Google Kalender Web App (frameless)" "google-calendar" "Office;Calendar;Network;" "Calendar;Kalender;Google Calendar;Termine;" "brave-calendar.google.com__-Default"
+  "Google Calendar" "Google Calendar Web App (frameless)" "google-calendar" "Office;Calendar;Network;" "Calendar;Google Calendar;Events;Schedule;" "brave-calendar.google.com__-Default"
 
 write_webapp "whatsapp-webapp" "whatsapp-webapp" "https://web.whatsapp.com" "https://web.whatsapp.com:443,*" "0" \
   "WhatsApp" "WhatsApp Web App (frameless)" "whatsapp" "Network;InstantMessaging;Chat;" "WhatsApp;Chat;Messenger;" "brave-web.whatsapp.com__-Default"
@@ -210,13 +210,13 @@ write_webapp "google-docs-webapp" "google-office-webapp" "https://docs.google.co
   "Google Docs" "Google Docs Web App (frameless)" "google-docs" "Office;WordProcessor;Network;" "Docs;Text;Document;Google;" "brave-docs.google.com__document_-Default"
 
 write_webapp "google-sheets-webapp" "google-office-webapp" "https://docs.google.com/spreadsheets/" "https://docs.google.com:443,*" "0" \
-  "Google Tabellen" "Google Sheets Web App (frameless)" "google-sheets" "Office;Spreadsheet;Network;" "Sheets;Tabellen;Spreadsheet;Google;" "brave-docs.google.com__spreadsheets_-Default"
+  "Google Sheets" "Google Sheets Web App (frameless)" "google-sheets" "Office;Spreadsheet;Network;" "Sheets;Spreadsheet;Google;" "brave-docs.google.com__spreadsheets_-Default"
 
 write_webapp "google-slides-webapp" "google-office-webapp" "https://docs.google.com/presentation/" "https://docs.google.com:443,*" "0" \
-  "Google Präsentationen" "Google Slides Web App (frameless)" "google-slides" "Office;Presentation;Network;" "Slides;Presentation;Präsentationen;Google;" "brave-docs.google.com__presentation_-Default"
+  "Google Slides" "Google Slides Web App (frameless)" "google-slides" "Office;Presentation;Network;" "Slides;Presentation;Google;" "brave-docs.google.com__presentation_-Default"
 
 if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database "$APP_DIR" >/dev/null 2>&1 || true
 fi
 
-echo "WebApps installiert mit Browser: $BROWSER_BIN"
+echo "WebApps installed using browser: $BROWSER_BIN"

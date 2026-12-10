@@ -85,7 +85,7 @@ case "${1:-get}" in
         ;;
     menu)
         choice=$(printf '%s\n' "100%" "85%" "70%" "50%" "35%" "20%" \
-            | fuzzel --dmenu --lines 6 --width 24 --prompt "Helligkeit  ")
+            | fuzzel --dmenu --lines 6 --width 24 --prompt "Brightness  ")
         val="${choice%\%}"
         [[ "$val" =~ ^[0-9]+$ ]] && apply_val "$val"
         ;;

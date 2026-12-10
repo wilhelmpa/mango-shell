@@ -196,7 +196,7 @@ impl CaptureState {
                 canvas.stroke_rounded_rect(2.0, 2.0, wf - 4.0, hf - 4.0, 0.0, 3.0, theme.active_bg);
             }
         } else if self.scope == CaptureScope::Region {
-            let hint = "Bereich aufziehen oder unten Modus wählen  ·  Esc zum Abbrechen";
+            let hint = "Drag to select region or pick a mode below  ·  Esc to cancel";
             let hw = text.measure_width(hint, 13.0) + 28.0;
             let hx = (wf - hw) * 0.5;
             let hy = hf * 0.42;
@@ -269,9 +269,9 @@ impl CaptureState {
 
         // Scopes
         for (lbl, sc_val, bw) in [
-            ("Bereich", CaptureScope::Region, 68.0f32),
+            ("Region", CaptureScope::Region, 68.0f32),
             ("Monitor", CaptureScope::Screen, 68.0),
-            ("Fenster", CaptureScope::Window, 68.0),
+            ("Window", CaptureScope::Window, 68.0),
         ] {
             push_btn(
                 &mut canvas,
@@ -292,20 +292,20 @@ impl CaptureState {
         canvas.fill_rect(x + 3.0, btn_y + 4.0, 1.0, btn_h - 8.0, theme.sep);
         x += 10.0;
 
-        // Kind (Foto / Video)
+        // Kind (Photo / Video)
         push_btn(
             &mut canvas,
             text,
             &mut self.hits,
             x,
-            64.0,
+            68.0,
             Some(UiIcon::Camera),
-            "Foto",
+            "Photo",
             self.kind == CaptureKind::Photo,
             false,
             CaptureHitAction::SetKind(CaptureKind::Photo),
         );
-        x += 68.0;
+        x += 72.0;
         push_btn(
             &mut canvas,
             text,
@@ -340,8 +340,8 @@ impl CaptureState {
         x += 10.0;
 
         // Primary capture button
-        let cap_lbl = if self.kind == CaptureKind::Photo { "Aufnehmen" } else { "Start" };
-        let cap_w = if self.kind == CaptureKind::Photo { 98.0 } else { 76.0 };
+        let cap_lbl = if self.kind == CaptureKind::Photo { "Capture" } else { "Record" };
+        let cap_w = if self.kind == CaptureKind::Photo { 88.0 } else { 82.0 };
         push_btn(
             &mut canvas,
             text,
@@ -505,7 +505,13 @@ pub fn run_photo_capture(
 ) {
     thread::spawn(move || {
         thread::sleep(Duration::from_millis(90));
-        let dir = home_dir().join("Bilder/Screenshots");
+        let home = home_dir();
+        let pic_root = if home.join("Pictures").is_dir() || !home.join("Bilder").is_dir() {
+            home.join("Pictures")
+        } else {
+            home.join("Bilder")
+        };
+        let dir = pic_root.join("Screenshots");
         let _ = fs::create_dir_all(&dir);
         let ts = Local::now().format("%Y-%m-%d_%H-%M-%S");
         let fname = format!("Screenshot_{ts}.png");
@@ -555,14 +561,14 @@ pub fn run_photo_capture(
                 &[
                     "-a",
                     "Screenshot",
-                    "Screenshot gespeichert",
-                    &format!("{fname} (und kopiert)"),
+                    "Screenshot saved",
+                    &format!("{fname} (copied to clipboard)"),
                 ],
             );
         } else {
             spawn_detached(
                 "notify-send",
-                &["-a", "Screenshot", "Screenshot fehlgeschlagen", "grim konnte nicht aufnehmen."],
+                &["-a", "Screenshot", "Screenshot failed", "grim failed to capture."],
             );
         }
     });
@@ -581,17 +587,17 @@ pub fn start_video_recording(
             "notify-send",
             &[
                 "-a",
-                "Screen-Recording",
-                "wf-recorder nicht installiert",
-                "Für Videoaufnahmen bitte wf-recorder installieren",
+                "Screen Recording",
+                "wf-recorder not installed",
+                "Please install wf-recorder for video recordings",
             ],
         );
         return Err("wf-recorder missing".into());
     }
-    let dir = home_dir().join("Videos/Aufnahmen");
+    let dir = home_dir().join("Videos/Recordings");
     let _ = fs::create_dir_all(&dir);
     let ts = Local::now().format("%Y-%m-%d_%H-%M-%S");
-    let out_path = dir.join(format!("Aufnahme_{ts}.mp4"));
+    let out_path = dir.join(format!("Recording_{ts}.mp4"));
     let out_str = out_path.to_string_lossy().to_string();
 
     let mut args: Vec<String> = vec![
@@ -643,7 +649,7 @@ pub fn stop_video_recording(mut child: Child, out_path: String) {
             .unwrap_or(out_path);
         spawn_detached(
             "notify-send",
-            &["-a", "Aufnahme", "Aufnahme gespeichert", &fname],
+            &["-a", "Capture", "Recording saved", &fname],
         );
     });
 }

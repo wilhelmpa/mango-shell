@@ -227,20 +227,20 @@ struct LayoutsResp {
 
 fn layout_label(name: &str) -> String {
     match name {
-        "tile" => "Tile (Standard)",
+        "tile" => "Tile (Default)",
         "scroller" => "Scroller",
-        "monocle" => "Monocle (Vollbild)",
+        "monocle" => "Monocle (Fullscreen)",
         "grid" => "Grid",
-        "deck" => "Deck (Stapel)",
+        "deck" => "Deck",
         "center_tile" => "Center Tile",
-        "vertical_tile" => "Vertikal Tile",
-        "vertical_scroller" => "Vertikal Scroller",
-        "right_tile" => "Rechts Tile",
-        "vertical_grid" => "Vertikal Grid",
-        "vertical_deck" => "Vertikal Deck",
+        "vertical_tile" => "Vertical Tile",
+        "vertical_scroller" => "Vertical Scroller",
+        "right_tile" => "Right Tile",
+        "vertical_grid" => "Vertical Grid",
+        "vertical_deck" => "Vertical Deck",
         "dwindle" => "Dwindle",
         "fair" => "Fair",
-        "vertical_fair" => "Vertikal Fair",
+        "vertical_fair" => "Vertical Fair",
         _ => {
             return name
                 .replace('_', " ")
@@ -288,32 +288,32 @@ pub fn list_mango_layouts() -> Vec<LayoutOption> {
         .collect()
 }
 
-pub fn format_de_clock() -> String {
+pub fn format_clock() -> String {
     let now = Local::now();
     let wd = match now.weekday().num_days_from_monday() {
-        0 => "Mo",
-        1 => "Di",
-        2 => "Mi",
-        3 => "Do",
-        4 => "Fr",
-        5 => "Sa",
-        _ => "So",
+        0 => "Mon",
+        1 => "Tue",
+        2 => "Wed",
+        3 => "Thu",
+        4 => "Fri",
+        5 => "Sat",
+        _ => "Sun",
     };
     let mon = match now.month() {
         1 => "Jan",
         2 => "Feb",
-        3 => "Mär",
+        3 => "Mar",
         4 => "Apr",
-        5 => "Mai",
+        5 => "May",
         6 => "Jun",
         7 => "Jul",
         8 => "Aug",
         9 => "Sep",
-        10 => "Okt",
+        10 => "Oct",
         11 => "Nov",
-        _ => "Dez",
+        _ => "Dec",
     };
-    format!("{wd}, {:02}. {mon}  ·  {}", now.day(), now.format("%H:%M"))
+    format!("{wd} {} {mon}  ·  {}", now.day(), now.format("%H:%M"))
 }
 
 #[derive(Clone, Debug)]
@@ -367,9 +367,7 @@ fn parse_desktop_file(path: &Path) -> Option<AppEntry> {
         match k {
             "Type" => typ = v.to_string(),
             "Name" if name.is_empty() => name = v.to_string(),
-            "Name[de]" => name = v.to_string(),
             "GenericName" if generic.is_empty() => generic = v.to_string(),
-            "GenericName[de]" => generic = v.to_string(),
             "Comment" if comment.is_empty() => comment = v.to_string(),
             "Keywords" if keywords.is_empty() => keywords = v.replace(';', " "),
             "Exec" => exec_cmd = v.to_string(),
@@ -575,7 +573,7 @@ pub fn list_audio_sinks() -> Vec<AudioSink> {
                     .or_else(|| p.get("node.name"))
                     .and_then(|x| x.as_str())
             })
-            .unwrap_or("Ausgabegerät")
+            .unwrap_or("Output Device")
             .to_string();
         out.push(AudioSink {
             id,
@@ -639,7 +637,7 @@ fn read_sysfs(rel: &str) -> Option<String> {
         .map(|s| s.trim().to_string())
 }
 
-pub fn format_rpm_de(raw: Option<&str>) -> String {
+pub fn format_rpm(raw: Option<&str>) -> String {
     let Some(v) = raw else {
         return "—".to_string();
     };
@@ -649,9 +647,9 @@ pub fn format_rpm_de(raw: Option<&str>) -> String {
     if n >= 1000 {
         let s = n.to_string();
         let split = s.len() - 3;
-        format!("{}.{} U/min", &s[..split], &s[split..])
+        format!("{},{} RPM", &s[..split], &s[split..])
     } else {
-        format!("{n} U/min")
+        format!("{n} RPM")
     }
 }
 
@@ -664,8 +662,8 @@ pub fn read_fan_state() -> K12FanState {
         .unwrap_or_else(|| "—".to_string());
     let mode = read_sysfs("fan_mode").unwrap_or_else(|| "auto".to_string());
     let level = read_sysfs("fan_level").unwrap_or_else(|| "—".to_string());
-    let rpm1 = format_rpm_de(read_sysfs("fan1_rpm").as_deref());
-    let rpm2 = format_rpm_de(read_sysfs("fan2_rpm").as_deref());
+    let rpm1 = format_rpm(read_sysfs("fan1_rpm").as_deref());
+    let rpm2 = format_rpm(read_sysfs("fan2_rpm").as_deref());
     K12FanState {
         present: true,
         temp,
@@ -696,7 +694,7 @@ pub fn apply_fan_mode(spec: &str) -> Result<(), String> {
     } else {
         let msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
         Err(if msg.is_empty() {
-            "Der Lüftermodus konnte nicht geändert werden.".to_string()
+            "Failed to change fan mode.".to_string()
         } else {
             msg
         })
@@ -2426,9 +2424,13 @@ pub fn search_user_files(query: &str, max_results: usize) -> Vec<FileHit> {
         return Vec::new();
     }
     let home = home_dir();
+    let pick_dir = |primary: &str, fallback: &str| {
+        let p = home.join(primary);
+        if p.is_dir() { p } else { home.join(fallback) }
+    };
     let roots = [
-        ("Schreibtisch", home.join("Schreibtisch")),
-        ("Dokumente", home.join("Dokumente")),
+        ("Desktop", pick_dir("Desktop", "Schreibtisch")),
+        ("Documents", pick_dir("Documents", "Dokumente")),
         ("Downloads", home.join("Downloads")),
     ];
     let mut hits = Vec::new();
@@ -3123,7 +3125,7 @@ pub fn collect_due_calendar_alerts(
             if !already_sent.contains(&key) {
                 alerts.push(CalendarAlert {
                     key,
-                    title: format!("Termin in {mins_until} Min"),
+                    title: format!("Event in {mins_until} min"),
                     body: format!("{start_s} · {}", ev.title),
                 });
             }
@@ -3132,7 +3134,7 @@ pub fn collect_due_calendar_alerts(
             if !already_sent.contains(&key) {
                 alerts.push(CalendarAlert {
                     key,
-                    title: "Termin startet jetzt".to_string(),
+                    title: "Event starting now".to_string(),
                     body: format!("{start_s} · {}", ev.title),
                 });
             }
@@ -3370,7 +3372,7 @@ mod tests {
                 date: today,
                 start_hhmm: None,
                 end_hhmm: None,
-                title: "Ganztägig".into(),
+                title: "All Day".into(),
                 all_day: true,
                 url: None,
             },
@@ -3394,7 +3396,7 @@ mod tests {
                 date: today,
                 start_hhmm: Some("14:00".into()),
                 end_hhmm: Some("15:00".into()),
-                title: "Später".into(),
+                title: "Later".into(),
                 all_day: false,
                 url: None,
             },
@@ -3405,7 +3407,7 @@ mod tests {
         let (alerts, soon) = collect_due_calendar_alerts(&events, today, 12 * 60, &sent);
         assert!(soon);
         assert_eq!(alerts.len(), 1);
-        assert_eq!(alerts[0].title, "Termin in 10 Min");
+        assert_eq!(alerts[0].title, "Event in 10 min");
         assert_eq!(alerts[0].body, "12:10 · Daily Sync");
 
         let (later_alerts, later_soon) =

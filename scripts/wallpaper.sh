@@ -104,7 +104,7 @@ case "$cmd" in
                 | sort
         )
         if [ "${#candidates[@]}" -eq 0 ]; then
-            echo "Keine Wallpaper in $WALLPAPER_DIR gefunden." >&2
+            echo "No wallpapers found in $WALLPAPER_DIR." >&2
             exit 1
         fi
         filtered=()

@@ -35,13 +35,13 @@ case "${1:-status}" in
         ;;
     menu)
         cur="$(get_profile)"
-        m_perf="   ⚡ Leistung (Performance)"
-        m_bal="   ◐ Ausgeglichen (Balanced)"
-        m_eco="   ○ Energiesparen (Eco)"
+        m_perf="   ⚡ Performance"
+        m_bal="   ◐ Balanced"
+        m_eco="   ○ Eco (Power Saver)"
         case "$cur" in
-            performance) m_perf="●  ⚡ Leistung (Performance)" ;;
-            balanced)    m_bal="●  ◐ Ausgeglichen (Balanced)" ;;
-            power-saver) m_eco="●  ○ Energiesparen (Eco)" ;;
+            performance) m_perf="●  ⚡ Performance" ;;
+            balanced)    m_bal="●  ◐ Balanced" ;;
+            power-saver) m_eco="●  ○ Eco (Power Saver)" ;;
         esac
         choice=$(printf '%s\n' "$m_perf" "$m_bal" "$m_eco" \
             | fuzzel --dmenu --hide-prompt --minimal-lines --lines 3 --width 30 \

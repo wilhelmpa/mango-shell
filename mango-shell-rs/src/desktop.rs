@@ -242,7 +242,7 @@ impl DesktopState {
             DesktopEntry {
                 file_name: "__home__".to_string(),
                 path: home_dir(),
-                label: "Persönlicher Ordner".to_string(),
+                label: "Home".to_string(),
                 icon_name: "user-home".to_string(),
                 is_dir: true,
                 is_desktop: false,
@@ -254,7 +254,7 @@ impl DesktopState {
             DesktopEntry {
                 file_name: "__trash__".to_string(),
                 path: PathBuf::from("trash:///"),
-                label: "Papierkorb".to_string(),
+                label: "Trash".to_string(),
                 icon_name: if trash_is_non_empty() {
                     "user-trash-full".to_string()
                 } else {
@@ -529,10 +529,10 @@ impl DesktopState {
 
     pub fn create_new_folder(&self) {
         let base = desktop_dir();
-        let mut cand = base.join("Neuer Ordner");
+        let mut cand = base.join("New Folder");
         let mut n = 2;
         while cand.exists() {
-            cand = base.join(format!("Neuer Ordner {n}"));
+            cand = base.join(format!("New Folder {n}"));
             n += 1;
         }
         let _ = fs::create_dir_all(cand);
@@ -918,7 +918,6 @@ fn parse_desktop_label_icon(path: &Path) -> Option<(String, String)> {
         if let Some((k, v)) = t.split_once('=') {
             match k.trim() {
                 "Name" if name.is_empty() => name = v.trim().to_string(),
-                "Name[de]" => name = v.trim().to_string(),
                 "Icon" => icon = v.trim().to_string(),
                 _ => {}
             }
@@ -1114,7 +1113,7 @@ fn unique_copy_target(dest_dir: &Path, src: &Path) -> PathBuf {
     let fname = src
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| "Kopie".to_string());
+        .unwrap_or_else(|| "Copy".to_string());
     let cand = dest_dir.join(&fname);
     if !cand.exists() {
         return cand;
@@ -1130,12 +1129,12 @@ fn unique_copy_target(dest_dir: &Path, src: &Path) -> PathBuf {
     } else {
         (fname.as_str(), String::new())
     };
-    let first = dest_dir.join(format!("{stem} (Kopie){ext}"));
+    let first = dest_dir.join(format!("{stem} (Copy){ext}"));
     if !first.exists() {
         return first;
     }
     for n in 2..=999 {
-        let c = dest_dir.join(format!("{stem} (Kopie {n}){ext}"));
+        let c = dest_dir.join(format!("{stem} (Copy {n}){ext}"));
         if !c.exists() {
             return c;
         }

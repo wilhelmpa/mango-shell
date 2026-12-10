@@ -1043,7 +1043,7 @@ impl MenuState {
 
         let mut canvas = Canvas::new(w as u32, total_h, scale)?;
         self.draw_card_frame(&mut canvas, w, total_h as f32, theme);
-        self.draw_search_box(&mut canvas, text, pad_x, pad_y, w - 2.0 * pad_x, "Apps, Rechnen (=), Dateien…", theme);
+        self.draw_search_box(&mut canvas, text, pad_x, pad_y, w - 2.0 * pad_x, "Apps, Calculate (=), Files…", theme);
 
         let icon_target_px = (20 * scale.max(1)) as u32;
         let item_w = w - 2.0 * pad_x - if self.max_scroll > 0.0 { 8.0 } else { 0.0 };
@@ -1080,7 +1080,7 @@ impl MenuState {
                     theme.fg_main,
                     Some(item_w - 118.0),
                 );
-                view.draw_text_right(text, "Kopieren", pad_x + item_w - 10.0, cur_y + ch * 0.5, 11.0, theme.fg_muted);
+                view.draw_text_right(text, "Copy", pad_x + item_w - 10.0, cur_y + ch * 0.5, 11.0, theme.fg_muted);
                 self.hits.push(MenuHit {
                     x: pad_x,
                     y: vy0,
@@ -1154,7 +1154,7 @@ impl MenuState {
         if !self.file_hits.is_empty() {
             if cur_y + 26.0 > 0.0 && cur_y < view_h {
                 view.fill_rect(pad_x + 4.0, cur_y + 4.0, item_w - 8.0, 1.0, theme.sep);
-                view.draw_text_left(text, "Dateien", pad_x + 8.0, cur_y + 16.0, 11.0, theme.fg_muted, None);
+                view.draw_text_left(text, "Files", pad_x + 8.0, cur_y + 16.0, 11.0, theme.fg_muted, None);
             }
             cur_y += 26.0;
             for fh in &self.file_hits {
@@ -1201,7 +1201,7 @@ impl MenuState {
         }
 
         if total_rows == 0 && calc_res.is_none() {
-            view.draw_text_left(text, "Keine Treffer", pad_x + 10.0, 18.0, 12.0, theme.fg_muted, None);
+            view.draw_text_left(text, "No results", pad_x + 10.0, 18.0, 12.0, theme.fg_muted, None);
         }
         canvas.blit_canvas(0.0, view_top, &view);
         self.draw_scrollbar(&mut canvas, w, view_top, view_h, content_h, theme);
@@ -1381,7 +1381,7 @@ impl MenuState {
                 let mut y = body_y;
                 canvas.draw_text_left(
                     text,
-                    &format!("Workspace benennen ({mon})"),
+                    &format!("Rename Workspace ({mon})"),
                     pad_x + 2.0,
                     y + 9.0,
                     12.0,
@@ -1448,7 +1448,7 @@ impl MenuState {
                     canvas.fill_rounded_rect(inp_tx, caret_y, 1.5, 15.0, 0.75, theme.fg_main);
                     canvas.draw_text_left(
                         text,
-                        "Name eintippen + Enter...",
+                        "Type name + Enter...",
                         inp_tx + 5.0,
                         y + inp_h * 0.5,
                         12.0,
@@ -1476,8 +1476,8 @@ impl MenuState {
                 let bw = ((inner_w - bgap) * 0.5).floor();
                 let bh = 28.0f32;
                 for (bi, (lbl, act)) in [
-                    ("Speichern", MenuHitAction::SaveWsName),
-                    ("Leeren", MenuHitAction::ClearWsName),
+                    ("Save", MenuHitAction::SaveWsName),
+                    ("Clear", MenuHitAction::ClearWsName),
                 ]
                 .into_iter()
                 .enumerate()
@@ -1513,7 +1513,7 @@ impl MenuState {
                 }
                 y += bh + 6.0;
 
-                // Show workspace numbers toggle (Ja / Nein)
+                // Show workspace numbers toggle (Yes / No)
                 let row_h = 30.0f32;
                 let num_hidx = self.hits.len();
                 let num_hov = self.hover_hit == Some(num_hidx);
@@ -1528,7 +1528,7 @@ impl MenuState {
                 );
                 canvas.draw_text_left(
                     text,
-                    "Nummer anzeigen",
+                    "Show numbers",
                     pad_x + 10.0,
                     y + row_h * 0.5,
                     12.0,
@@ -1549,7 +1549,7 @@ impl MenuState {
                 );
                 canvas.draw_text_center(
                     text,
-                    if show_nums { "Ja" } else { "Nein" },
+                    if show_nums { "Yes" } else { "No" },
                     npx + pill_w * 0.5,
                     npy + pill_h * 0.5,
                     10.5,
@@ -1566,7 +1566,7 @@ impl MenuState {
                 });
                 y += row_h + 4.0;
 
-                // Show layout switcher toggle (Ja / Nein)
+                // Show layout switcher toggle (Yes / No)
                 let lay_hidx = self.hits.len();
                 let lay_hov = self.hover_hit == Some(lay_hidx);
                 let show_lay = self.shell_config.workspace_show_layout;
@@ -1580,7 +1580,7 @@ impl MenuState {
                 );
                 canvas.draw_text_left(
                     text,
-                    "Layout-Symbol anzeigen",
+                    "Show layout icon",
                     pad_x + 10.0,
                     y + row_h * 0.5,
                     12.0,
@@ -1599,7 +1599,7 @@ impl MenuState {
                 );
                 canvas.draw_text_center(
                     text,
-                    if show_lay { "Ja" } else { "Nein" },
+                    if show_lay { "Yes" } else { "No" },
                     lpx + pill_w * 0.5,
                     lpy + pill_h * 0.5,
                     10.5,
@@ -1621,7 +1621,7 @@ impl MenuState {
                 y += 8.0;
                 canvas.draw_text_left(
                     text,
-                    "Session & Layout (Reboot-fest)",
+                    "Session & Layout (Reboot-persistent)",
                     pad_x + 2.0,
                     y + 9.0,
                     12.0,
@@ -1633,7 +1633,7 @@ impl MenuState {
                 let summary = self
                     .saved_session_summary
                     .as_deref()
-                    .unwrap_or("Noch kein Setup gespeichert");
+                    .unwrap_or("No saved setup yet");
                 canvas.draw_text_left(
                     text,
                     summary,
@@ -1659,8 +1659,8 @@ impl MenuState {
 
                 // Action rows
                 for (ico, lbl, act) in [
-                    (UiIcon::Refresh, "Aktuelles Setup speichern", MenuHitAction::SaveSession),
-                    (UiIcon::Desktop, "Setup wiederherstellen", MenuHitAction::RestoreSession),
+                    (UiIcon::Refresh, "Save current setup", MenuHitAction::SaveSession),
+                    (UiIcon::Desktop, "Restore setup", MenuHitAction::RestoreSession),
                 ] {
                     let hidx = self.hits.len();
                     let hov = self.hover_hit == Some(hidx);
@@ -1708,7 +1708,7 @@ impl MenuState {
                 );
                 canvas.draw_text_left(
                     text,
-                    "Beim Booten wiederherstellen",
+                    "Restore on boot",
                     pad_x + 10.0,
                     y + row_h * 0.5,
                     12.0,
@@ -1729,7 +1729,7 @@ impl MenuState {
                 );
                 canvas.draw_text_center(
                     text,
-                    if on { "An" } else { "Aus" },
+                    if on { "On" } else { "Off" },
                     px + pill_w * 0.5,
                     py + pill_h * 0.5,
                     10.5,
@@ -1804,10 +1804,10 @@ impl MenuState {
 
     fn render_power(&mut self, w: f32, scale: i32, theme: &Theme, text: &mut TextEngine) -> Option<Canvas> {
         let rows = vec![
-            (UiIcon::Power, "Herunterfahren".into(), false, MenuHitAction::PowerAction(PowerOp::Poweroff)),
-            (UiIcon::Refresh, "Neustarten".into(), false, MenuHitAction::PowerAction(PowerOp::Reboot)),
-            (UiIcon::Moon, "Standby".into(), false, MenuHitAction::PowerAction(PowerOp::Suspend)),
-            (UiIcon::LogOut, "Abmelden (Mango)".into(), false, MenuHitAction::PowerAction(PowerOp::QuitMango)),
+            (UiIcon::Power, "Shut Down".into(), false, MenuHitAction::PowerAction(PowerOp::Poweroff)),
+            (UiIcon::Refresh, "Restart".into(), false, MenuHitAction::PowerAction(PowerOp::Reboot)),
+            (UiIcon::Moon, "Suspend".into(), false, MenuHitAction::PowerAction(PowerOp::Suspend)),
+            (UiIcon::LogOut, "Log Out (Mango)".into(), false, MenuHitAction::PowerAction(PowerOp::QuitMango)),
         ];
         self.render_simple_rows(w, scale, theme, text, "", rows)
     }
@@ -1818,40 +1818,40 @@ impl MenuState {
             if let Some(ref did) = item.desktop_id {
                 let pin_lbl = if self.target_connector.is_empty() {
                     if item.is_pinned {
-                        "Von Leiste lösen".to_string()
+                        "Unpin from bar".to_string()
                     } else {
-                        "An Leiste anpinnen".to_string()
+                        "Pin to bar".to_string()
                     }
                 } else if item.is_pinned {
-                    format!("Von {} lösen", self.target_connector)
+                    format!("Unpin from {}", self.target_connector)
                 } else {
-                    format!("Auf {} anpinnen", self.target_connector)
+                    format!("Pin to {}", self.target_connector)
                 };
                 rows.push((UiIcon::Pin, pin_lbl, item.is_pinned, MenuHitAction::TogglePinApp(did.clone())));
-                rows.push((UiIcon::Apps, "Neues Fenster".into(), false, MenuHitAction::LaunchDesktopId(did.clone())));
+                rows.push((UiIcon::Apps, "New Window".into(), false, MenuHitAction::LaunchDesktopId(did.clone())));
             }
             if let Some(cid) = item.client_id {
                 match item.state {
                     crate::bar::DockState::Minimized => {
-                        rows.push((UiIcon::Refresh, "Wiederherstellen".into(), false, MenuHitAction::RestoreMinimized(cid)));
+                        rows.push((UiIcon::Refresh, "Restore".into(), false, MenuHitAction::RestoreMinimized(cid)));
                     }
                     crate::bar::DockState::Running => {
-                        rows.push((UiIcon::Minimized, "In den Vordergrund".into(), false, MenuHitAction::FocusClient(cid, item.tag)));
-                        rows.push((UiIcon::Minimized, "Minimieren".into(), false, MenuHitAction::MinimizeClient(cid)));
+                        rows.push((UiIcon::Minimized, "Focus Window".into(), false, MenuHitAction::FocusClient(cid, item.tag)));
+                        rows.push((UiIcon::Minimized, "Minimize".into(), false, MenuHitAction::MinimizeClient(cid)));
                     }
                     crate::bar::DockState::Focused => {
-                        rows.push((UiIcon::Minimized, "Minimieren".into(), false, MenuHitAction::MinimizeClient(cid)));
+                        rows.push((UiIcon::Minimized, "Minimize".into(), false, MenuHitAction::MinimizeClient(cid)));
                     }
                     crate::bar::DockState::Pinned => {}
                 }
-                rows.push((UiIcon::Close, "Schließen".into(), false, MenuHitAction::CloseClient(cid)));
+                rows.push((UiIcon::Close, "Close".into(), false, MenuHitAction::CloseClient(cid)));
             }
         }
         let iso = self.shell_config.dock_workspace_isolated;
         let iso_lbl = if iso {
-            "Filter: Aktueller Workspace".into()
+            "Filter: Current Workspace".into()
         } else {
-            "Filter: Gesamter Monitor".into()
+            "Filter: All Monitors".into()
         };
         rows.push((UiIcon::Filter, iso_lbl, iso, MenuHitAction::ToggleDockWorkspaceIsolation));
         self.render_simple_rows(w, scale, theme, text, "", rows)
@@ -1862,29 +1862,29 @@ impl MenuState {
         let can_paste = crate::desktop::has_clipboard_files();
         if let Some(ref p) = self.desktop_target_path {
             if p == Path::new("trash:///") {
-                rows.push((UiIcon::File, "Papierkorb öffnen".into(), false, MenuHitAction::DesktopOpen));
-                rows.push((UiIcon::Trash, "Papierkorb leeren".into(), false, MenuHitAction::DesktopEmptyTrash));
+                rows.push((UiIcon::File, "Open Trash".into(), false, MenuHitAction::DesktopOpen));
+                rows.push((UiIcon::Trash, "Empty Trash".into(), false, MenuHitAction::DesktopEmptyTrash));
             } else if p == &crate::system::home_dir() {
-                rows.push((UiIcon::Folder, "Öffnen".into(), false, MenuHitAction::DesktopOpen));
+                rows.push((UiIcon::Folder, "Open".into(), false, MenuHitAction::DesktopOpen));
                 if can_paste {
-                    rows.push((UiIcon::File, "Einfügen".into(), false, MenuHitAction::DesktopPaste));
+                    rows.push((UiIcon::File, "Paste".into(), false, MenuHitAction::DesktopPaste));
                 }
             } else {
-                rows.push((UiIcon::File, "Öffnen".into(), false, MenuHitAction::DesktopOpen));
-                rows.push((UiIcon::File, "Kopieren".into(), false, MenuHitAction::DesktopCopy));
-                rows.push((UiIcon::Filter, "Ausschneiden".into(), false, MenuHitAction::DesktopCut));
+                rows.push((UiIcon::File, "Open".into(), false, MenuHitAction::DesktopOpen));
+                rows.push((UiIcon::File, "Copy".into(), false, MenuHitAction::DesktopCopy));
+                rows.push((UiIcon::Filter, "Cut".into(), false, MenuHitAction::DesktopCut));
                 if p.is_dir() && can_paste {
-                    rows.push((UiIcon::Folder, "Einfügen".into(), false, MenuHitAction::DesktopPaste));
+                    rows.push((UiIcon::Folder, "Paste".into(), false, MenuHitAction::DesktopPaste));
                 }
-                rows.push((UiIcon::Trash, "In Papierkorb".into(), false, MenuHitAction::DesktopTrash));
+                rows.push((UiIcon::Trash, "Move to Trash".into(), false, MenuHitAction::DesktopTrash));
             }
         } else if can_paste {
-            rows.push((UiIcon::File, "Einfügen".into(), false, MenuHitAction::DesktopPaste));
+            rows.push((UiIcon::File, "Paste".into(), false, MenuHitAction::DesktopPaste));
         }
-        rows.push((UiIcon::Folder, "Neuer Ordner".into(), false, MenuHitAction::DesktopNewFolder));
-        rows.push((UiIcon::Terminal, "Terminal öffnen".into(), false, MenuHitAction::DesktopOpenTerminal));
-        rows.push((UiIcon::Filter, "Nach Name sortieren".into(), false, MenuHitAction::DesktopSortName));
-        rows.push((UiIcon::Refresh, "Aktualisieren".into(), false, MenuHitAction::DesktopRefresh));
+        rows.push((UiIcon::Folder, "New Folder".into(), false, MenuHitAction::DesktopNewFolder));
+        rows.push((UiIcon::Terminal, "Open Terminal".into(), false, MenuHitAction::DesktopOpenTerminal));
+        rows.push((UiIcon::Filter, "Sort by Name".into(), false, MenuHitAction::DesktopSortName));
+        rows.push((UiIcon::Refresh, "Refresh".into(), false, MenuHitAction::DesktopRefresh));
         self.render_simple_rows(w, scale, theme, text, "", rows)
     }
 
@@ -1898,7 +1898,7 @@ impl MenuState {
         let mut canvas = Canvas::new(w as u32, total_h, scale)?;
         self.draw_card_frame(&mut canvas, w, total_h as f32, theme);
 
-        canvas.draw_text_left(text, "Anzeige & Nachtlicht", pad_x + 4.0, pad_y + 10.0, 11.0, theme.fg_muted, None);
+        canvas.draw_text_left(text, "Display & Night Light", pad_x + 4.0, pad_y + 10.0, 11.0, theme.fg_muted, None);
 
         // Toggle row
         let enabled = self.shell_config.night_light_enabled;
@@ -1926,10 +1926,10 @@ impl MenuState {
             14.0,
             if enabled { theme.active_bg } else { theme.fg_icon },
         );
-        canvas.draw_text_left(text, "Nachtlicht", pad_x + 36.0, tog_y + tog_h * 0.5, 13.0, theme.fg_main, None);
+        canvas.draw_text_left(text, "Night Light", pad_x + 36.0, tog_y + tog_h * 0.5, 13.0, theme.fg_main, None);
         canvas.draw_text_right(
             text,
-            if enabled { "Ein" } else { "Aus" },
+            if enabled { "On" } else { "Off" },
             pad_x + item_w - 10.0,
             tog_y + tog_h * 0.5,
             12.0,
@@ -1947,7 +1947,7 @@ impl MenuState {
         // Color temperature label + slider
         let temp_y = tog_y + tog_h + 12.0;
         let temp_k = self.shell_config.night_light_temp.clamp(3000, 6500);
-        canvas.draw_text_left(text, "Farbtemperatur", pad_x + 4.0, temp_y + 8.0, 11.5, theme.fg_soft, None);
+        canvas.draw_text_left(text, "Color Temperature", pad_x + 4.0, temp_y + 8.0, 11.5, theme.fg_soft, None);
         canvas.draw_text_right(text, &format!("{temp_k} K"), w - pad_x - 4.0, temp_y + 8.0, 11.5, theme.fg_main);
 
         let sl_x = pad_x + 6.0;
@@ -1972,7 +1972,7 @@ impl MenuState {
         let chip_gap = 6.0f32;
         let chip_w = ((item_w - 2.0 * chip_gap) / 3.0).floor();
         let chip_h = 28.0f32;
-        for (i, (k_val, lbl)) in [(3500u32, "3500K Warm"), (4500, "4500K Abend"), (5500, "5500K Mild")]
+        for (i, (k_val, lbl)) in [(3500u32, "3500K Warm"), (4500, "4500K Dusk"), (5500, "5500K Mild")]
             .iter()
             .enumerate()
         {
@@ -2057,18 +2057,18 @@ impl MenuState {
         self.draw_card_frame(&mut canvas, w, total_h as f32, theme);
 
         let month_name = match self.cal_month {
-            1 => "Januar",
-            2 => "Februar",
-            3 => "März",
+            1 => "January",
+            2 => "February",
+            3 => "March",
             4 => "April",
-            5 => "Mai",
-            6 => "Juni",
-            7 => "Juli",
+            5 => "May",
+            6 => "June",
+            7 => "July",
             8 => "August",
             9 => "September",
-            10 => "Oktober",
+            10 => "October",
             11 => "November",
-            _ => "Dezember",
+            _ => "December",
         };
         let hdr_lbl = format!("{month_name} {}", self.cal_year);
 
@@ -2116,7 +2116,7 @@ impl MenuState {
         let grid_w = w - 2.0 * pad_x;
         let col_w = grid_w / 7.0;
         let wy = pad_y + nav_h + 6.0;
-        for (i, wd) in ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"].iter().enumerate() {
+        for (i, wd) in ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"].iter().enumerate() {
             canvas.draw_text_center(
                 text,
                 wd,
@@ -2189,12 +2189,12 @@ impl MenuState {
         canvas.fill_rect(pad_x, cur_y, grid_w, 1.0, theme.sep);
         cur_y += 7.0;
         let date_hdr = if self.cal_selected_date == today {
-            format!("Termine · Heute ({:02}.{:02}.)", today.day(), today.month())
+            format!("Events · Today ({:02}/{:02})", today.month(), today.day())
         } else {
             format!(
-                "Termine · {:02}.{:02}.{}",
-                self.cal_selected_date.day(),
+                "Events · {:02}/{:02}/{}",
                 self.cal_selected_date.month(),
+                self.cal_selected_date.day(),
                 self.cal_selected_date.year()
             )
         };
@@ -2220,7 +2220,7 @@ impl MenuState {
                 };
                 canvas.fill_rounded_rect(bx, cur_y + 1.0, bw, 22.0, 6.0, bg);
                 if is_confirm {
-                    canvas.draw_text_center(text, "Entfernen?", bx + bw * 0.5, cur_y + 12.0, 11.0, theme.alert_fg, None);
+                    canvas.draw_text_center(text, "Remove?", bx + bw * 0.5, cur_y + 12.0, 11.0, theme.alert_fg, None);
                 } else if let Some(ico) = ic_opt {
                     draw_icon(&mut canvas, ico, bx + bw * 0.5, cur_y + 12.0, 11.5, theme.fg_soft);
                 } else {
@@ -2252,7 +2252,7 @@ impl MenuState {
             );
             canvas.draw_text_left(
                 text,
-                "Google Kalender (.ics)",
+                "Google Calendar (.ics)",
                 pad_x + 10.0,
                 cur_y + 17.0,
                 12.0,
@@ -2261,7 +2261,7 @@ impl MenuState {
             );
             canvas.draw_text_right(
                 text,
-                "Aus Zwischenablage",
+                "From clipboard",
                 w - pad_x - 10.0,
                 cur_y + 17.0,
                 11.5,
@@ -2290,9 +2290,9 @@ impl MenuState {
             }
         } else if shown_events == 0 {
             let empty_txt = if self.cal_loading {
-                "Lade Google Kalender…"
+                "Loading Google Calendar…"
             } else {
-                "Keine Termine an diesem Tag"
+                "No events on this day"
             };
             canvas.draw_text_center(text, empty_txt, w * 0.5, cur_y + 14.0, 12.0, theme.fg_muted, None);
             cur_y += 28.0;
@@ -2310,7 +2310,7 @@ impl MenuState {
                     if hov { theme.hover_btn } else { theme.popover },
                 );
                 let time_lbl = if ev.all_day {
-                    "Ganztägig".to_string()
+                    "All Day".to_string()
                 } else {
                     match (&ev.start_hhmm, &ev.end_hhmm) {
                         (Some(s), Some(e)) if e != s => format!("{s}–{e}"),
@@ -2430,7 +2430,7 @@ impl MenuState {
         // --- Notifications header + DND toggle + Clear ---
         canvas.fill_rect(pad_x, cur_y, grid_w, 1.0, theme.sep);
         let nh_y = cur_y + 6.0;
-        canvas.draw_text_left(text, "Benachrichtigungen", pad_x + 2.0, nh_y + 12.0, 12.0, theme.fg_muted, None);
+        canvas.draw_text_left(text, "Notifications", pad_x + 2.0, nh_y + 12.0, 12.0, theme.fg_muted, None);
 
         let clr_w = 56.0f32;
         let clr_x = w - pad_x - clr_w;
@@ -2443,7 +2443,7 @@ impl MenuState {
             6.0,
             if self.hover_hit == Some(clr_idx) { theme.elevated } else { theme.popover },
         );
-        canvas.draw_text_center(text, "Leeren", clr_x + clr_w * 0.5, nh_y + 12.0, 11.5, theme.fg_soft, None);
+        canvas.draw_text_center(text, "Clear", clr_x + clr_w * 0.5, nh_y + 12.0, 11.5, theme.fg_soft, None);
         self.hits.push(MenuHit {
             x: clr_x,
             y: nh_y + 1.0,
@@ -2473,7 +2473,7 @@ impl MenuState {
             11.5,
             dnd_fg,
         );
-        canvas.draw_text_left(text, "Ruhe", dnd_x + 23.0, nh_y + 12.0, 11.5, dnd_fg, None);
+        canvas.draw_text_left(text, "DND", dnd_x + 23.0, nh_y + 12.0, 11.5, dnd_fg, None);
         self.hits.push(MenuHit {
             x: dnd_x,
             y: nh_y + 1.0,
@@ -2490,9 +2490,9 @@ impl MenuState {
             view.draw_text_center(
                 text,
                 if self.dnd_enabled {
-                    "Bitte nicht stören aktiv"
+                    "Do Not Disturb active"
                 } else {
-                    "Keine Benachrichtigungen"
+                    "No notifications"
                 },
                 w * 0.5,
                 notif_view_h * 0.5,
@@ -2554,11 +2554,11 @@ impl MenuState {
     fn render_powerprofile(&mut self, w: f32, scale: i32, theme: &Theme, text: &mut TextEngine) -> Option<Canvas> {
         let cur = self.power_profile.as_str();
         let rows = vec![
-            (UiIcon::Perf, "Leistung (Performance)".into(), cur == "performance", MenuHitAction::SetPowerProfile("performance".into())),
-            (UiIcon::Balanced, "Ausgeglichen (Balanced)".into(), cur == "balanced", MenuHitAction::SetPowerProfile("balanced".into())),
-            (UiIcon::Eco, "Energiesparen (Eco)".into(), cur == "power-saver", MenuHitAction::SetPowerProfile("power-saver".into())),
+            (UiIcon::Perf, "Performance".into(), cur == "performance", MenuHitAction::SetPowerProfile("performance".into())),
+            (UiIcon::Balanced, "Balanced".into(), cur == "balanced", MenuHitAction::SetPowerProfile("balanced".into())),
+            (UiIcon::Eco, "Power Saver (Eco)".into(), cur == "power-saver", MenuHitAction::SetPowerProfile("power-saver".into())),
         ];
-        self.render_simple_rows(w, scale, theme, text, "Energieprofil", rows)
+        self.render_simple_rows(w, scale, theme, text, "Power Profile", rows)
     }
 
     fn find_icon_name_for_appid(&self, appid: &str) -> String {
@@ -2586,7 +2586,7 @@ impl MenuState {
         let hdr_h = 24.0f32;
         let row_h = 32.0f32;
         let row_gap = 2.0f32;
-        let hdr = format!("Minimierte Fenster  ·  {}", self.minimized.len());
+        let hdr = format!("Minimized Windows  ·  {}", self.minimized.len());
 
         if self.minimized.is_empty() {
             let total_h = (pad_y + hdr_h + 24.0 + row_h + pad_y).ceil() as u32;
@@ -2595,14 +2595,14 @@ impl MenuState {
             let mut canvas = Canvas::new(w as u32, total_h, scale)?;
             self.draw_card_frame(&mut canvas, w, total_h as f32, theme);
             canvas.draw_text_left(text, &hdr, pad_x + 8.0, pad_y + 10.0, 11.0, theme.fg_muted, None);
-            canvas.draw_text_left(text, "Keine minimierten Fenster", pad_x + 8.0, pad_y + hdr_h + 8.0, 11.0, theme.fg_dim, None);
+            canvas.draw_text_left(text, "No minimized windows", pad_x + 8.0, pad_y + hdr_h + 8.0, 11.0, theme.fg_dim, None);
 
             let y = pad_y + hdr_h + 22.0;
             let item_w = w - 2.0 * pad_x;
             let highlighted = self.hover_hit == Some(0) || self.selected_idx == 0;
             let col = if highlighted { theme.fg_main } else { theme.fg_soft };
             draw_icon(&mut canvas, UiIcon::Minimized, pad_x + 17.0, y + row_h * 0.5, 14.0, if highlighted { theme.fg_main } else { theme.fg_icon });
-            canvas.draw_text_left(text, "Aktives Fenster minimieren  (Super + H)", pad_x + 36.0, y + row_h * 0.5, 13.0, col, Some(item_w - 42.0));
+            canvas.draw_text_left(text, "Minimize active window  (Super + H)", pad_x + 36.0, y + row_h * 0.5, 13.0, col, Some(item_w - 42.0));
             self.hits.push(MenuHit {
                 x: pad_x,
                 y,
@@ -2647,7 +2647,7 @@ impl MenuState {
             let badge = format!("{} · {}", c.monitor, tag);
             let bw = text.measure_width(&badge, 11.0) + 12.0;
             let title = if c.title.is_empty() {
-                if c.appid.is_empty() { format!("Fenster {}", c.id) } else { c.appid.clone() }
+                if c.appid.is_empty() { format!("Window {}", c.id) } else { c.appid.clone() }
             } else {
                 c.title.clone()
             };
@@ -2698,7 +2698,7 @@ impl MenuState {
             let highlighted = self.selected_idx == all_i || self.hover_hit == Some(hit_idx);
             let fg = if highlighted { theme.fg_main } else { theme.fg_soft };
             draw_icon(&mut canvas, UiIcon::Refresh, pad_x + 16.0, all_y + row_h * 0.5, 13.5, if highlighted { theme.fg_main } else { theme.fg_icon });
-            canvas.draw_text_left(text, "Alle wiederherstellen", pad_x + 34.0, all_y + row_h * 0.5, 13.0, fg, None);
+            canvas.draw_text_left(text, "Restore all", pad_x + 34.0, all_y + row_h * 0.5, 13.0, fg, None);
             self.hits.push(MenuHit {
                 x: pad_x,
                 y: all_y,
@@ -2795,7 +2795,7 @@ impl MenuState {
         canvas.fill_rect(pad_x + 4.0, sep_y, w - 2.0 * pad_x - 8.0, 1.0, theme.sep);
 
         let hdr_y = sep_y + 8.0;
-        canvas.draw_text_left(text, "Ausgabegeräte", pad_x + 8.0, hdr_y + 10.0, 11.0, theme.fg_muted, None);
+        canvas.draw_text_left(text, "Output Devices", pad_x + 8.0, hdr_y + 10.0, 11.0, theme.fg_muted, None);
 
         let view_top = hdr_y + hdr_h;
         self.scroll_view_top = view_top;
@@ -2804,7 +2804,7 @@ impl MenuState {
 
         let mut view = Canvas::new(w as u32, view_h.ceil() as u32, scale)?;
         if self.audio_sinks.is_empty() {
-            view.draw_text_left(text, "Keine Ausgabegeräte gefunden", pad_x + 8.0, 16.0, 12.0, theme.fg_muted, None);
+            view.draw_text_left(text, "No output devices found", pad_x + 8.0, 16.0, 12.0, theme.fg_muted, None);
         } else {
             for (i, sink) in self.audio_sinks.iter().enumerate() {
                 let ry = (i as f32) * step - self.scroll_y;
@@ -2838,7 +2838,7 @@ impl MenuState {
             let mut sy = view_top + view_h + 7.0;
             canvas.fill_rect(pad_x + 4.0, sy, w - 2.0 * pad_x - 8.0, 1.0, theme.sep);
             sy += 8.0;
-            canvas.draw_text_left(text, "Anwendungen", pad_x + 8.0, sy + 10.0, 11.0, theme.fg_muted, None);
+            canvas.draw_text_left(text, "Applications", pad_x + 8.0, sy + 10.0, 11.0, theme.fg_muted, None);
             sy += hdr_h;
 
             for st in self.audio_streams.iter().take(5) {
@@ -2906,23 +2906,23 @@ impl MenuState {
 
         // Header
         draw_icon(&mut canvas, UiIcon::Fan, pad_x + 14.0, pad_y + 12.0, 14.0, theme.fg_main);
-        canvas.draw_text_left(text, "Lüfter", pad_x + 28.0, pad_y + 12.0, 12.5, theme.fg_main, None);
+        canvas.draw_text_left(text, "Fan", pad_x + 28.0, pad_y + 12.0, 12.5, theme.fg_main, None);
         let tw = text.measure_width(&self.fan_state.temp, 12.0) + 18.0;
         let tx = w - pad_x - 6.0 - tw;
         canvas.fill_rounded_rect(tx, pad_y + 1.0, tw, 22.0, 7.0, theme.popover);
         canvas.draw_text_center(text, &self.fan_state.temp, tx + tw * 0.5, pad_y + 12.0, 12.0, theme.fg_main, None);
 
         if !self.fan_state.present {
-            canvas.draw_text_left(text, "K12 EC-Sysfs nicht verfügbar", pad_x + 8.0, pad_y + 46.0, 12.0, theme.fg_muted, None);
+            canvas.draw_text_left(text, "K12 EC sysfs unavailable", pad_x + 8.0, pad_y + 46.0, 12.0, theme.fg_muted, None);
             return Some(canvas);
         }
 
         // Stats
         let mut y = pad_y + 34.0;
-        canvas.draw_text_left(text, "CPU-Lüfter", pad_x + 8.0, y + 10.0, 12.0, theme.fg_muted, None);
+        canvas.draw_text_left(text, "CPU Fan", pad_x + 8.0, y + 10.0, 12.0, theme.fg_muted, None);
         canvas.draw_text_right(text, &self.fan_state.rpm1, w - pad_x - 8.0, y + 10.0, 12.0, theme.fg_soft);
         y += 22.0;
-        canvas.draw_text_left(text, "Systemlüfter", pad_x + 8.0, y + 10.0, 12.0, theme.fg_muted, None);
+        canvas.draw_text_left(text, "System Fan", pad_x + 8.0, y + 10.0, 12.0, theme.fg_muted, None);
         canvas.draw_text_right(text, &self.fan_state.rpm2, w - pad_x - 8.0, y + 10.0, 12.0, theme.fg_soft);
 
         y += 28.0;
@@ -2933,7 +2933,7 @@ impl MenuState {
         let row_h = 31.0f32;
         for (i, (ico, label, mode_key)) in [
             (UiIcon::Balanced, "Auto (EC)", "auto"),
-            (UiIcon::FanFull, "Vollgas", "full"),
+            (UiIcon::FanFull, "Full", "full"),
         ]
         .iter()
         .enumerate()
@@ -2961,7 +2961,7 @@ impl MenuState {
         y += 5.0;
         canvas.fill_rect(pad_x + 4.0, y, w - 2.0 * pad_x - 8.0, 1.0, theme.sep);
         y += 8.0;
-        canvas.draw_text_left(text, "Feststufe", pad_x + 8.0, y + 8.0, 11.0, theme.fg_muted, None);
+        canvas.draw_text_left(text, "Fixed Level", pad_x + 8.0, y + 8.0, 11.0, theme.fg_muted, None);
         y += 22.0;
 
         let btn_gap = 6.0f32;
@@ -3177,7 +3177,7 @@ impl MenuState {
                 );
             }
             draw_icon(&mut canvas, UiIcon::Refresh, rbtn_x + 15.0, rbtn_y + rbtn_h * 0.5, 12.0, r_col);
-            canvas.draw_text_left(text, "Zufällig", rbtn_x + 27.0, rbtn_y + rbtn_h * 0.5, 11.5, r_col, None);
+            canvas.draw_text_left(text, "Random", rbtn_x + 27.0, rbtn_y + rbtn_h * 0.5, 11.5, r_col, None);
             self.hits.push(MenuHit {
                 x: rbtn_x,
                 y: rbtn_y,
@@ -3203,14 +3203,14 @@ impl MenuState {
                 }
                 WallpaperTab::Layout => {
                     let edge_lbl = match self.shell_config.bar_edge {
-                        BarEdge::Bottom => "Unten",
-                        BarEdge::Top => "Oben",
-                        BarEdge::Left => "Links",
-                        BarEdge::Right => "Rechts",
+                        BarEdge::Bottom => "Bottom",
+                        BarEdge::Top => "Top",
+                        BarEdge::Left => "Left",
+                        BarEdge::Right => "Right",
                     };
                     let style_lbl = match self.shell_config.bar_style {
-                        BarStyle::Full => "Voll",
-                        BarStyle::Floating => "Schwebend",
+                        BarStyle::Full => "Full",
+                        BarStyle::Floating => "Floating",
                         BarStyle::Dock => "Dock",
                     };
                     format!("{style_lbl} · {edge_lbl} · R{} px", self.shell_config.border_radius.min(24))
@@ -3251,7 +3251,7 @@ impl MenuState {
             );
         }
         draw_icon(&mut canvas, UiIcon::Refresh, sbtn_x + 15.0, sbtn_y + sbtn_h * 0.5, 12.0, s_col);
-        canvas.draw_text_left(text, "Standard", sbtn_x + 27.0, sbtn_y + sbtn_h * 0.5, 11.5, s_col, None);
+        canvas.draw_text_left(text, "Default", sbtn_x + 27.0, sbtn_y + sbtn_h * 0.5, 11.5, s_col, None);
         self.hits.push(MenuHit {
             x: sbtn_x,
             y: sbtn_y,
@@ -3272,9 +3272,9 @@ impl MenuState {
         let seg_w = ((inner_w - 2.0 * seg_pad - 2.0 * seg_gap) / 3.0).floor();
         let seg_h = tab_h - 2.0 * seg_pad;
         let tabs = [
-            (WallpaperTab::Wallpapers, format!("Wallpaper ({})", self.wallpapers.len())),
-            (WallpaperTab::Colors, "Farben & Glas".to_string()),
-            (WallpaperTab::Layout, "Layout & Schrift".to_string()),
+            (WallpaperTab::Wallpapers, format!("Wallpapers ({})", self.wallpapers.len())),
+            (WallpaperTab::Colors, "Colors & Glass".to_string()),
+            (WallpaperTab::Layout, "Layout & Font".to_string()),
         ];
         for (ti, (tab_val, lbl)) in tabs.iter().enumerate() {
             let bx = pad_x + seg_pad + (ti as f32) * (seg_w + seg_gap);
@@ -3314,7 +3314,7 @@ impl MenuState {
                     }
                     canvas.draw_text_left(
                         text,
-                        "SVG-Farbe",
+                        "SVG Tint",
                         pad_x + 10.0,
                         tint_y + tint_h * 0.5,
                         11.5,
@@ -3497,7 +3497,7 @@ impl MenuState {
                 }
 
                 if matched.is_empty() {
-                    view.draw_text_center(text, "Keine Wallpaper gefunden", w * 0.5, 40.0, 12.0, theme.fg_muted, None);
+                    view.draw_text_center(text, "No wallpapers found", w * 0.5, 40.0, 12.0, theme.fg_muted, None);
                 }
 
                 canvas.blit_canvas(0.0, view_top, &view);
@@ -3509,10 +3509,10 @@ impl MenuState {
                 let half_w = ((in_w - 16.0) * 0.5).floor();
                 let col2_x = in_x + half_w + 16.0;
 
-                // Card 1: FARBE (y = 86, h = 126)
+                // Card 1: COLOR (y = 86, h = 126)
                 let c1_y = body_y;
                 let c1_h = 126.0f32;
-                Self::draw_section_card(&mut canvas, text, pad_x, c1_y, inner_w, c1_h, "FARBE", theme, card_bd);
+                Self::draw_section_card(&mut canvas, text, pad_x, c1_y, inner_w, c1_h, "COLOR", theme, card_bd);
 
                 let tonal_on = self.shell_config.tonal_from_wallpaper;
                 let tw = 178.0f32;
@@ -3528,10 +3528,10 @@ impl MenuState {
                     6.0,
                     if tonal_on { theme.elevated } else if thov { theme.hover_btn } else { theme.popover },
                 );
-                canvas.draw_text_left(text, "Quelle:", tx + 8.0, ty + 11.0, 11.0, theme.fg_soft, None);
+                canvas.draw_text_left(text, "Source:", tx + 8.0, ty + 11.0, 11.0, theme.fg_soft, None);
                 canvas.draw_text_right(
                     text,
-                    if tonal_on { "Wallpaper" } else { "Eigene Farbe" },
+                    if tonal_on { "Wallpaper" } else { "Custom Color" },
                     tx + tw - 8.0,
                     ty + 11.0,
                     11.0,
@@ -3546,7 +3546,7 @@ impl MenuState {
                     action: MenuHitAction::ToggleTonalWallpaper,
                 });
 
-                // Presets (Schwarz, Grau, Weiß + 6 Farbtöne) + Hue Rainbow
+                // Presets (Black, Gray, White + 6 hues) + Hue Rainbow
                 let row_hue_y = c1_y + 38.0;
                 let row_hue_cy = row_hue_y + 12.0;
                 let presets: [(u16, u8, i8, Rgba); 9] = [
@@ -3625,7 +3625,7 @@ impl MenuState {
                     in_x,
                     c1_y + 74.0,
                     half_w,
-                    "Farbintensität",
+                    "Color Intensity",
                     &sat_lbl,
                     (sat_pct as f32) / 100.0,
                     !tonal_on,
@@ -3634,9 +3634,9 @@ impl MenuState {
 
                 let bt = self.shell_config.bar_tone.clamp(-100, 100);
                 let bt_lbl = if bt <= -100 {
-                    "Schwarz".to_string()
+                    "Black".to_string()
                 } else if bt >= 100 {
-                    "Weiß".to_string()
+                    "White".to_string()
                 } else if bt > 0 {
                     format!("+{bt}%")
                 } else {
@@ -3651,17 +3651,17 @@ impl MenuState {
                     col2_x,
                     c1_y + 74.0,
                     half_w,
-                    "Bar-Ton",
+                    "Bar Tone",
                     &bt_lbl,
                     bt_frac,
                     true,
                     theme,
                 ));
 
-                // Card 2: FLÄCHEN & TRANSPARENZ (y = 222, h = 154)
+                // Card 2: SURFACES & TRANSPARENCY (y = 222, h = 196)
                 let c2_y = c1_y + c1_h + 10.0;
                 let c2_h = 196.0f32;
-                Self::draw_section_card(&mut canvas, text, pad_x, c2_y, inner_w, c2_h, "FLÄCHEN & TRANSPARENZ", theme, card_bd);
+                Self::draw_section_card(&mut canvas, text, pad_x, c2_y, inner_w, c2_h, "SURFACES & TRANSPARENCY", theme, card_bd);
 
                 let op_pct = self.shell_config.bar_opacity.min(100);
                 self.opacity_slider = Some(Self::draw_design_slider(
@@ -3670,7 +3670,7 @@ impl MenuState {
                     in_x,
                     c2_y + 26.0,
                     half_w,
-                    "Hintergrund",
+                    "Background",
                     &format!("{op_pct}%"),
                     (op_pct as f32) / 100.0,
                     true,
@@ -3684,7 +3684,7 @@ impl MenuState {
                     col2_x,
                     c2_y + 26.0,
                     half_w,
-                    "Widget-Deckkraft",
+                    "Widget Opacity",
                     &format!("{wop_pct}%"),
                     (wop_pct as f32) / 100.0,
                     true,
@@ -3696,9 +3696,9 @@ impl MenuState {
                 let black_on = wt <= -100;
                 let white_on = wt >= 100;
                 let wt_lbl = if black_on {
-                    "Schwarz".to_string()
+                    "Black".to_string()
                 } else if white_on {
-                    "Weiß".to_string()
+                    "White".to_string()
                 } else if wt > 0 {
                     format!("+{wt}%")
                 } else {
@@ -3717,7 +3717,7 @@ impl MenuState {
                     in_x,
                     wt_row_y,
                     side_slider_w,
-                    "Widget-Ton",
+                    "Widget Tone",
                     &wt_lbl,
                     wt_frac,
                     true,
@@ -3735,7 +3735,7 @@ impl MenuState {
                     self.shell_config.window_opacity.min(100)
                 };
                 let win_op_lbl = if !win_blur_on_c2 {
-                    "Aus (100%)".to_string()
+                    "Off (100%)".to_string()
                 } else if sync_on {
                     format!("{win_op_val}% (Sync)")
                 } else {
@@ -3747,7 +3747,7 @@ impl MenuState {
                     in_x,
                     win_row_y,
                     side_slider_w,
-                    "Fenster-Deckkraft",
+                    "Window Opacity",
                     &win_op_lbl,
                     (win_op_val as f32) / 100.0,
                     win_blur_on_c2,
@@ -3756,8 +3756,8 @@ impl MenuState {
 
                 let side_btn_x = in_x + in_w - side_btn_w;
                 for (bx, by, bw, blabel, bfont, bactive, bact) in [
-                    (side_btn_x, wt_row_y + 10.0, 48.0f32, "Schwarz", 10.5f32, black_on, MenuHitAction::ToggleWidgetBlack),
-                    (side_btn_x + 52.0, wt_row_y + 10.0, 36.0, "Weiß", 10.5, white_on, MenuHitAction::ToggleWidgetWhite),
+                    (side_btn_x, wt_row_y + 10.0, 48.0f32, "Black", 10.5f32, black_on, MenuHitAction::ToggleWidgetBlack),
+                    (side_btn_x + 52.0, wt_row_y + 10.0, 36.0, "White", 10.5, white_on, MenuHitAction::ToggleWidgetWhite),
                     (side_btn_x, win_row_y + 10.0, side_btn_w, "Sync Bar", 11.5, sync_on, MenuHitAction::ToggleWindowSyncBar),
                 ] {
                     let bidx = self.hits.len();
@@ -3796,7 +3796,7 @@ impl MenuState {
                 let wd_row_y = c2_y + 152.0;
                 let wd_pct = self.shell_config.wallpaper_dim.min(85);
                 let wd_lbl = if wd_pct == 0 {
-                    "Aus".to_string()
+                    "Off".to_string()
                 } else {
                     format!("{wd_pct}%")
                 };
@@ -3806,17 +3806,17 @@ impl MenuState {
                     in_x,
                     wd_row_y,
                     in_w,
-                    "Wallpaper abdunkeln",
+                    "Dim Wallpaper",
                     &wd_lbl,
                     (wd_pct as f32) / 85.0,
                     true,
                     theme,
                 ));
 
-                // Card 3: EFFEKTE & RAHMEN (y = 428, h = 146)
+                // Card 3: EFFECTS & BORDERS (y = 428, h = 146)
                 let c3_y = c2_y + c2_h + 10.0;
                 let c3_h = (total_h as f32) - pad_y - c3_y; // 146.0
-                Self::draw_section_card(&mut canvas, text, pad_x, c3_y, inner_w, c3_h, "EFFEKTE & RAHMEN", theme, card_bd);
+                Self::draw_section_card(&mut canvas, text, pad_x, c3_y, inner_w, c3_h, "EFFECTS & BORDERS", theme, card_bd);
 
                 let blur_on = self.shell_config.blur_enabled;
                 let win_blur_on = self.shell_config.window_blur_enabled;
@@ -3828,26 +3828,26 @@ impl MenuState {
                 let tog_w = ((in_w - 3.0 * tog_gap) / 4.0).floor();
                 for (ti, (label, badge, active, act)) in [
                     (
-                        "Bar-Blur",
-                        if blur_on { "Ein" } else { "Aus" },
+                        "Bar Blur",
+                        if blur_on { "On" } else { "Off" },
                         blur_on,
                         MenuHitAction::ToggleBlur,
                     ),
                     (
-                        "Fenster",
-                        if win_blur_on { "Ein" } else { "Aus" },
+                        "Window",
+                        if win_blur_on { "On" } else { "Off" },
                         win_blur_on,
                         MenuHitAction::ToggleWindowBlur,
                     ),
                     (
-                        "Außen",
-                        if border_on { "Ein" } else { "Aus" },
+                        "Outer",
+                        if border_on { "On" } else { "Off" },
                         border_on,
                         MenuHitAction::ToggleOverlayBorder,
                     ),
                     (
-                        "Innen",
-                        if inner_on { "Ein" } else { "Aus" },
+                        "Inner",
+                        if inner_on { "On" } else { "Off" },
                         inner_on,
                         MenuHitAction::ToggleInnerBorder,
                     ),
@@ -3898,26 +3898,26 @@ impl MenuState {
 
                 let any_blur = blur_on || win_blur_on;
                 let bl_str = self.shell_config.blur_strength.clamp(1, 15);
-                let bl_lbl = if any_blur { format!("{bl_str} px") } else { "Aus".to_string() };
+                let bl_lbl = if any_blur { format!("{bl_str} px") } else { "Off".to_string() };
                 self.blur_slider = Some(Self::draw_design_slider(
                     &mut canvas,
                     text,
                     in_x,
                     c3_y + 64.0,
                     in_w,
-                    "Blur-Stärke",
+                    "Blur Strength",
                     &bl_lbl,
                     ((bl_str - 1) as f32) / 14.0,
                     any_blur,
                     theme,
                 ));
 
-                // Rahmenfarbe row
+                // Border Color row
                 let bc_y = c3_y + 108.0;
                 let bc_cy = bc_y + 12.0;
                 canvas.draw_text_left(
                     text,
-                    "Rahmenfarbe",
+                    "Border Color",
                     in_x + 2.0,
                     bc_cy,
                     12.0,
@@ -4015,10 +4015,10 @@ impl MenuState {
                     h: 24.0,
                 });
 
-                // Ordnerfarbe (Places & Desktop Akzent) row
+                // Folder Color (Places & Desktop accent) row
                 let fc_y = c3_y + 140.0;
                 let fc_cy = fc_y + 12.0;
-                canvas.draw_text_left(text, "Ordnerfarbe", in_x + 2.0, fc_cy, 12.0, theme.fg_soft, None);
+                canvas.draw_text_left(text, "Folder Color", in_x + 2.0, fc_cy, 12.0, theme.fg_soft, None);
                 let orig_on = !self.shell_config.folder_accent_custom;
                 let f_oidx = self.hits.len();
                 let f_ohov = self.hover_hit == Some(f_oidx);
@@ -4108,10 +4108,10 @@ impl MenuState {
                 let half_w = ((in_w - 16.0) * 0.5).floor();
                 let col2_x = in_x + half_w + 16.0;
 
-                // Card 1: SCHRIFT & SYMBOLE (y = 86, h = 192)
+                // Card 1: FONT & ICONS (y = 86, h = 192)
                 let c1_y = body_y;
                 let c1_h = 192.0f32;
-                Self::draw_section_card(&mut canvas, text, pad_x, c1_y, inner_w, c1_h, "SCHRIFT & SYMBOLE", theme, card_bd);
+                Self::draw_section_card(&mut canvas, text, pad_x, c1_y, inner_w, c1_h, "FONT & ICONS", theme, card_bd);
 
                 let fs_pct = self.shell_config.font_scale.clamp(85, 130);
                 self.font_scale_slider = Some(Self::draw_design_slider(
@@ -4120,7 +4120,7 @@ impl MenuState {
                     in_x,
                     c1_y + 24.0,
                     half_w,
-                    "Schriftgröße",
+                    "Font Size",
                     &format!("{fs_pct}%"),
                     ((fs_pct - 85) as f32) / 45.0,
                     true,
@@ -4134,7 +4134,7 @@ impl MenuState {
                     col2_x,
                     c1_y + 24.0,
                     half_w,
-                    "Symbolgröße",
+                    "Icon Size",
                     &format!("{is_pct}%"),
                     ((is_pct - 75) as f32) / 60.0,
                     true,
@@ -4149,13 +4149,13 @@ impl MenuState {
                     _ => 700,
                 };
                 let fw_name = match fw_cur {
-                    300 => "Leicht · 300",
-                    400 => "Normal · 400",
-                    500 => "Mittel · 500",
-                    600 => "Halbfett · 600",
-                    _ => "Fett · 700",
+                    300 => "Light · 300",
+                    400 => "Regular · 400",
+                    500 => "Medium · 500",
+                    600 => "SemiBold · 600",
+                    _ => "Bold · 700",
                 };
-                canvas.draw_text_left(text, "Schriftstärke", in_x + 2.0, c1_y + 72.0, 12.0, theme.fg_soft, None);
+                canvas.draw_text_left(text, "Font Weight", in_x + 2.0, c1_y + 72.0, 12.0, theme.fg_soft, None);
                 canvas.draw_text_right(text, fw_name, in_x + in_w - 2.0, c1_y + 72.0, 11.5, theme.fg_muted);
 
                 let fw_y = c1_y + 88.0;
@@ -4163,11 +4163,11 @@ impl MenuState {
                 let fw_gap = 6.0f32;
                 let fw_w = ((in_w - 4.0 * fw_gap) / 5.0).floor();
                 for (fi, (lbl, wval)) in [
-                    ("Leicht", 300u16),
-                    ("Normal", 400),
-                    ("Mittel", 500),
-                    ("Halbfett", 600),
-                    ("Fett", 700),
+                    ("Light", 300u16),
+                    ("Regular", 400),
+                    ("Medium", 500),
+                    ("SemiBold", 600),
+                    ("Bold", 700),
                 ]
                 .into_iter()
                 .enumerate()
@@ -4196,7 +4196,7 @@ impl MenuState {
                     });
                 }
 
-                // Schrift Normal & Schrift Grau color rows (rendered via shared loop)
+                // Text Primary & Text Muted color rows (rendered via shared loop)
                 let main_presets: [(u16, u8, u8); 7] = [
                     (0, 0, 100),
                     (0, 0, 8),
@@ -4220,7 +4220,7 @@ impl MenuState {
                 let color_rows = [
                     (
                         c1_y + 124.0,
-                        "Schrift Normal",
+                        "Text Primary",
                         self.shell_config.fg_main_custom,
                         self.shell_config.fg_main_hue,
                         self.shell_config.fg_main_sat,
@@ -4234,7 +4234,7 @@ impl MenuState {
                     ),
                     (
                         c1_y + 156.0,
-                        "Schrift Grau",
+                        "Text Muted",
                         self.shell_config.fg_muted_custom,
                         self.shell_config.fg_muted_hue,
                         self.shell_config.fg_muted_sat,
@@ -4342,10 +4342,10 @@ impl MenuState {
                 self.fg_main_hue_slider = main_slider_out;
                 self.fg_muted_hue_slider = muted_slider_out;
 
-                // Card 2: LEISTE & DOCK (y = 286, h = 148)
+                // Card 2: BAR & DOCK (y = 286, h = 148)
                 let c2_y = c1_y + c1_h + 8.0;
                 let c2_h = 148.0f32;
-                Self::draw_section_card(&mut canvas, text, pad_x, c2_y, inner_w, c2_h, "LEISTE & DOCK", theme, card_bd);
+                Self::draw_section_card(&mut canvas, text, pad_x, c2_y, inner_w, c2_h, "BAR & DOCK", theme, card_bd);
 
                 let tri_gap = 10.0f32;
                 let tri_w = ((in_w - 2.0 * tri_gap) / 3.0).floor();
@@ -4356,7 +4356,7 @@ impl MenuState {
                     in_x,
                     c2_y + 24.0,
                     tri_w,
-                    "Dock-Größe",
+                    "Dock Size",
                     &format!("{dk_sz} px"),
                     ((dk_sz - 20) as f32) / 16.0,
                     true,
@@ -4384,7 +4384,7 @@ impl MenuState {
                     in_x + 2.0 * (tri_w + tri_gap),
                     c2_y + 24.0,
                     tri_w,
-                    "Rand V",
+                    "Padding V",
                     &format!("{wpv_px} px"),
                     (wpv_px as f32) / 10.0,
                     true,
@@ -4397,10 +4397,10 @@ impl MenuState {
                 let chip_gap = 6.0f32;
                 let chip_w = (((in_x + in_w) - chips_x - 3.0 * chip_gap) / 4.0).floor();
                 for (ei, (lbl, edge_val)) in [
-                    ("Unten", BarEdge::Bottom),
-                    ("Oben", BarEdge::Top),
-                    ("Links", BarEdge::Left),
-                    ("Rechts", BarEdge::Right),
+                    ("Bottom", BarEdge::Bottom),
+                    ("Top", BarEdge::Top),
+                    ("Left", BarEdge::Left),
+                    ("Right", BarEdge::Right),
                 ]
                 .iter()
                 .enumerate()
@@ -4430,11 +4430,11 @@ impl MenuState {
                 }
 
                 let style_y = c2_y + 108.0;
-                canvas.draw_text_left(text, "Stil", in_x + 2.0, style_y + 14.0, 12.0, theme.fg_soft, None);
+                canvas.draw_text_left(text, "Style", in_x + 2.0, style_y + 14.0, 12.0, theme.fg_soft, None);
                 let st_w = (((in_x + in_w) - chips_x - 2.0 * chip_gap) / 3.0).floor();
                 for (si, (lbl, st_val)) in [
-                    ("Voll", BarStyle::Full),
-                    ("Schwebend", BarStyle::Floating),
+                    ("Full", BarStyle::Full),
+                    ("Floating", BarStyle::Floating),
                     ("Dock", BarStyle::Dock),
                 ]
                 .iter()
@@ -4464,10 +4464,10 @@ impl MenuState {
                     });
                 }
 
-                // Card 3: FENSTER & ECKEN (h = 74)
+                // Card 3: WINDOWS & CORNERS (h = 74)
                 let c3_y = c2_y + c2_h + 8.0;
                 let c3_h = 74.0f32;
-                Self::draw_section_card(&mut canvas, text, pad_x, c3_y, inner_w, c3_h, "FENSTER & ECKEN", theme, card_bd);
+                Self::draw_section_card(&mut canvas, text, pad_x, c3_y, inner_w, c3_h, "WINDOWS & CORNERS", theme, card_bd);
 
                 let gi_px = self.shell_config.window_gap_inner.min(24);
                 self.gap_inner_slider = Some(Self::draw_design_slider(
@@ -4476,7 +4476,7 @@ impl MenuState {
                     in_x,
                     c3_y + 24.0,
                     tri_w,
-                    "Innenabstand",
+                    "Inner Gap",
                     &format!("{gi_px} px"),
                     (gi_px as f32) / 24.0,
                     true,
@@ -4490,7 +4490,7 @@ impl MenuState {
                     in_x + tri_w + tri_gap,
                     c3_y + 24.0,
                     tri_w,
-                    "Außenabstand",
+                    "Outer Gap",
                     &format!("{go_px} px"),
                     (go_px as f32) / 24.0,
                     true,
@@ -4504,17 +4504,17 @@ impl MenuState {
                     in_x + 2.0 * (tri_w + tri_gap),
                     c3_y + 24.0,
                     tri_w,
-                    "Eckenradius",
+                    "Corner Radius",
                     &format!("{br_px} px"),
                     (br_px as f32) / 24.0,
                     true,
                     theme,
                 ));
 
-                // Card 4: VORSCHAU
+                // Card 4: PREVIEW
                 let c4_y = c3_y + c3_h + 8.0;
                 let c4_h = (total_h as f32) - pad_y - c4_y;
-                Self::draw_section_card(&mut canvas, text, pad_x, c4_y, inner_w, c4_h, "VORSCHAU", theme, card_bd);
+                Self::draw_section_card(&mut canvas, text, pad_x, c4_y, inner_w, c4_h, "PREVIEW", theme, card_bd);
 
                 let pv_y = c4_y + 23.0;
                 let pv_h = (c4_h - 29.0).max(24.0);
@@ -4559,7 +4559,7 @@ impl MenuState {
                 };
                 let anim_fg = if anim_on { theme.fg_dark } else { theme.fg_soft };
                 canvas.fill_rounded_rect(anim_x, pv_y, anim_w, pv_h, pv_r.max(4.0).min(pv_h * 0.5), anim_bg);
-                canvas.draw_text_center(text, "Live-Anim", anim_x + anim_w * 0.5, pv_y + pv_h * 0.5, 11.0, anim_fg, None);
+                canvas.draw_text_center(text, "Live Anim", anim_x + anim_w * 0.5, pv_y + pv_h * 0.5, 11.0, anim_fg, None);
                 self.hits.push(MenuHit {
                     x: anim_x,
                     y: pv_y,
@@ -5390,7 +5390,7 @@ impl MenuState {
                     .unwrap_or("")
                     .to_string();
                 save_shell_config(&self.shell_config);
-                self.session_feedback = Some(format!("Workspace {} gespeichert", self.ws_edit_tag));
+                self.session_feedback = Some(format!("Workspace {} saved", self.ws_edit_tag));
                 MenuEventResult::ApplyBarLayout
             }
             MenuHitAction::ClearWsName => {
@@ -5398,14 +5398,14 @@ impl MenuState {
                 self.ws_name_input.clear();
                 self.shell_config.set_workspace_name(&mon, self.ws_edit_tag, "");
                 save_shell_config(&self.shell_config);
-                self.session_feedback = Some(format!("Workspace {} geleert", self.ws_edit_tag));
+                self.session_feedback = Some(format!("Workspace {} cleared", self.ws_edit_tag));
                 MenuEventResult::ApplyBarLayout
             }
             MenuHitAction::SaveSession => {
                 match crate::session::save_current_session() {
                     Ok(sess) => {
                         self.saved_session_summary = Some(crate::session::session_summary(&sess));
-                        self.session_feedback = Some("Setup gespeichert!".into());
+                        self.session_feedback = Some("Setup saved!".into());
                     }
                     Err(e) => {
                         self.session_feedback = Some(e);
@@ -5416,9 +5416,9 @@ impl MenuState {
             MenuHitAction::RestoreSession => {
                 if crate::session::load_saved_session().is_some() {
                     crate::session::restore_saved_session_async();
-                    self.session_feedback = Some("Wiederherstellung gestartet...".into());
+                    self.session_feedback = Some("Restore started...".into());
                 } else {
-                    self.session_feedback = Some("Kein gespeichertes Setup gefunden".into());
+                    self.session_feedback = Some("No saved setup found".into());
                 }
                 MenuEventResult::Redraw
             }
@@ -5481,7 +5481,7 @@ impl MenuState {
                 thread::spawn(move || {
                     let res = apply_fan_mode(&spec);
                     if let Err(err) = res {
-                        spawn_detached("notify-send", &["-a", "K12-Lüfter", "Lüftersteuerung", &err]);
+                        spawn_detached("notify-send", &["-a", "K12 Fan", "Fan Control", &err]);
                     }
                     let _ = tx.send(BgMessage::FanChanged);
                 });
@@ -5830,14 +5830,14 @@ impl MenuState {
             MenuHitAction::CalPasteUrl => {
                 self.cal_clear_confirm = false;
                 let Some(clip) = read_clipboard_text() else {
-                    self.cal_status_msg = Some("Zwischenablage ist leer — erst .ics-Link kopieren".into());
+                    self.cal_status_msg = Some("Clipboard is empty — copy an .ics link first".into());
                     return MenuEventResult::Redraw;
                 };
                 let valid = clip.starts_with("https://")
                     || clip.starts_with("http://")
                     || clip.ends_with(".ics");
                 if !valid {
-                    self.cal_status_msg = Some("Kein gültiger http(s)://- oder .ics-Link".into());
+                    self.cal_status_msg = Some("Not a valid http(s):// or .ics link".into());
                     return MenuEventResult::Redraw;
                 }
                 if !self.shell_config.calendar_ics_urls.iter().any(|u| u == &clip) {

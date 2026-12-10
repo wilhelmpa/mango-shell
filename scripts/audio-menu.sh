@@ -29,7 +29,7 @@ proc = subprocess.run(
         "--lines", str(min(len(sinks), 8)),
         "--width", "48",
         "--prompt", "♪  ",
-        "--placeholder", "Ausgabegerät wählen...",
+        "--placeholder", "Select output device...",
         "--horizontal-pad", "22",
         "--vertical-pad", "18",
         "--line-height", "32",
