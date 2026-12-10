@@ -10,6 +10,7 @@ scripts/mango-shell.py
 
 # Machine-specific / runtime files
 calendar-urls.local.json
+mail.local.json
 scripts/*.patched
 scripts/setup-keyring-autologin.sh
 pre-cleanup-packages.txt

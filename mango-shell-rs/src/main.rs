@@ -33,6 +33,7 @@ use crate::system::{
     read_fan_state, read_media_status, run_capture, save_shell_config, script_path, BarEdge,
     BarStyle, ClientInfo, MonitorState,
 };
+use chrono::Timelike;
 use wayland_protocols_wlr::gamma_control::v1::client::{
     zwlr_gamma_control_manager_v1::{self, ZwlrGammaControlManagerV1},
     zwlr_gamma_control_v1::{self, ZwlrGammaControlV1},
@@ -377,6 +378,9 @@ struct AppState {
     single_pixel_mgr: Option<WpSinglePixelBufferManagerV1>,
     pending_menu_capture: Option<PendingMenuCapture>,
     capture_gen: u64,
+    cal_notified_date: chrono::NaiveDate,
+    cal_notified_keys: HashSet<String>,
+    last_gmail_title_unread: Option<u32>,
 }
 
 impl AppState {
@@ -398,6 +402,47 @@ impl AppState {
             }
         }
         self.bars.first().map(|b| b.scale.max(1)).unwrap_or(2)
+    }
+
+    fn evaluate_calendar_alerts(&mut self) {
+        let now = chrono::Local::now();
+        let today = now.date_naive();
+        if today != self.cal_notified_date {
+            self.cal_notified_date = today;
+            self.cal_notified_keys.clear();
+        }
+        let now_mins = (now.hour() * 60 + now.minute()) as i32;
+        let (alerts, soon) = crate::system::collect_due_calendar_alerts(
+            &self.menu.cal_events,
+            today,
+            now_mins,
+            &self.cal_notified_keys,
+        );
+        if !alerts.is_empty() {
+            for al in &alerts {
+                crate::system::send_desktop_notification(
+                    "Google Kalender",
+                    "google-calendar-webapp",
+                    &al.title,
+                    &al.body,
+                );
+                self.cal_notified_keys.insert(al.key.clone());
+            }
+            crate::system::save_cal_notified_keys(today, &self.cal_notified_keys);
+            let tx = self.bg_tx.clone();
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(250));
+                let _ = tx.send(BgMessage::NotifSummary(
+                    is_dnd_enabled(),
+                    crate::system::list_mako_history().len(),
+                ));
+            });
+        }
+        if self.status.has_calendar_soon != soon {
+            self.status.has_calendar_soon = soon;
+            self.mark_all_bars_dirty();
+            self.redraw_dirty_bars();
+        }
     }
 
     fn request_status_refresh(&self, target: &str) {
@@ -5227,16 +5272,83 @@ fn handle_bg_message(msg: BgMessage, state: &mut AppState) {
             if geom_changed {
                 state.anim_pause_until = Instant::now() + Duration::from_millis(180);
             }
+            if !crate::system::has_local_mail_config() {
+                if let Some(gm) = clients
+                    .iter()
+                    .find(|c| c.appid.eq_ignore_ascii_case("brave-mail.google.com__-default"))
+                {
+                    if let Some(cur) = crate::system::parse_gmail_unread_from_title(&gm.title) {
+                        if let Some(prev) = state.last_gmail_title_unread {
+                            if cur > prev {
+                                let diff = cur - prev;
+                                let body = if diff == 1 {
+                                    "1 neue ungelesene E-Mail im Posteingang".to_string()
+                                } else {
+                                    format!("{diff} neue ungelesene E-Mails im Posteingang")
+                                };
+                                crate::system::send_desktop_notification(
+                                    "Gmail",
+                                    "gmail-webapp",
+                                    "Neue E-Mail",
+                                    &body,
+                                );
+                                let tx = state.bg_tx.clone();
+                                thread::spawn(move || {
+                                    thread::sleep(Duration::from_millis(250));
+                                    let _ = tx.send(BgMessage::NotifSummary(
+                                        is_dnd_enabled(),
+                                        crate::system::list_mako_history().len(),
+                                    ));
+                                });
+                            }
+                        }
+                        state.last_gmail_title_unread = Some(cur);
+                    }
+                }
+            }
             state.clients = clients;
             state.rebuild_all_docks();
             state.sync_fullscreen_triggers();
             state.redraw_dirty_bars();
         }
-        BgMessage::DndStatus(dnd) => {
+        BgMessage::NotifSummary(dnd, count) => {
+            let mut changed = false;
             if state.status.dnd_enabled != dnd {
                 state.status.dnd_enabled = dnd;
+                changed = true;
+            }
+            if state.status.notif_count != count {
+                state.status.notif_count = count;
+                changed = true;
+                if state.menu.kind == Some(MenuKind::Calendar) {
+                    state.menu.dnd_enabled = dnd;
+                    state.menu.notifs = crate::system::list_mako_history();
+                    state.redraw_menu();
+                }
+            }
+            if changed {
                 state.mark_all_bars_dirty();
                 state.redraw_dirty_bars();
+            }
+        }
+        BgMessage::MailChecked(res) => {
+            if !res.new_items.is_empty() {
+                for item in &res.new_items {
+                    crate::system::send_desktop_notification(
+                        "Gmail",
+                        "gmail-webapp",
+                        &item.from,
+                        &item.subject,
+                    );
+                }
+                let tx = state.bg_tx.clone();
+                thread::spawn(move || {
+                    thread::sleep(Duration::from_millis(250));
+                    let _ = tx.send(BgMessage::NotifSummary(
+                        is_dnd_enabled(),
+                        crate::system::list_mako_history().len(),
+                    ));
+                });
             }
         }
         BgMessage::DesktopChanged => {
@@ -5289,6 +5401,7 @@ fn handle_bg_message(msg: BgMessage, state: &mut AppState) {
         BgMessage::CalendarEvents(evs) => {
             state.menu.cal_events = evs;
             state.menu.cal_loading = false;
+            state.evaluate_calendar_alerts();
             if state.menu.kind == Some(MenuKind::Calendar) {
                 state.redraw_menu();
             }
@@ -5383,7 +5496,15 @@ fn main() {
 
     let mut init_status = BarSharedStatus::default();
     init_status.dnd_enabled = is_dnd_enabled();
+    init_status.notif_count = crate::system::list_mako_history().len();
     init_status.night_light_enabled = night_en;
+
+    let init_today = chrono::Local::now().date_naive();
+    let init_cal_keys = crate::system::load_cal_notified_keys(init_today);
+    let init_gmail_unread = initial_clients
+        .iter()
+        .find(|c| c.appid.eq_ignore_ascii_case("brave-mail.google.com__-default"))
+        .and_then(|c| crate::system::parse_gmail_unread_from_title(&c.title));
 
     let mut text_engine = TextEngine::new();
     text_engine.set_font_scale_pct(menu_state.shell_config.font_scale);
@@ -5444,6 +5565,9 @@ fn main() {
         single_pixel_mgr,
         pending_menu_capture: None,
         capture_gen: 0,
+        cal_notified_date: init_today,
+        cal_notified_keys: init_cal_keys,
+        last_gmail_title_unread: init_gmail_unread,
     };
 
     state.request_status_refresh("all");
@@ -5582,10 +5706,31 @@ fn main() {
             if sec_ticks % 5 == 0 {
                 state.request_status_refresh("audio");
                 state.request_status_refresh("media");
-                let dnd_tx = state.bg_tx.clone();
+                let notif_tx = state.bg_tx.clone();
                 thread::spawn(move || {
-                    let _ = dnd_tx.send(BgMessage::DndStatus(is_dnd_enabled()));
+                    let dnd = is_dnd_enabled();
+                    let cnt = crate::system::list_mako_history().len();
+                    let _ = notif_tx.send(BgMessage::NotifSummary(dnd, cnt));
                 });
+            }
+            if sec_ticks == 3 || sec_ticks % 60 == 0 {
+                state.evaluate_calendar_alerts();
+                let urls = state.menu.shell_config.calendar_ics_urls.clone();
+                if !urls.is_empty() {
+                    let cal_tx = state.bg_tx.clone();
+                    thread::spawn(move || {
+                        let evs = crate::system::fetch_and_parse_calendars(&urls, false);
+                        let _ = cal_tx.send(BgMessage::CalendarEvents(evs));
+                    });
+                }
+                if crate::system::has_local_mail_config() {
+                    let mail_tx = state.bg_tx.clone();
+                    thread::spawn(move || {
+                        if let Some(res) = crate::system::check_local_imap_mail() {
+                            let _ = mail_tx.send(BgMessage::MailChecked(res));
+                        }
+                    });
+                }
             }
             if sec_ticks % 2 == 0 && state.menu.kind == Some(MenuKind::Fan) && !state.menu.fan_busy {
                 state.menu.fan_state = read_fan_state();

@@ -66,6 +66,8 @@ pub struct BarSharedStatus {
     pub audio: String,
     pub clock: String,
     pub dnd_enabled: bool,
+    pub notif_count: usize,
+    pub has_calendar_soon: bool,
     pub night_light_enabled: bool,
     pub recording_secs: Option<u64>,
     pub media: Option<MediaStatus>,
@@ -80,6 +82,8 @@ impl Default for BarSharedStatus {
             audio: "♪ —".to_string(),
             clock: format_de_clock(),
             dnd_enabled: false,
+            notif_count: 0,
+            has_calendar_soon: false,
             night_light_enabled: false,
             recording_secs: None,
             media: None,
@@ -634,8 +638,28 @@ fn render_bar_horizontal(
     // --- Center geometry ---
     let ws_slot = (pill_h - 4.0).max(14.0);
     let media_ctrl_w = 4.0 + 3.0 * ws_slot + 4.0;
-    let dnd_extra = if status.dnd_enabled { 12.0 } else { 0.0 };
-    let clk_w = (text.measure_width(&status.clock, FONT_SIZE) + 2.0 * pad_x + dnd_extra)
+    let badge_lbl = if status.notif_count > 9 {
+        "9+".to_string()
+    } else if status.notif_count > 0 {
+        status.notif_count.to_string()
+    } else {
+        String::new()
+    };
+    let badge_w = if !status.dnd_enabled && !badge_lbl.is_empty() {
+        (text.measure_width(&badge_lbl, 9.5) + 8.0).ceil().max(15.0)
+    } else {
+        0.0
+    };
+    let clk_right_extra = if status.dnd_enabled {
+        12.0
+    } else if badge_w > 0.0 {
+        badge_w + 5.0
+    } else if status.has_calendar_soon {
+        12.0
+    } else {
+        0.0
+    };
+    let clk_w = (text.measure_width(&status.clock, FONT_SIZE) + 2.0 * pad_x + clk_right_extra)
         .ceil()
         .max(square_w);
     let center_total_w = if status.media.is_some() {
@@ -968,8 +992,8 @@ fn render_bar_horizontal(
     if inner_border {
         canvas.stroke_rounded_rect(clk_x, pill_y, clk_w, pill_h, pill_r, 1.0, theme.border);
     }
-    let text_cx = if status.dnd_enabled {
-        clk_x + (clk_w - 10.0) * 0.5
+    let text_cx = if clk_right_extra > 0.0 {
+        clk_x + (clk_w - clk_right_extra) * 0.5
     } else {
         clk_x + clk_w * 0.5
     };
@@ -984,6 +1008,13 @@ fn render_bar_horizontal(
     );
     if status.dnd_enabled {
         canvas.fill_circle(clk_x + clk_w - 11.0, cy, 2.8, theme.alert_fg);
+    } else if badge_w > 0.0 {
+        let bx = clk_x + clk_w - badge_w - 6.0;
+        let bh = 15.0f32;
+        canvas.fill_rounded_rect(bx, cy - bh * 0.5, badge_w, bh, bh * 0.5, theme.active_bg);
+        canvas.draw_text_center(text, &badge_lbl, bx + badge_w * 0.5, cy, 9.5, theme.fg_dark, None);
+    } else if status.has_calendar_soon {
+        canvas.fill_circle(clk_x + clk_w - 11.0, cy, 2.8, theme.active_bg);
     }
     hits.push(HitRect {
         x: clk_x,
@@ -1408,6 +1439,8 @@ fn render_bar_vertical(
     canvas.draw_text_center(text, &now.format("%M").to_string(), cx, clk_y + 26.0, 12.0, theme.fg_main, None);
     if status.dnd_enabled {
         canvas.fill_circle(pill_x + pill_w - 5.0, clk_y + 5.0, 2.3, theme.alert_fg);
+    } else if status.notif_count > 0 || status.has_calendar_soon {
+        canvas.fill_circle(pill_x + pill_w - 5.0, clk_y + 5.0, 2.4, theme.active_bg);
     }
     hits.push(HitRect {
         x: pill_x,

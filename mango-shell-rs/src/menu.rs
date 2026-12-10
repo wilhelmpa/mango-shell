@@ -256,7 +256,8 @@ pub enum BgMessage {
     BarStatus(String, String),
     MediaStatus(Option<MediaStatus>),
     CalendarEvents(Vec<CalendarEvent>),
-    DndStatus(bool),
+    NotifSummary(bool, usize),
+    MailChecked(crate::system::MailCheckResult),
     DesktopChanged,
     ThumbLoaded(u64, String, ThumbRgba),
     FolderIconsUpdated,
@@ -5870,13 +5871,14 @@ impl MenuState {
             MenuHitAction::ToggleDnd => {
                 toggle_dnd();
                 self.dnd_enabled = is_dnd_enabled();
-                let _ = bg_tx.send(BgMessage::DndStatus(self.dnd_enabled));
+                let _ = bg_tx.send(BgMessage::NotifSummary(self.dnd_enabled, self.notifs.len()));
                 MenuEventResult::Redraw
             }
             MenuHitAction::DismissAllNotifs => {
                 dismiss_all_mako();
                 self.notifs = list_mako_history();
                 self.scroll_y = 0.0;
+                let _ = bg_tx.send(BgMessage::NotifSummary(self.dnd_enabled, self.notifs.len()));
                 MenuEventResult::Redraw
             }
             MenuHitAction::ToggleNightLight => {

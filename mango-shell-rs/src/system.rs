@@ -3063,6 +3063,163 @@ pub fn fetch_and_parse_calendars(urls: &[String], force_refresh: bool) -> Vec<Ca
     all_events
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CalendarAlert {
+    pub key: String,
+    pub title: String,
+    pub body: String,
+}
+
+pub fn parse_gmail_unread_from_title(title: &str) -> Option<u32> {
+    let low = title.to_ascii_lowercase();
+    let idx = low
+        .find("posteingang (")
+        .map(|i| i + "posteingang (".len())
+        .or_else(|| low.find("inbox (").map(|i| i + "inbox (".len()))?;
+    let rest = &title[idx..];
+    let end = rest.find(')')?;
+    let digits: String = rest[..end].chars().filter(|c| c.is_ascii_digit()).collect();
+    if digits.is_empty() {
+        return None;
+    }
+    digits.parse::<u32>().ok()
+}
+
+fn parse_hhmm_minutes(hhmm: &str) -> Option<i32> {
+    let (h, m) = hhmm.trim().split_once(':')?;
+    let hh = h.parse::<i32>().ok()?;
+    let mm = m.parse::<i32>().ok()?;
+    if (0..24).contains(&hh) && (0..60).contains(&mm) {
+        Some(hh * 60 + mm)
+    } else {
+        None
+    }
+}
+
+pub fn collect_due_calendar_alerts(
+    events: &[CalendarEvent],
+    today: NaiveDate,
+    now_mins: i32,
+    already_sent: &HashSet<String>,
+) -> (Vec<CalendarAlert>, bool) {
+    let mut alerts = Vec::new();
+    let mut has_soon = false;
+    for ev in events {
+        if ev.date != today || ev.all_day {
+            continue;
+        }
+        let Some(ref start_s) = ev.start_hhmm else {
+            continue;
+        };
+        let Some(start_mins) = parse_hhmm_minutes(start_s) else {
+            continue;
+        };
+        let mins_until = start_mins - now_mins;
+        if (0..=15).contains(&mins_until) {
+            has_soon = true;
+        }
+        if (1..=15).contains(&mins_until) {
+            let key = format!("{today}|{start_s}|{}|15m", ev.title);
+            if !already_sent.contains(&key) {
+                alerts.push(CalendarAlert {
+                    key,
+                    title: format!("Termin in {mins_until} Min"),
+                    body: format!("{start_s} · {}", ev.title),
+                });
+            }
+        } else if (-1..=0).contains(&mins_until) {
+            let key = format!("{today}|{start_s}|{}|now", ev.title);
+            if !already_sent.contains(&key) {
+                alerts.push(CalendarAlert {
+                    key,
+                    title: "Termin startet jetzt".to_string(),
+                    body: format!("{start_s} · {}", ev.title),
+                });
+            }
+        }
+    }
+    (alerts, has_soon)
+}
+
+#[derive(Serialize, Deserialize)]
+struct CalNotifiedState {
+    date: String,
+    keys: Vec<String>,
+}
+
+fn cal_notified_path() -> PathBuf {
+    home_dir().join(".cache/mango/cal-notified.json")
+}
+
+pub fn load_cal_notified_keys(today: NaiveDate) -> HashSet<String> {
+    let Ok(raw) = fs::read_to_string(cal_notified_path()) else {
+        return HashSet::new();
+    };
+    let Ok(st) = serde_json::from_str::<CalNotifiedState>(&raw) else {
+        return HashSet::new();
+    };
+    if st.date == today.format("%Y-%m-%d").to_string() {
+        st.keys.into_iter().collect()
+    } else {
+        HashSet::new()
+    }
+}
+
+pub fn save_cal_notified_keys(today: NaiveDate, keys: &HashSet<String>) {
+    let p = cal_notified_path();
+    if let Some(parent) = p.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let mut list: Vec<String> = keys.iter().cloned().collect();
+    list.sort();
+    let st = CalNotifiedState {
+        date: today.format("%Y-%m-%d").to_string(),
+        keys: list,
+    };
+    if let Ok(json) = serde_json::to_string_pretty(&st) {
+        let tmp = p.with_extension("json.tmp");
+        if fs::write(&tmp, json).is_ok() {
+            let _ = fs::rename(&tmp, &p);
+        }
+    }
+}
+
+pub fn send_desktop_notification(app_name: &str, icon: &str, summary: &str, body: &str) {
+    spawn_detached(
+        "notify-send",
+        &["-a", app_name, "-i", icon, "-u", "normal", summary, body],
+    );
+}
+
+pub fn has_local_mail_config() -> bool {
+    config_dir().join("mail.local.json").is_file()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct MailPreview {
+    pub from: String,
+    pub subject: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct MailCheckResult {
+    #[serde(default)]
+    pub configured: bool,
+    #[serde(default)]
+    pub unseen: u32,
+    #[serde(default, rename = "new")]
+    pub new_items: Vec<MailPreview>,
+}
+
+pub fn check_local_imap_mail() -> Option<MailCheckResult> {
+    if !has_local_mail_config() {
+        return None;
+    }
+    let script = script_path("mail-check.py");
+    let raw = run_capture("python3", &[&script])?;
+    serde_json::from_str::<MailCheckResult>(&raw).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::recolor_svg_content;
@@ -3178,5 +3335,82 @@ mod tests {
         assert_eq!(cfg.workspace_name("DP-3", 2), Some("Brave"));
         assert_eq!(cfg.workspace_name("DP-3", 3), Some("Mail"));
         assert_eq!(cfg.workspace_name("DP-3", 4), None);
+    }
+
+    #[test]
+    fn test_parse_gmail_unread_from_title() {
+        use super::parse_gmail_unread_from_title;
+        assert_eq!(
+            parse_gmail_unread_from_title("Posteingang (2.286) - user@example.com - Gmail"),
+            Some(2286)
+        );
+        assert_eq!(
+            parse_gmail_unread_from_title("Inbox (1,042) - work@example.com - Gmail"),
+            Some(1042)
+        );
+        assert_eq!(
+            parse_gmail_unread_from_title("Posteingang (7) - user@example.com - Gmail"),
+            Some(7)
+        );
+        assert_eq!(
+            parse_gmail_unread_from_title("Re: Projektplan (1) - user@example.com - Gmail"),
+            None
+        );
+    }
+
+    #[test]
+    fn test_collect_due_calendar_alerts() {
+        use super::{collect_due_calendar_alerts, CalendarEvent};
+        use chrono::NaiveDate;
+        use std::collections::HashSet;
+
+        let today = NaiveDate::from_ymd_opt(2026, 12, 10).unwrap();
+        let events = vec![
+            CalendarEvent {
+                date: today,
+                start_hhmm: None,
+                end_hhmm: None,
+                title: "Ganztägig".into(),
+                all_day: true,
+                url: None,
+            },
+            CalendarEvent {
+                date: today,
+                start_hhmm: Some("12:10".into()),
+                end_hhmm: Some("12:40".into()),
+                title: "Daily Sync".into(),
+                all_day: false,
+                url: None,
+            },
+            CalendarEvent {
+                date: today,
+                start_hhmm: Some("12:00".into()),
+                end_hhmm: Some("12:15".into()),
+                title: "Standup".into(),
+                all_day: false,
+                url: None,
+            },
+            CalendarEvent {
+                date: today,
+                start_hhmm: Some("14:00".into()),
+                end_hhmm: Some("15:00".into()),
+                title: "Später".into(),
+                all_day: false,
+                url: None,
+            },
+        ];
+
+        let mut sent = HashSet::new();
+        sent.insert("2026-12-10|12:00|Standup|now".to_string());
+        let (alerts, soon) = collect_due_calendar_alerts(&events, today, 12 * 60, &sent);
+        assert!(soon);
+        assert_eq!(alerts.len(), 1);
+        assert_eq!(alerts[0].title, "Termin in 10 Min");
+        assert_eq!(alerts[0].body, "12:10 · Daily Sync");
+
+        let (later_alerts, later_soon) =
+            collect_due_calendar_alerts(&events, today, 12 * 60 + 20, &sent);
+        assert!(!later_soon);
+        assert!(later_alerts.is_empty());
     }
 }
