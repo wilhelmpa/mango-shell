@@ -29,9 +29,10 @@ use crate::render::{Canvas, TextEngine};
 use crate::system::{
     apply_mango_geometry_config, apply_mango_window_style, bar_float_margin, bar_thickness,
     control_media, format_clock, get_all_clients, get_all_monitors, is_dnd_enabled, launch_app,
-    load_desktop_apps, match_app_for_client, mmsg_dispatch, mmsg_dispatch_sync, read_audio_label,
-    read_fan_state, read_media_status, run_capture, save_shell_config, script_path, BarEdge,
-    BarStyle, ClientInfo, MonitorState,
+    load_desktop_apps, match_app_for_client, match_media_player_client, mmsg_dispatch,
+    mmsg_dispatch_sync, read_all_media_statuses, read_audio_label, read_fan_state, run_capture,
+    save_shell_config, script_path, select_media_for_key, select_media_for_monitor, BarEdge,
+    BarStyle, ClientInfo, MediaStatus, MonitorState,
 };
 use chrono::Timelike;
 use wayland_protocols_wlr::gamma_control::v1::client::{
@@ -332,6 +333,8 @@ struct AppState {
     theme: Theme,
     text: TextEngine,
     status: BarSharedStatus,
+    media_players: Vec<MediaStatus>,
+    last_media_per_monitor: HashMap<String, String>,
     monitors_data: HashMap<String, MonitorState>,
     clients: Vec<ClientInfo>,
     bars: Vec<BarSurface>,
@@ -468,11 +471,11 @@ impl AppState {
             let inflight = Arc::clone(&self.inflight_status);
             thread::spawn(move || {
                 if key == "media" {
-                    let ms = read_media_status();
+                    let ms = read_all_media_statuses();
                     if let Ok(mut set) = inflight.lock() {
                         set.remove(&key);
                     }
-                    let _ = tx.send(BgMessage::MediaStatus(ms));
+                    let _ = tx.send(BgMessage::MediaPlayers(ms));
                     return;
                 }
                 let val = match key.as_str() {
@@ -494,16 +497,48 @@ impl AppState {
         }
     }
 
-    fn trigger_media_action(&self, action: &str) {
-        let preferred = self.status.media.as_ref().map(|m| m.bus_name.clone());
+    fn media_for_monitor(&self, connector: &str) -> Option<MediaStatus> {
+        select_media_for_monitor(
+            &self.media_players,
+            &self.clients,
+            connector,
+            self.last_media_per_monitor.get(connector).map(|s| s.as_str()),
+        )
+        .cloned()
+    }
+
+    fn trigger_media_action(&mut self, action: &str, connector: Option<&str>) {
+        let preferred = if let Some(conn) = connector {
+            let picked = self.media_for_monitor(conn);
+            if let Some(ref m) = picked {
+                self.last_media_per_monitor
+                    .insert(conn.to_string(), m.bus_name.clone());
+            }
+            picked
+        } else {
+            let focused_conn = self
+                .monitors_data
+                .values()
+                .find(|m| m.active)
+                .map(|m| m.name.as_str());
+            select_media_for_key(
+                &self.media_players,
+                &self.clients,
+                focused_conn,
+                &self.last_media_per_monitor,
+            )
+            .cloned()
+        }
+        .map(|m| m.bus_name);
+
         let act = action.to_string();
         let tx = self.bg_tx.clone();
         thread::spawn(move || {
             control_media(preferred.as_deref(), &act);
             thread::sleep(Duration::from_millis(120));
-            let _ = tx.send(BgMessage::MediaStatus(read_media_status()));
+            let _ = tx.send(BgMessage::MediaPlayers(read_all_media_statuses()));
             thread::sleep(Duration::from_millis(400));
-            let _ = tx.send(BgMessage::MediaStatus(read_media_status()));
+            let _ = tx.send(BgMessage::MediaPlayers(read_all_media_statuses()));
         });
     }
 
@@ -1834,6 +1869,14 @@ impl AppState {
                 .filter(|(sid, _, _)| *sid == bar_sid)
                 .map(|(_, _, ord)| ord.as_slice())
                 .unwrap_or(&default_ws_order);
+            let bar_media = select_media_for_monitor(
+                &self.media_players,
+                &self.clients,
+                &bar.connector,
+                self.last_media_per_monitor
+                    .get(&bar.connector)
+                    .map(|s| s.as_str()),
+            );
             let Some(rendered) = render_bar(
                 bar.width,
                 bar.height,
@@ -1857,6 +1900,7 @@ impl AppState {
                 self.menu.shell_config.workspace_show_layout,
                 &bar.dock_items,
                 &self.status,
+                bar_media,
                 bar.hover_idx,
                 show_desk_tag,
                 dragging_dock,
@@ -1919,7 +1963,6 @@ impl AppState {
             self.menu.desktop_target_path = saved_desktop_path;
         }
         self.close_capture();
-        self.menu.media = self.status.media.clone();
         self.menu.open(kind, &self.bg_tx);
 
         let target_bar = preferred_connector
@@ -1939,6 +1982,7 @@ impl AppState {
             .or_else(|| self.bars.first());
 
         self.menu.target_connector = target_bar.map(|b| b.connector.clone()).unwrap_or_default();
+        self.menu.media = self.media_for_monitor(&self.menu.target_connector);
 
         let target_output = target_bar.map(|b| b.output.clone());
         let scale = target_bar
@@ -2749,7 +2793,8 @@ impl AppState {
                 thread::spawn(move || apply_mango_geometry_config(gi, go, br));
             }
             MenuEventResult::MediaAction(act) => {
-                self.trigger_media_action(act);
+                let conn = self.menu.target_connector.clone();
+                self.trigger_media_action(act, (!conn.is_empty()).then_some(conn.as_str()));
             }
             MenuEventResult::ActivateNotif(desktop_entry, app_name, summary) => {
                 self.activate_notification(&desktop_entry, &app_name, &summary);
@@ -2896,14 +2941,14 @@ impl AppState {
                 self.request_status_refresh(target);
             }
             "media" if parts.len() >= 2 => {
-                self.trigger_media_action(parts[1]);
+                self.trigger_media_action(parts[1], None);
             }
             "session" if parts.len() >= 2 => match parts[1] {
                 "save" => {
                     if let Ok(sess) = crate::session::save_current_session() {
                         self.menu.saved_session_summary =
                             Some(crate::session::session_summary(&sess));
-                        self.menu.session_feedback = Some("Setup gespeichert!".into());
+                        self.menu.session_feedback = Some("Setup saved!".into());
                         if self.menu_overlay.is_some() {
                             self.redraw_menu();
                         }
@@ -4487,25 +4532,25 @@ impl PointerHandler for AppState {
                                                 if self.menu.kind.is_some() {
                                                     self.close_menu();
                                                 }
-                                                self.trigger_media_action("prev");
+                                                self.trigger_media_action("prev", Some(&conn));
                                             }
                                             PillAction::MediaPlayPause if left => {
                                                 if self.menu.kind.is_some() {
                                                     self.close_menu();
                                                 }
-                                                self.trigger_media_action("play-pause");
+                                                self.trigger_media_action("play-pause", Some(&conn));
                                             }
                                             PillAction::MediaPlayPause if right => {
                                                 if self.menu.kind.is_some() {
                                                     self.close_menu();
                                                 }
-                                                self.trigger_media_action("next");
+                                                self.trigger_media_action("next", Some(&conn));
                                             }
                                             PillAction::MediaNext if left => {
                                                 if self.menu.kind.is_some() {
                                                     self.close_menu();
                                                 }
-                                                self.trigger_media_action("next");
+                                                self.trigger_media_action("next", Some(&conn));
                                             }
                                             PillAction::Workspace(tag) if left => {
                                                 self.ws_drag = Some(WorkspaceDragState {
@@ -5306,7 +5351,54 @@ fn handle_bg_message(msg: BgMessage, state: &mut AppState) {
                     }
                 }
             }
+            let prev_bar_media: Vec<(String, Option<(String, bool)>)> =
+                if state.media_players.is_empty() {
+                    Vec::new()
+                } else {
+                    state
+                        .bars
+                        .iter()
+                        .map(|b| {
+                            let m = select_media_for_monitor(
+                                &state.media_players,
+                                &state.clients,
+                                &b.connector,
+                                state
+                                    .last_media_per_monitor
+                                    .get(&b.connector)
+                                    .map(|s| s.as_str()),
+                            )
+                            .map(|m| (m.bus_name.clone(), m.playing));
+                            (b.connector.clone(), m)
+                        })
+                        .collect()
+                };
             state.clients = clients;
+            if !prev_bar_media.is_empty() {
+                let mut media_changed_any = false;
+                for (idx, (conn, prev_m)) in prev_bar_media.iter().enumerate() {
+                    let new_m = select_media_for_monitor(
+                        &state.media_players,
+                        &state.clients,
+                        conn,
+                        state
+                            .last_media_per_monitor
+                            .get(conn)
+                            .map(|s| s.as_str()),
+                    )
+                    .map(|m| (m.bus_name.clone(), m.playing));
+                    if &new_m != prev_m {
+                        if let Some(b) = state.bars.get_mut(idx) {
+                            b.dirty = true;
+                        }
+                        media_changed_any = true;
+                    }
+                }
+                if media_changed_any && state.menu.kind == Some(MenuKind::Calendar) {
+                    state.menu.media = state.media_for_monitor(&state.menu.target_connector);
+                    state.redraw_menu();
+                }
+            }
             state.rebuild_all_docks();
             state.sync_fullscreen_triggers();
             state.redraw_dirty_bars();
@@ -5387,15 +5479,26 @@ fn handle_bg_message(msg: BgMessage, state: &mut AppState) {
                 state.redraw_dirty_bars();
             }
         }
-        BgMessage::MediaStatus(m) => {
-            if state.status.media != m {
-                state.status.media = m.clone();
-                state.menu.media = m;
-                state.mark_all_bars_dirty();
-                state.redraw_dirty_bars();
+        BgMessage::MediaPlayers(players) => {
+            for p in &players {
+                if p.playing {
+                    if let Some(c) = match_media_player_client(p, &state.clients) {
+                        if !c.monitor.is_empty() {
+                            state
+                                .last_media_per_monitor
+                                .insert(c.monitor.clone(), p.bus_name.clone());
+                        }
+                    }
+                }
+            }
+            if state.media_players != players {
+                state.media_players = players;
                 if state.menu.kind == Some(MenuKind::Calendar) {
+                    state.menu.media = state.media_for_monitor(&state.menu.target_connector);
                     state.redraw_menu();
                 }
+                state.mark_all_bars_dirty();
+                state.redraw_dirty_bars();
             }
         }
         BgMessage::CalendarEvents(evs) => {
@@ -5565,6 +5668,8 @@ fn main() {
         single_pixel_mgr,
         pending_menu_capture: None,
         capture_gen: 0,
+        media_players: Vec::new(),
+        last_media_per_monitor: HashMap::new(),
         cal_notified_date: init_today,
         cal_notified_keys: init_cal_keys,
         last_gmail_title_unread: init_gmail_unread,

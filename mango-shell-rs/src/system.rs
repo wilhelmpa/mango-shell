@@ -2492,22 +2492,42 @@ fn collect_files_shallow(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MediaStatus {
     pub bus_name: String,
+    pub pid: Option<i32>,
+    pub process_name: String,
     pub playing: bool,
     pub title: String,
     pub artist: String,
 }
 
-fn list_mpris_players() -> Vec<String> {
+fn parse_instance_pid(bus_name: &str) -> Option<i32> {
+    let (_, tail) = bus_name.rsplit_once(".instance")?;
+    tail.parse::<i32>().ok().filter(|&p| p > 0)
+}
+
+fn list_mpris_players_with_meta() -> Vec<(String, Option<i32>, String)> {
     let Some(raw) = run_capture("busctl", &["--user", "--no-pager", "--no-legend", "list"]) else {
         return Vec::new();
     };
     let mut players = Vec::new();
     for line in raw.lines() {
-        if let Some(name) = line.split_whitespace().next() {
-            if name.starts_with("org.mpris.MediaPlayer2.") {
-                players.push(name.to_string());
-            }
+        let mut cols = line.split_whitespace();
+        let Some(name) = cols.next() else {
+            continue;
+        };
+        if !name.starts_with("org.mpris.MediaPlayer2.") {
+            continue;
         }
+        let pid = cols
+            .next()
+            .and_then(|s| s.parse::<i32>().ok())
+            .filter(|&p| p > 0)
+            .or_else(|| parse_instance_pid(name));
+        let proc_name = cols
+            .next()
+            .filter(|&s| s != "-")
+            .unwrap_or("")
+            .to_string();
+        players.push((name.to_string(), pid, proc_name));
     }
     players
 }
@@ -2536,85 +2556,269 @@ fn mpris_playback_status(bus: &str) -> String {
         .to_string()
 }
 
-pub fn read_media_status() -> Option<MediaStatus> {
-    let players = list_mpris_players();
-    if players.is_empty() {
-        return None;
-    }
-
-    let mut paused_bus: Option<String> = None;
-    let mut chosen: Option<(String, bool)> = None;
-    for bus in players {
-        let st = mpris_playback_status(&bus);
-        if st == "Playing" {
-            chosen = Some((bus, true));
-            break;
-        } else if st == "Paused" && paused_bus.is_none() {
-            paused_bus = Some(bus);
-        }
-    }
-    if chosen.is_none() {
-        if let Some(b) = paused_bus {
-            chosen = Some((b, false));
-        }
-    }
-    let (bus_name, playing) = chosen?;
-
-    let mut title = String::new();
-    let mut artist = String::new();
-    if let Some(raw_meta) = run_capture(
+fn read_mpris_player_props(bus: &str) -> Option<(String, String, String)> {
+    if let Some(raw) = run_capture(
         "busctl",
         &[
             "--user",
             "--json=short",
-            "get-property",
-            &bus_name,
+            "call",
+            bus,
             "/org/mpris/MediaPlayer2",
+            "org.freedesktop.DBus.Properties",
+            "GetAll",
+            "s",
             "org.mpris.MediaPlayer2.Player",
-            "Metadata",
         ],
     ) {
-        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw_meta) {
-            if let Some(map) = val.get("data").and_then(|d| d.as_object()) {
-                if let Some(t) = map
-                    .get("xesam:title")
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+            if let Some(props) = val
+                .get("data")
+                .and_then(|d| d.as_array())
+                .and_then(|a| a.first())
+                .and_then(|o| o.as_object())
+            {
+                let status = props
+                    .get("PlaybackStatus")
                     .and_then(|x| x.get("data"))
                     .and_then(|s| s.as_str())
-                {
-                    title = t.trim().to_string();
-                }
-                if let Some(arr) = map
-                    .get("xesam:artist")
+                    .unwrap_or("")
+                    .to_string();
+                let mut title = String::new();
+                let mut artist = String::new();
+                if let Some(map) = props
+                    .get("Metadata")
                     .and_then(|x| x.get("data"))
-                    .and_then(|a| a.as_array())
+                    .and_then(|d| d.as_object())
                 {
-                    if let Some(a0) = arr.first().and_then(|s| s.as_str()) {
-                        artist = a0.trim().to_string();
+                    if let Some(t) = map
+                        .get("xesam:title")
+                        .and_then(|x| x.get("data"))
+                        .and_then(|s| s.as_str())
+                    {
+                        title = t.trim().to_string();
+                    }
+                    if let Some(arr) = map
+                        .get("xesam:artist")
+                        .and_then(|x| x.get("data"))
+                        .and_then(|a| a.as_array())
+                    {
+                        if let Some(a0) = arr.first().and_then(|s| s.as_str()) {
+                            artist = a0.trim().to_string();
+                        }
                     }
                 }
+                return Some((status, title, artist));
             }
         }
     }
 
-    if title.is_empty() && artist.is_empty() {
-        if !playing {
-            return None;
+    let st = mpris_playback_status(bus);
+    if st.is_empty() {
+        None
+    } else {
+        Some((st, String::new(), String::new()))
+    }
+}
+
+pub fn read_all_media_statuses() -> Vec<MediaStatus> {
+    let players = list_mpris_players_with_meta();
+    let mut out = Vec::with_capacity(players.len());
+    for (bus_name, pid, process_name) in players {
+        let Some((st, mut title, artist)) = read_mpris_player_props(&bus_name) else {
+            continue;
+        };
+        let playing = match st.as_str() {
+            "Playing" => true,
+            "Paused" => false,
+            _ => continue,
+        };
+        if title.is_empty() && artist.is_empty() {
+            if !playing {
+                continue;
+            }
+            title = bus_name
+                .trim_start_matches("org.mpris.MediaPlayer2.")
+                .split('.')
+                .next()
+                .unwrap_or("Media")
+                .to_string();
         }
-        let short = bus_name
-            .trim_start_matches("org.mpris.MediaPlayer2.")
-            .split('.')
-            .next()
-            .unwrap_or("Media")
-            .to_string();
-        title = short;
+        out.push(MediaStatus {
+            bus_name,
+            pid,
+            process_name,
+            playing,
+            title,
+            artist,
+        });
+    }
+    out
+}
+
+pub fn is_browser_mpris(bus_name: &str) -> bool {
+    let low = bus_name.to_ascii_lowercase();
+    [
+        "brave", "chromium", "chrome", "firefox", "zen", "vivaldi", "opera", "edge",
+    ]
+    .iter()
+    .any(|kw| low.contains(kw))
+}
+
+pub fn match_media_player_client<'a>(
+    player: &MediaStatus,
+    clients: &'a [ClientInfo],
+) -> Option<&'a ClientInfo> {
+    let title_low = player.title.trim().to_lowercase();
+    let title_match = |c: &ClientInfo| -> bool {
+        !title_low.is_empty() && c.title.to_lowercase().contains(&title_low)
+    };
+
+    if let Some(pid) = player.pid.filter(|&p| p > 0) {
+        if let Some(c) = clients
+            .iter()
+            .filter(|c| c.pid == pid)
+            .max_by_key(|c| (title_match(c), c.is_focused, c.is_visible))
+        {
+            return Some(c);
+        }
     }
 
-    Some(MediaStatus {
-        bus_name,
-        playing,
-        title,
-        artist,
+    if player.title.chars().count() >= 4 {
+        if let Some(c) = clients
+            .iter()
+            .filter(|c| title_match(c))
+            .max_by_key(|c| (c.is_focused, c.is_visible))
+        {
+            return Some(c);
+        }
+    }
+
+    let trimmed = player.bus_name.trim_start_matches("org.mpris.MediaPlayer2.");
+    let without_instance = match trimmed.rsplit_once(".instance") {
+        Some((head, tail)) if !tail.is_empty() && tail.chars().all(|ch| ch.is_ascii_digit()) => head,
+        _ => trimmed,
+    };
+    let bus_short = without_instance.to_lowercase();
+    let proc_low = player.process_name.to_lowercase();
+    let browser = is_browser_mpris(&player.bus_name);
+
+    clients
+        .iter()
+        .filter(|c| {
+            let app = c.appid.to_lowercase();
+            if app.is_empty() {
+                return false;
+            }
+            app == bus_short
+                || (!bus_short.is_empty() && app.ends_with(&format!(".{bus_short}")))
+                || (!proc_low.is_empty()
+                    && (app == proc_low || app.ends_with(&format!(".{proc_low}"))))
+                || (!browser && bus_short.ends_with(&format!(".{app}")))
+        })
+        .max_by_key(|c| (c.is_focused, c.is_visible))
+}
+
+pub fn select_media_for_monitor<'a>(
+    players: &'a [MediaStatus],
+    clients: &[ClientInfo],
+    connector: &str,
+    last_bus_on_monitor: Option<&str>,
+) -> Option<&'a MediaStatus> {
+    if players.is_empty() {
+        return None;
+    }
+    if let Some((best, _)) = players
+        .iter()
+        .filter_map(|p| {
+            let c = match_media_player_client(p, clients)?;
+            (c.monitor == connector).then_some((p, c))
+        })
+        .max_by_key(|(p, c)| {
+            (
+                p.playing,
+                c.is_focused,
+                c.is_visible,
+                last_bus_on_monitor == Some(p.bus_name.as_str()),
+                !is_browser_mpris(&p.bus_name),
+            )
+        })
+    {
+        return Some(best);
+    }
+
+    players.iter().max_by_key(|p| {
+        (
+            p.playing,
+            last_bus_on_monitor == Some(p.bus_name.as_str()),
+            !is_browser_mpris(&p.bus_name),
+        )
     })
+}
+
+pub fn select_media_for_key<'a>(
+    players: &'a [MediaStatus],
+    clients: &[ClientInfo],
+    focused_connector: Option<&str>,
+    last_bus_per_mon: &std::collections::HashMap<String, String>,
+) -> Option<&'a MediaStatus> {
+    if players.is_empty() {
+        return None;
+    }
+    if let Some(conn) = focused_connector {
+        let last_bus = last_bus_per_mon.get(conn).map(|s| s.as_str());
+        let mapped: Vec<(&MediaStatus, &ClientInfo)> = players
+            .iter()
+            .filter_map(|p| {
+                let c = match_media_player_client(p, clients)?;
+                (c.monitor == conn).then_some((p, c))
+            })
+            .collect();
+        if let Some((p, _)) = mapped
+            .iter()
+            .filter(|(p, _)| p.playing)
+            .max_by_key(|(p, c)| {
+                (
+                    c.is_focused,
+                    c.is_visible,
+                    last_bus == Some(p.bus_name.as_str()),
+                    !is_browser_mpris(&p.bus_name),
+                )
+            })
+        {
+            return Some(*p);
+        }
+        if let Some((p, _)) = mapped
+            .iter()
+            .filter(|(_, c)| c.is_visible)
+            .max_by_key(|(p, c)| {
+                (
+                    c.is_focused,
+                    last_bus == Some(p.bus_name.as_str()),
+                    !is_browser_mpris(&p.bus_name),
+                )
+            })
+        {
+            return Some(*p);
+        }
+    }
+
+    if let Some(p) = players
+        .iter()
+        .filter(|p| p.playing)
+        .max_by_key(|p| !is_browser_mpris(&p.bus_name))
+    {
+        return Some(p);
+    }
+
+    if let Some(conn) = focused_connector {
+        let last_bus = last_bus_per_mon.get(conn).map(|s| s.as_str());
+        return select_media_for_monitor(players, clients, conn, last_bus);
+    }
+
+    players
+        .iter()
+        .max_by_key(|p| !is_browser_mpris(&p.bus_name))
 }
 
 pub fn control_media(preferred_bus: Option<&str>, action: &str) {
@@ -2628,7 +2832,10 @@ pub fn control_media(preferred_bus: Option<&str>, action: &str) {
         _ => return,
     };
 
-    let players = list_mpris_players();
+    let players: Vec<String> = list_mpris_players_with_meta()
+        .into_iter()
+        .map(|(b, _, _)| b)
+        .collect();
     if players.is_empty() {
         return;
     }
@@ -3224,7 +3431,11 @@ pub fn check_local_imap_mail() -> Option<MailCheckResult> {
 
 #[cfg(test)]
 mod tests {
-    use super::recolor_svg_content;
+    use super::{
+        match_media_player_client, recolor_svg_content, select_media_for_key,
+        select_media_for_monitor, ClientInfo, MediaStatus,
+    };
+    use std::collections::HashMap;
 
     #[test]
     fn test_recolor_svg_preserves_ids_and_recolors() {
@@ -3414,5 +3625,178 @@ mod tests {
             collect_due_calendar_alerts(&events, today, 12 * 60 + 20, &sent);
         assert!(!later_soon);
         assert!(later_alerts.is_empty());
+    }
+
+    fn mk_client(
+        id: i64,
+        pid: i32,
+        appid: &str,
+        title: &str,
+        monitor: &str,
+        visible: bool,
+        focused: bool,
+    ) -> ClientInfo {
+        ClientInfo {
+            id,
+            pid,
+            title: title.to_string(),
+            appid: appid.to_string(),
+            monitor: monitor.to_string(),
+            tags: vec![1],
+            is_floating: false,
+            is_minimized: false,
+            is_focused: focused,
+            is_urgent: false,
+            is_visible: visible,
+            is_fullscreen: false,
+            is_maximized: false,
+            is_global: false,
+            x: 0,
+            y: 0,
+            width: 1000,
+            height: 800,
+        }
+    }
+
+    fn mk_media(bus: &str, pid: Option<i32>, proc_name: &str, playing: bool, title: &str) -> MediaStatus {
+        MediaStatus {
+            bus_name: bus.to_string(),
+            pid,
+            process_name: proc_name.to_string(),
+            playing,
+            title: title.to_string(),
+            artist: String::new(),
+        }
+    }
+
+    #[test]
+    fn test_select_media_for_monitor_splits_youtube_and_music() {
+        let yt = mk_media(
+            "org.mpris.MediaPlayer2.brave.instance1654",
+            Some(1654),
+            "brave",
+            false,
+            "How Old ROMs Worked",
+        );
+        let cider = mk_media(
+            "org.mpris.MediaPlayer2.cider",
+            Some(3676),
+            "Cider",
+            true,
+            "Midnight City",
+        );
+        let podcasts = mk_media(
+            "org.mpris.MediaPlayer2.org.gnome.Podcasts",
+            Some(3471),
+            "gnome-podcasts",
+            false,
+            "Episode 289",
+        );
+        let players = vec![yt.clone(), cider.clone(), podcasts.clone()];
+        let clients = vec![
+            mk_client(1, 1654, "brave-www.youtube.com__-Default", "How Old ROMs Worked - YouTube", "DP-2", false, false),
+            mk_client(2, 3676, "cider", "Cider", "DP-3", false, false),
+            mk_client(3, 3471, "org.gnome.Podcasts", "Podcasts", "DP-3", true, false),
+        ];
+
+        assert_eq!(
+            select_media_for_monitor(&players, &clients, "DP-2", None).map(|m| m.bus_name.as_str()),
+            Some("org.mpris.MediaPlayer2.brave.instance1654")
+        );
+        assert_eq!(
+            select_media_for_monitor(&players, &clients, "DP-3", None).map(|m| m.bus_name.as_str()),
+            Some("org.mpris.MediaPlayer2.cider")
+        );
+
+        let paused_players = vec![yt, mk_media("org.mpris.MediaPlayer2.cider", Some(3676), "Cider", false, "Midnight City"), podcasts];
+        let focused_pod_clients = vec![
+            mk_client(1, 1654, "brave-www.youtube.com__-Default", "How Old ROMs Worked - YouTube", "DP-2", false, false),
+            mk_client(2, 3676, "cider", "Cider", "DP-3", false, false),
+            mk_client(3, 3471, "org.gnome.Podcasts", "Podcasts", "DP-3", true, true),
+        ];
+        assert_eq!(
+            select_media_for_monitor(&paused_players, &focused_pod_clients, "DP-3", Some("org.mpris.MediaPlayer2.cider"))
+                .map(|m| m.bus_name.as_str()),
+            Some("org.mpris.MediaPlayer2.org.gnome.Podcasts")
+        );
+
+        let hidden_clients = vec![
+            mk_client(2, 3676, "cider", "Cider", "DP-3", false, false),
+            mk_client(3, 3471, "org.gnome.Podcasts", "Podcasts", "DP-3", false, false),
+        ];
+        assert_eq!(
+            select_media_for_monitor(&paused_players, &hidden_clients, "DP-3", Some("org.mpris.MediaPlayer2.cider"))
+                .map(|m| m.bus_name.as_str()),
+            Some("org.mpris.MediaPlayer2.cider")
+        );
+    }
+
+    #[test]
+    fn test_select_media_for_monitor_multi_window_browser_title_tiebreak() {
+        let yt = mk_media(
+            "org.mpris.MediaPlayer2.brave.instance1654",
+            Some(1654),
+            "brave",
+            false,
+            "My Video Title",
+        );
+        let players = vec![yt];
+        let clients = vec![
+            mk_client(1, 1654, "brave-www.youtube.com__-Default", "My Video Title - YouTube", "DP-2", false, false),
+            mk_client(2, 1654, "brave-mail.google.com__-Default", "Inbox - Gmail", "DP-3", true, true),
+        ];
+        let matched = match_media_player_client(&players[0], &clients);
+        assert_eq!(matched.map(|c| c.monitor.as_str()), Some("DP-2"));
+        assert_eq!(
+            select_media_for_monitor(&players, &clients, "DP-2", None).map(|m| m.bus_name.as_str()),
+            Some("org.mpris.MediaPlayer2.brave.instance1654")
+        );
+        // DP-3 has no local media player; graceful fallback still gives the only available player.
+        assert_eq!(
+            select_media_for_monitor(&players, &clients, "DP-3", None).map(|m| m.bus_name.as_str()),
+            Some("org.mpris.MediaPlayer2.brave.instance1654")
+        );
+    }
+
+    #[test]
+    fn test_select_media_for_key_prefers_global_playing_over_hidden_paused() {
+        let yt = mk_media(
+            "org.mpris.MediaPlayer2.brave.instance1654",
+            Some(1654),
+            "brave",
+            false,
+            "Some Video",
+        );
+        let cider = mk_media(
+            "org.mpris.MediaPlayer2.cider",
+            Some(3676),
+            "Cider",
+            true,
+            "Track 1",
+        );
+        let players = vec![yt, cider];
+        let last_map = HashMap::new();
+
+        // DP-2 is focused with YouTube hidden & paused while Cider plays on DP-3 -> key controls Cider.
+        let clients_hidden_yt = vec![
+            mk_client(1, 1654, "brave-www.youtube.com__-Default", "Some Video - YouTube", "DP-2", false, false),
+            mk_client(2, 3676, "cider", "Cider", "DP-3", false, false),
+        ];
+        assert_eq!(
+            select_media_for_key(&players, &clients_hidden_yt, Some("DP-2"), &last_map)
+                .map(|m| m.bus_name.as_str()),
+            Some("org.mpris.MediaPlayer2.cider")
+        );
+
+        // When YouTube is visible on focused DP-2, media key targets visible YouTube on DP-2.
+        let clients_visible_yt = vec![
+            mk_client(1, 1654, "brave-www.youtube.com__-Default", "Some Video - YouTube", "DP-2", true, false),
+            mk_client(2, 3676, "cider", "Cider", "DP-3", false, false),
+        ];
+        assert_eq!(
+            select_media_for_key(&players, &clients_visible_yt, Some("DP-2"), &last_map)
+                .map(|m| m.bus_name.as_str()),
+            Some("org.mpris.MediaPlayer2.brave.instance1654")
+        );
     }
 }

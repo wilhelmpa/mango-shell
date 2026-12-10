@@ -254,7 +254,7 @@ pub enum BgMessage {
     MonitorUpdate(Vec<crate::system::MonitorState>),
     ClientsUpdate(Vec<ClientInfo>),
     BarStatus(String, String),
-    MediaStatus(Option<MediaStatus>),
+    MediaPlayers(Vec<MediaStatus>),
     CalendarEvents(Vec<CalendarEvent>),
     NotifSummary(bool, usize),
     MailChecked(crate::system::MailCheckResult),

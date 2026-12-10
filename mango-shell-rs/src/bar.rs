@@ -70,7 +70,6 @@ pub struct BarSharedStatus {
     pub has_calendar_soon: bool,
     pub night_light_enabled: bool,
     pub recording_secs: Option<u64>,
-    pub media: Option<MediaStatus>,
 }
 
 impl Default for BarSharedStatus {
@@ -86,7 +85,6 @@ impl Default for BarSharedStatus {
             has_calendar_soon: false,
             night_light_enabled: false,
             recording_secs: None,
-            media: None,
         }
     }
 }
@@ -525,6 +523,7 @@ pub fn render_bar(
     workspace_show_layout: bool,
     dock_items: &[DockItem],
     status: &BarSharedStatus,
+    media: Option<&MediaStatus>,
     hover_idx: Option<usize>,
     show_desktop_tag: Option<i32>,
     dragging_dock: Option<usize>,
@@ -554,6 +553,7 @@ pub fn render_bar(
             workspace_show_layout,
             dock_items,
             status,
+            media,
             hover_idx,
             show_desktop_tag,
             dragging_dock,
@@ -583,6 +583,7 @@ pub fn render_bar(
         workspace_show_layout,
         dock_items,
         status,
+        media,
         hover_idx,
         show_desktop_tag,
         dragging_dock,
@@ -614,6 +615,7 @@ fn render_bar_horizontal(
     workspace_show_layout: bool,
     dock_items: &[DockItem],
     status: &BarSharedStatus,
+    media: Option<&MediaStatus>,
     hover_idx: Option<usize>,
     show_desktop_tag: Option<i32>,
     dragging_dock: Option<usize>,
@@ -662,7 +664,7 @@ fn render_bar_horizontal(
     let clk_w = (text.measure_width(&status.clock, FONT_SIZE) + 2.0 * pad_x + clk_right_extra)
         .ceil()
         .max(square_w);
-    let center_total_w = if status.media.is_some() {
+    let center_total_w = if media.is_some() {
         clk_w + gap + media_ctrl_w
     } else {
         clk_w
@@ -1050,7 +1052,7 @@ fn render_bar_horizontal(
     }
 
     // --- Center-right: Centered compact MPRIS2 Media Controls next to Clock (no track text) ---
-    if let Some(ref media) = status.media {
+    if let Some(media) = media {
         let mx = clk_x + clk_w + gap;
         if mx + media_ctrl_w <= rx - 2.0 {
             let m_pad = 2.0f32;
@@ -1136,6 +1138,7 @@ fn render_bar_vertical(
     workspace_show_layout: bool,
     dock_items: &[DockItem],
     status: &BarSharedStatus,
+    media: Option<&MediaStatus>,
     hover_idx: Option<usize>,
     show_desktop_tag: Option<i32>,
     dragging_dock: Option<usize>,
@@ -1159,7 +1162,7 @@ fn render_bar_vertical(
     let ws_slot = (pill_w - 4.0).max(16.0);
     let clk_h = (32.0 + pad * 0.7).round();
     let media_ctrl_h = 4.0 + 3.0 * ws_slot + 4.0;
-    let center_total_h = if status.media.is_some() {
+    let center_total_h = if media.is_some() {
         clk_h + gap + media_ctrl_h
     } else {
         clk_h
@@ -1475,7 +1478,7 @@ fn render_bar_vertical(
         by -= gap;
     }
 
-    if let Some(ref media) = status.media {
+    if let Some(media) = media {
         let my = clk_y + clk_h + gap;
         if my + media_ctrl_h <= by - 2.0 {
             let m_pad = 2.0f32;
