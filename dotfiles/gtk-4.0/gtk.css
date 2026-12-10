@@ -50,8 +50,8 @@
     backdrop-filter: none;
   }
 
-  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium),
-  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium):backdrop {
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium):not(.dialog),
+  window.background.csd:not(#desktopwindow):not(#ding-widget-window):not(#testwindow):not(#errorstate):not(.chromium):not(.dialog):backdrop {
     background-color: @wp_win_bg;
     backdrop-filter: none;
   }
@@ -104,14 +104,38 @@
     background-color: @wp_card_bg;
   }
 
-  dialog-host > dialog sheet {
-    background-color: @wp_dialog;
-    backdrop-filter: none;
+  :root {
+    --dialog-bg-color: @wp_dialog;
+    --dialog-fg-color: @wp_fg_main;
+    --popover-bg-color: @wp_popover;
+    --popover-fg-color: @wp_fg_main;
   }
+
+  dialog-host > dialog sheet,
+  dialog > sheet,
+  bottom-sheet > sheet,
+  window.dialog.background.csd,
+  window.dialog.background.csd:backdrop {
+    background-color: @wp_dialog;
+    background-image: none;
+    color: @wp_fg_main;
+  }
+
+  popover > contents,
+  popover > arrow,
   popover.background > contents,
-  popover.background > arrow {
+  popover.background > arrow,
+  popover.menu > contents,
+  popover.menu > arrow,
+  window.background.csd popover > contents,
+  window.background.csd popover > arrow,
+  window.background.csd popover.menu > contents,
+  window.background.csd popover.menu > arrow {
     background-color: @wp_popover;
-    backdrop-filter: none;
+    background-image: none;
+    color: @wp_fg_main;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.55);
   }
 
   .display-container > mathdisplay,
@@ -389,11 +413,34 @@
     background-color: #ffffff;
   }
 
+  :root {
+    --dialog-bg-color: #ffffff;
+    --popover-bg-color: #ffffff;
+  }
+
   dialog-host > dialog sheet,
-  popover.background > contents,
-  popover.background > arrow {
+  dialog > sheet,
+  bottom-sheet > sheet,
+  window.dialog.background.csd,
+  window.dialog.background.csd:backdrop {
     background-color: #ffffff;
-    backdrop-filter: none;
+    background-image: none;
+  }
+
+  popover > contents,
+  popover > arrow,
+  popover.background > contents,
+  popover.background > arrow,
+  popover.menu > contents,
+  popover.menu > arrow,
+  window.background.csd popover > contents,
+  window.background.csd popover > arrow,
+  window.background.csd popover.menu > contents,
+  window.background.csd popover.menu > arrow {
+    background-color: #ffffff;
+    background-image: none;
+    border: 1px solid rgba(0, 0, 0, 0.12);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
   }
 
   .display-container > mathdisplay,
