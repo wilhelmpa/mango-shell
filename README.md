@@ -108,6 +108,9 @@ Sensitive and machine-local configs are excluded in [`.gitignore`](.gitignore) s
 | :--- | :--- |
 | `Super + Space` | Open Application Launcher / Search |
 | `Super + Return` / `Alt + Return` | Open Ghostty Terminal |
+| `Super + B` | Open Brave Browser (`brave-origin`) |
+| `Super + F` | Open Files (`nautilus`) |
+| `Super + T` | Open Text Editor (`gnome-text-editor`) |
 | `Super + Tab` | Toggle Workspace Overview |
 | `Super + Left` / `Super + Right` | Switch Workspace Left / Right |
 | `Ctrl + 1..9` | Jump to Workspace 1–9 |
