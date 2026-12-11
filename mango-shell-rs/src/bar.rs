@@ -1,8 +1,8 @@
 use crate::icons::{draw_icon, IconResolver, UiIcon};
 use crate::render::{Canvas, TextEngine};
 use crate::system::{
-    format_clock, mmsg_dispatch, script_path, spawn_detached, BarEdge, BarStyle, DockIconStyle,
-    MediaStatus, MonitorState, TagState,
+    format_clock, mmsg_dispatch, script_path, spawn_detached, BarEdge, BarNetworkStatus, BarStyle,
+    BarWidgetsConfig, DockIconStyle, MediaStatus, MonitorState, NetworkKind, TagState,
 };
 use crate::theme::{Rgba, Theme};
 use chrono::Local;
@@ -42,6 +42,7 @@ pub enum PillAction {
     StopRecording,
     PowerProfile,
     Brightness,
+    Network,
     Wallpaper,
     Audio,
     MediaPrev,
@@ -64,6 +65,7 @@ pub struct BarSharedStatus {
     pub powerprofile: String,
     pub brightness: String,
     pub audio: String,
+    pub network: BarNetworkStatus,
     pub clock: String,
     pub dnd_enabled: bool,
     pub notif_count: usize,
@@ -79,6 +81,7 @@ impl Default for BarSharedStatus {
             powerprofile: "◆ —".to_string(),
             brightness: "☀ —".to_string(),
             audio: "♪ —".to_string(),
+            network: BarNetworkStatus::default(),
             clock: format_clock(),
             dnd_enabled: false,
             notif_count: 0,
@@ -188,8 +191,10 @@ fn dock_slot_metrics(
     (icon_sz, pill_along)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_status_pills<'a>(
     status: &'a BarSharedStatus,
+    widgets: &BarWidgetsConfig,
     theme: &Theme,
     text: &mut TextEngine,
     square_w: f32,
@@ -197,69 +202,111 @@ fn build_status_pills<'a>(
     icon_pill_w: f32,
     vertical_tall_h: Option<f32>,
 ) -> Vec<StatusPillSpec<'a>> {
-    let mut specs = Vec::with_capacity(7);
+    let mut specs = Vec::with_capacity(8);
     let icon_sz = vertical_tall_h.map(|_| square_w).unwrap_or(icon_pill_w);
-    let measure = |text: &mut TextEngine, ico: Option<UiIcon>, lbl: &str| -> f32 {
-        vertical_tall_h.unwrap_or_else(|| pill_width(text, ico, lbl, square_w, pad_x))
-    };
-
-    specs.push(StatusPillSpec {
-        icon: Some(UiIcon::Power),
-        label: Cow::Borrowed(""),
-        size_hint: icon_sz,
-        bg: theme.popover,
-        fg: theme.fg_main,
-        action: PillAction::Menu("power".into()),
-    });
-    let (aud_ico, aud_lbl) = parse_audio_pill(&status.audio);
-    specs.push(StatusPillSpec {
-        icon: Some(aud_ico),
-        label: Cow::Borrowed(aud_lbl),
-        size_hint: measure(text, Some(aud_ico), aud_lbl),
-        bg: theme.dialog,
-        fg: theme.fg_main,
-        action: PillAction::Audio,
-    });
-    let bri_lbl = strip_leading_symbol(&status.brightness);
-    let bri_bg = if status.night_light_enabled {
-        theme.popover
-    } else {
-        theme.dialog
-    };
-    specs.push(StatusPillSpec {
-        icon: Some(UiIcon::Brightness),
-        label: Cow::Borrowed(bri_lbl),
-        size_hint: measure(text, Some(UiIcon::Brightness), bri_lbl),
-        bg: bri_bg,
-        fg: theme.fg_main,
-        action: PillAction::Brightness,
-    });
-    let (pp_ico, pp_lbl) = parse_powerprofile_pill(&status.powerprofile);
-    let pp_shown = if vertical_tall_h.is_some() { "" } else { pp_lbl };
-    specs.push(StatusPillSpec {
-        icon: Some(pp_ico),
-        label: Cow::Borrowed(pp_shown),
-        size_hint: if vertical_tall_h.is_some() {
+    let make_spec = |text: &mut TextEngine,
+                     ico: UiIcon,
+                     raw_lbl: Cow<'a, str>,
+                     show_lbl: bool,
+                     bg: Rgba,
+                     fg: Rgba,
+                     action: PillAction|
+     -> StatusPillSpec<'a> {
+        let lbl = if show_lbl { raw_lbl } else { Cow::Borrowed("") };
+        let sz = if lbl.is_empty() {
             icon_sz
         } else {
-            pill_width(text, Some(pp_ico), pp_lbl, square_w, pad_x)
-        },
-        bg: theme.dialog,
-        fg: theme.fg_main,
-        action: PillAction::PowerProfile,
-    });
-    let fan_lbl = format_fan_bar_label(&status.fan, vertical_tall_h.is_some());
-    specs.push(StatusPillSpec {
-        icon: Some(UiIcon::Fan),
-        label: Cow::Borrowed(fan_lbl),
-        size_hint: measure(text, Some(UiIcon::Fan), fan_lbl),
-        bg: theme.dialog,
-        fg: theme.fg_main,
-        action: PillAction::Menu("fan".into()),
-    });
+            vertical_tall_h.unwrap_or_else(|| pill_width(text, Some(ico), &lbl, square_w, pad_x))
+        };
+        StatusPillSpec {
+            icon: Some(ico),
+            label: lbl,
+            size_hint: sz,
+            bg,
+            fg,
+            action,
+        }
+    };
+
+    if widgets.show_power {
+        specs.push(StatusPillSpec {
+            icon: Some(UiIcon::Power),
+            label: Cow::Borrowed(""),
+            size_hint: icon_sz,
+            bg: theme.popover,
+            fg: theme.fg_main,
+            action: PillAction::Menu("power".into()),
+        });
+    }
+    if widgets.show_audio {
+        let (aud_ico, aud_lbl) = parse_audio_pill(&status.audio);
+        specs.push(make_spec(
+            text,
+            aud_ico,
+            Cow::Borrowed(aud_lbl),
+            widgets.label_audio,
+            theme.dialog,
+            theme.fg_main,
+            PillAction::Audio,
+        ));
+    }
+    if widgets.show_network {
+        let (net_ico, net_lbl) = parse_network_pill(&status.network, vertical_tall_h.is_some());
+        specs.push(make_spec(
+            text,
+            net_ico,
+            Cow::Owned(net_lbl),
+            widgets.label_network,
+            theme.dialog,
+            theme.fg_main,
+            PillAction::Network,
+        ));
+    }
+    if widgets.show_brightness {
+        let (bri_ico, bri_lbl) = parse_brightness_pill(&status.brightness);
+        let bri_bg = if status.night_light_enabled {
+            theme.popover
+        } else {
+            theme.dialog
+        };
+        specs.push(make_spec(
+            text,
+            bri_ico,
+            Cow::Borrowed(bri_lbl),
+            widgets.label_brightness,
+            bri_bg,
+            theme.fg_main,
+            PillAction::Brightness,
+        ));
+    }
+    if widgets.show_powerprofile {
+        let (pp_ico, pp_lbl) = parse_powerprofile_pill(&status.powerprofile);
+        let pp_show = widgets.label_powerprofile && vertical_tall_h.is_none();
+        specs.push(make_spec(
+            text,
+            pp_ico,
+            Cow::Borrowed(pp_lbl),
+            pp_show,
+            theme.dialog,
+            theme.fg_main,
+            PillAction::PowerProfile,
+        ));
+    }
+    if widgets.show_fan {
+        let (fan_ico, fan_lbl) = parse_fan_pill(&status.fan, vertical_tall_h.is_some());
+        specs.push(make_spec(
+            text,
+            fan_ico,
+            Cow::Borrowed(fan_lbl),
+            widgets.label_fan,
+            theme.dialog,
+            theme.fg_main,
+            PillAction::Menu("fan".into()),
+        ));
+    }
     if let Some(secs) = status.recording_secs {
         let rec_lbl = format!("{:02}:{:02}", secs / 60, secs % 60);
-        let sz = measure(text, Some(UiIcon::Stop), &rec_lbl);
+        let sz = vertical_tall_h.unwrap_or_else(|| pill_width(text, Some(UiIcon::Stop), &rec_lbl, square_w, pad_x));
         specs.push(StatusPillSpec {
             icon: Some(UiIcon::Stop),
             label: Cow::Owned(rec_lbl),
@@ -268,7 +315,7 @@ fn build_status_pills<'a>(
             fg: theme.alert_fg,
             action: PillAction::StopRecording,
         });
-    } else {
+    } else if widgets.show_capture {
         specs.push(StatusPillSpec {
             icon: Some(UiIcon::Camera),
             label: Cow::Borrowed(""),
@@ -278,14 +325,16 @@ fn build_status_pills<'a>(
             action: PillAction::Capture,
         });
     }
-    specs.push(StatusPillSpec {
-        icon: Some(UiIcon::Wallpaper),
-        label: Cow::Borrowed(""),
-        size_hint: icon_sz,
-        bg: theme.dialog,
-        fg: theme.fg_main,
-        action: PillAction::Wallpaper,
-    });
+    if widgets.show_wallpaper {
+        specs.push(StatusPillSpec {
+            icon: Some(UiIcon::Wallpaper),
+            label: Cow::Borrowed(""),
+            size_hint: icon_sz,
+            bg: theme.dialog,
+            fg: theme.fg_main,
+            action: PillAction::Wallpaper,
+        });
+    }
     specs
 }
 
@@ -357,6 +406,39 @@ fn strip_leading_symbol(raw: &str) -> &str {
     trimmed
 }
 
+fn parse_percent_u16(raw: &str) -> Option<u16> {
+    for tok in raw.split_whitespace() {
+        let digits: String = tok.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if !digits.is_empty() && tok.contains('%') {
+            if let Ok(v) = digits.parse::<u16>() {
+                return Some(v);
+            }
+        }
+    }
+    None
+}
+
+fn truncate_pill_label(s: &str, max_chars: usize) -> String {
+    let cnt = s.chars().count();
+    if cnt <= max_chars {
+        s.to_string()
+    } else {
+        let mut out: String = s.chars().take(max_chars.saturating_sub(1)).collect();
+        out.push('…');
+        out
+    }
+}
+
+pub(crate) fn wifi_icon_for_signal(signal: u8) -> UiIcon {
+    if signal >= 67 {
+        UiIcon::WifiHigh
+    } else if signal >= 34 {
+        UiIcon::WifiMid
+    } else {
+        UiIcon::WifiLow
+    }
+}
+
 /// Format fan status text cleanly for horizontal (`"48°C · Auto"`) vs vertical (`"48°C"`) bars.
 pub(crate) fn format_fan_bar_label(raw: &str, vertical: bool) -> &str {
     let clean = strip_leading_symbol(raw);
@@ -364,6 +446,64 @@ pub(crate) fn format_fan_bar_label(raw: &str, vertical: bool) -> &str {
         clean.split('·').next().unwrap_or(clean).trim()
     } else {
         clean
+    }
+}
+
+pub(crate) fn parse_fan_pill(raw: &str, vertical: bool) -> (UiIcon, &str) {
+    let full = strip_leading_symbol(raw);
+    let shown = format_fan_bar_label(raw, vertical);
+    let icon = if full.split_whitespace().any(|t| t == "S0") {
+        UiIcon::FanOff
+    } else if full.split_whitespace().any(|t| matches!(t, "S3" | "S4")) {
+        UiIcon::FanMid
+    } else if full.split_whitespace().any(|t| t == "S5") {
+        UiIcon::FanHigh
+    } else {
+        UiIcon::Fan
+    };
+    (icon, if shown.is_empty() { "—" } else { shown })
+}
+
+pub(crate) fn parse_brightness_pill(raw: &str) -> (UiIcon, &str) {
+    let clean = strip_leading_symbol(raw);
+    let icon = match parse_percent_u16(clean) {
+        Some(0..=35) => UiIcon::BrightnessLow,
+        Some(36..=70) => UiIcon::BrightnessMid,
+        _ => UiIcon::Brightness,
+    };
+    (icon, if clean.is_empty() { "—" } else { clean })
+}
+
+pub(crate) fn parse_network_pill(net: &BarNetworkStatus, vertical: bool) -> (UiIcon, String) {
+    match net.kind {
+        NetworkKind::Ethernet => {
+            let lbl = if vertical {
+                "LAN".to_string()
+            } else if net.label.is_empty() {
+                "Wired".to_string()
+            } else {
+                truncate_pill_label(&net.label, 14)
+            };
+            (UiIcon::Ethernet, lbl)
+        }
+        NetworkKind::Wifi => {
+            let lbl = if vertical {
+                format!("{}%", net.signal)
+            } else if net.label.is_empty() {
+                "Wi-Fi".to_string()
+            } else {
+                truncate_pill_label(&net.label, 14)
+            };
+            (wifi_icon_for_signal(net.signal), lbl)
+        }
+        NetworkKind::Offline => {
+            let lbl = if net.wifi_enabled && !vertical {
+                "Offline".to_string()
+            } else {
+                "Off".to_string()
+            };
+            (UiIcon::WifiOff, lbl)
+        }
     }
 }
 
@@ -380,15 +520,18 @@ fn parse_powerprofile_pill(raw: &str) -> (UiIcon, &str) {
     (icon, if clean.is_empty() { "—" } else { clean })
 }
 
-fn parse_audio_pill(raw: &str) -> (UiIcon, &str) {
+pub(crate) fn parse_audio_pill(raw: &str) -> (UiIcon, &str) {
     let clean = strip_leading_symbol(raw);
     let low = clean.to_lowercase();
     let icon = if low.contains("mute") || raw.contains('🔇') {
         UiIcon::VolumeMute
-    } else if raw.contains('ᛒ') || low.contains("bt") {
-        UiIcon::Bluetooth
     } else {
-        UiIcon::Volume
+        match parse_percent_u16(clean) {
+            Some(0) => UiIcon::VolumeMute,
+            Some(1..=33) => UiIcon::VolumeLow,
+            Some(34..=66) => UiIcon::VolumeMid,
+            _ => UiIcon::Volume,
+        }
     };
     (icon, if clean.is_empty() { "—" } else { clean })
 }
@@ -567,6 +710,7 @@ pub fn render_bar(
     workspace_show_dividers: bool,
     dock_items: &[DockItem],
     status: &BarSharedStatus,
+    bar_widgets: &BarWidgetsConfig,
     media: Option<&MediaStatus>,
     hover_idx: Option<usize>,
     show_desktop_tag: Option<i32>,
@@ -603,6 +747,7 @@ pub fn render_bar(
             workspace_show_dividers,
             dock_items,
             status,
+            bar_widgets,
             media,
             hover_idx,
             show_desktop_tag,
@@ -639,6 +784,7 @@ pub fn render_bar(
         workspace_show_dividers,
         dock_items,
         status,
+        bar_widgets,
         media,
         hover_idx,
         show_desktop_tag,
@@ -677,6 +823,7 @@ fn render_bar_horizontal(
     workspace_show_dividers: bool,
     dock_items: &[DockItem],
     status: &BarSharedStatus,
+    bar_widgets: &BarWidgetsConfig,
     media: Option<&MediaStatus>,
     hover_idx: Option<usize>,
     show_desktop_tag: Option<i32>,
@@ -805,7 +952,7 @@ fn render_bar_horizontal(
             0.0
         };
 
-    let right_specs = build_status_pills(status, theme, text, square_w, pad_x, icon_pill_w, None);
+    let right_specs = build_status_pills(status, bar_widgets, theme, text, square_w, pad_x, icon_pill_w, None);
     let right_total_w = right_specs.iter().map(|s| s.size_hint).sum::<f32>()
         + (right_specs.len().saturating_sub(1) as f32) * gap;
     let dock_gap = (gap - 1.0).max(3.0);
@@ -1259,6 +1406,7 @@ fn render_bar_vertical(
     workspace_show_dividers: bool,
     dock_items: &[DockItem],
     status: &BarSharedStatus,
+    bar_widgets: &BarWidgetsConfig,
     media: Option<&MediaStatus>,
     hover_idx: Option<usize>,
     show_desktop_tag: Option<i32>,
@@ -1339,7 +1487,7 @@ fn render_bar_vertical(
         };
 
     let tall_h = (pill_w + 10.0).max(36.0);
-    let bot_specs = build_status_pills(status, theme, text, pill_w, pad, pill_w, Some(tall_h));
+    let bot_specs = build_status_pills(status, bar_widgets, theme, text, pill_w, pad, pill_w, Some(tall_h));
     let bot_total_h = bot_specs.iter().map(|s| s.size_hint).sum::<f32>()
         + (bot_specs.len().saturating_sub(1) as f32) * gap;
     let dock_gap_v = 4.0f32;
@@ -1729,6 +1877,13 @@ pub fn handle_bar_click(connector: &str, action: &PillAction, right_click: bool)
                 return Some("display".into());
             }
         }
+        PillAction::Network => {
+            if right_click {
+                spawn_detached("nm-connection-editor", &[]);
+            } else {
+                return Some("network".into());
+            }
+        }
         PillAction::Workspace(idx) => {
             if right_click {
                 return Some(format!("workspace:{idx}"));
@@ -1817,14 +1972,89 @@ pub fn handle_bar_workspace_scroll(connector: &str, prev: bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::{dock_slot_metrics, format_fan_bar_label};
-    use crate::system::DockIconStyle;
+    use super::{
+        build_status_pills, dock_slot_metrics, format_fan_bar_label, parse_audio_pill,
+        parse_brightness_pill, parse_fan_pill, parse_network_pill, BarSharedStatus, PillAction,
+    };
+    use crate::icons::UiIcon;
+    use crate::render::TextEngine;
+    use crate::system::{BarNetworkStatus, BarWidgetsConfig, DockIconStyle, NetworkKind};
+    use crate::theme::Theme;
 
     #[test]
     fn fan_label_drops_mode_only_in_vertical_bar() {
         assert_eq!(format_fan_bar_label("❂ 48°C · Auto", true), "48°C");
         assert_eq!(format_fan_bar_label("❂ 48°C · Auto", false), "48°C · Auto");
         assert_eq!(format_fan_bar_label("❂ —", true), "—");
+    }
+
+    #[test]
+    fn dynamic_symbolic_pill_parsers_map_levels() {
+        assert_eq!(parse_audio_pill("♪ Mute").0, UiIcon::VolumeMute);
+        assert_eq!(parse_audio_pill("♪ 0%").0, UiIcon::VolumeMute);
+        assert_eq!(parse_audio_pill("♪ 20% BT").0, UiIcon::VolumeLow);
+        assert_eq!(parse_audio_pill("♪ 55%").0, UiIcon::VolumeMid);
+        assert_eq!(parse_audio_pill("♪ 85%").0, UiIcon::Volume);
+
+        assert_eq!(parse_brightness_pill("☀ 25%").0, UiIcon::BrightnessLow);
+        assert_eq!(parse_brightness_pill("☀ 55%").0, UiIcon::BrightnessMid);
+        assert_eq!(parse_brightness_pill("☀ 90%").0, UiIcon::Brightness);
+
+        assert_eq!(parse_fan_pill("❂ 50°C · S0", false).0, UiIcon::FanOff);
+        assert_eq!(parse_fan_pill("❂ 50°C · S1", false).0, UiIcon::Fan);
+        assert_eq!(parse_fan_pill("❂ 50°C · S3", false).0, UiIcon::FanMid);
+        assert_eq!(parse_fan_pill("❂ 50°C · S5", false).0, UiIcon::FanHigh);
+
+        let eth = BarNetworkStatus {
+            kind: NetworkKind::Ethernet,
+            wifi_enabled: false,
+            signal: 0,
+            label: "eno1".into(),
+            vpn_active: false,
+        };
+        assert_eq!(parse_network_pill(&eth, false), (UiIcon::Ethernet, "eno1".into()));
+
+        let wifi = BarNetworkStatus {
+            kind: NetworkKind::Wifi,
+            wifi_enabled: true,
+            signal: 45,
+            label: "HomeNet".into(),
+            vpn_active: true,
+        };
+        assert_eq!(parse_network_pill(&wifi, false), (UiIcon::WifiMid, "HomeNet".into()));
+    }
+
+    #[test]
+    fn build_status_pills_respects_visibility_and_label_flags() {
+        let mut status = BarSharedStatus::default();
+        status.audio = "♪ 60%".into();
+        status.brightness = "☀ 50%".into();
+        status.powerprofile = "◆ Bal".into();
+        status.fan = "❂ 52°C · S1".into();
+        status.network = BarNetworkStatus {
+            kind: NetworkKind::Wifi,
+            wifi_enabled: true,
+            signal: 80,
+            label: "MyWifi".into(),
+            vpn_active: false,
+        };
+        let theme = Theme::default();
+        let mut text = TextEngine::new();
+
+        // Default: all shown, all labels hidden
+        let specs = build_status_pills(&status, &BarWidgetsConfig::default(), &theme, &mut text, 28.0, 7.0, 29.0, None);
+        assert_eq!(specs.len(), 8);
+        assert!(specs.iter().all(|s| s.label.is_empty()));
+
+        // Enable label on audio + hide fan & wallpaper
+        let mut custom = BarWidgetsConfig::default();
+        custom.label_audio = true;
+        custom.show_fan = false;
+        custom.show_wallpaper = false;
+        let specs2 = build_status_pills(&status, &custom, &theme, &mut text, 28.0, 7.0, 29.0, None);
+        assert_eq!(specs2.len(), 6);
+        let aud = specs2.iter().find(|s| s.action == PillAction::Audio).unwrap();
+        assert_eq!(aud.label, "60%");
     }
 
     #[test]

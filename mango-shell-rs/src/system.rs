@@ -629,12 +629,15 @@ pub struct K12FanState {
     pub level: String,
     pub rpm1: String,
     pub rpm2: String,
+    pub duty1: Option<u8>,
+    pub duty2: Option<u8>,
 }
 
 fn read_sysfs(rel: &str) -> Option<String> {
     fs::read_to_string(Path::new(K12_DEV).join(rel))
         .ok()
         .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
 }
 
 pub fn format_rpm(raw: Option<&str>) -> String {
@@ -657,13 +660,22 @@ pub fn read_fan_state() -> K12FanState {
     if !Path::new(K12_DEV).is_dir() {
         return K12FanState::default();
     }
-    let temp = read_sysfs("temp")
-        .map(|t| format!("{t}°C"))
+    let temp = read_sysfs("temp1/temp")
+        .or_else(|| read_sysfs("temp"))
+        .and_then(|t| t.parse::<i32>().ok())
+        .filter(|&v| (10..120).contains(&v))
+        .map(|v| format!("{v}°C"))
         .unwrap_or_else(|| "—".to_string());
-    let mode = read_sysfs("fan_mode").unwrap_or_else(|| "auto".to_string());
-    let level = read_sysfs("fan_level").unwrap_or_else(|| "—".to_string());
-    let rpm1 = format_rpm(read_sysfs("fan1_rpm").as_deref());
-    let rpm2 = format_rpm(read_sysfs("fan2_rpm").as_deref());
+    let mode = read_sysfs("fan1/mode")
+        .or_else(|| read_sysfs("fan2/mode"))
+        .unwrap_or_else(|| "auto".to_string());
+    let level = read_sysfs("fan1/level")
+        .or_else(|| read_sysfs("fan2/level"))
+        .unwrap_or_else(|| "—".to_string());
+    let rpm1 = format_rpm(read_sysfs("fan1/rpm").as_deref());
+    let rpm2 = format_rpm(read_sysfs("fan2/rpm").as_deref());
+    let duty1 = read_sysfs("fan1/duty").and_then(|d| d.parse::<u8>().ok());
+    let duty2 = read_sysfs("fan2/duty").and_then(|d| d.parse::<u8>().ok());
     K12FanState {
         present: true,
         temp,
@@ -671,6 +683,8 @@ pub fn read_fan_state() -> K12FanState {
         level,
         rpm1,
         rpm2,
+        duty1,
+        duty2,
     }
 }
 
@@ -699,6 +713,338 @@ pub fn apply_fan_mode(spec: &str) -> Result<(), String> {
             msg
         })
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum NetworkKind {
+    Ethernet,
+    Wifi,
+    #[default]
+    Offline,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct BarNetworkStatus {
+    pub kind: NetworkKind,
+    pub wifi_enabled: bool,
+    pub signal: u8,
+    pub label: String,
+    pub vpn_active: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WifiNetwork {
+    pub ssid: String,
+    pub signal: u8,
+    pub security: String,
+    pub active: bool,
+    pub saved: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct NetworkState {
+    pub kind: NetworkKind,
+    pub wifi_enabled: bool,
+    pub active_name: String,
+    pub active_device: String,
+    pub ip_addr: String,
+    pub signal: u8,
+    pub vpn_name: Option<String>,
+    pub ethernet_device: String,
+    pub ethernet_connected: bool,
+    pub ethernet_plugged: bool,
+    pub networks: Vec<WifiNetwork>,
+}
+
+pub fn split_nmcli_terse(line: &str) -> Vec<String> {
+    let mut fields = Vec::new();
+    let mut cur = String::new();
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            if let Some(next) = chars.next() {
+                cur.push(next);
+            } else {
+                cur.push('\\');
+            }
+        } else if c == ':' {
+            fields.push(std::mem::take(&mut cur));
+        } else {
+            cur.push(c);
+        }
+    }
+    fields.push(cur);
+    fields
+}
+
+fn read_device_ipv4(device: &str) -> String {
+    if device.is_empty() {
+        return String::new();
+    }
+    let Some(raw) = run_capture("nmcli", &["-t", "-f", "IP4.ADDRESS", "dev", "show", device]) else {
+        return String::new();
+    };
+    for line in raw.lines() {
+        let fields = split_nmcli_terse(line);
+        if fields.len() >= 2 {
+            let addr = fields[1].trim();
+            if !addr.is_empty() {
+                return addr.split('/').next().unwrap_or(addr).trim().to_string();
+            }
+        }
+    }
+    String::new()
+}
+
+pub fn read_bar_network_status() -> BarNetworkStatus {
+    let wifi_enabled = run_capture("nmcli", &["radio", "wifi"])
+        .map(|s| s.trim().eq_ignore_ascii_case("enabled"))
+        .unwrap_or(false);
+    let mut kind = NetworkKind::Offline;
+    let mut eth_label = String::new();
+    let mut wifi_label = String::new();
+    let mut vpn_active = false;
+    if let Some(raw) = run_capture("nmcli", &["-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "dev", "status"]) {
+        for line in raw.lines() {
+            let f = split_nmcli_terse(line);
+            if f.len() < 4 {
+                continue;
+            }
+            let dtype = f[1].trim();
+            let state = f[2].trim();
+            let conn = f[3].trim();
+            let is_conn = state == "connected" || state.starts_with("connected ");
+            if dtype == "ethernet" && is_conn && kind != NetworkKind::Ethernet {
+                kind = NetworkKind::Ethernet;
+                eth_label = if conn.is_empty() { "Wired".to_string() } else { conn.to_string() };
+            } else if dtype == "wifi" && is_conn && wifi_label.is_empty() {
+                if kind == NetworkKind::Offline {
+                    kind = NetworkKind::Wifi;
+                }
+                wifi_label = conn.to_string();
+            } else if matches!(dtype, "tun" | "vpn" | "wireguard") && is_conn {
+                vpn_active = true;
+            }
+        }
+    }
+    let mut signal = 0u8;
+    if kind == NetworkKind::Wifi {
+        if let Some(raw) = run_capture("nmcli", &["-t", "-f", "IN-USE,SIGNAL", "dev", "wifi", "list", "--rescan", "no"]) {
+            for line in raw.lines() {
+                let f = split_nmcli_terse(line);
+                if f.len() >= 2 && f[0].trim() == "*" {
+                    signal = f[1].trim().parse::<u8>().unwrap_or(0).min(100);
+                    break;
+                }
+            }
+        }
+    }
+    let label = match kind {
+        NetworkKind::Ethernet => eth_label,
+        NetworkKind::Wifi => wifi_label,
+        NetworkKind::Offline => String::new(),
+    };
+    BarNetworkStatus {
+        kind,
+        wifi_enabled,
+        signal,
+        label,
+        vpn_active,
+    }
+}
+
+pub fn read_network_state(rescan: bool) -> NetworkState {
+    let mut st = NetworkState::default();
+    st.wifi_enabled = run_capture("nmcli", &["radio", "wifi"])
+        .map(|s| s.trim().eq_ignore_ascii_case("enabled"))
+        .unwrap_or(false);
+
+    let mut wifi_dev = String::new();
+    let mut wifi_conn = String::new();
+    let mut wifi_connected = false;
+    let mut eth_conn_name = String::new();
+
+    if let Some(raw) = run_capture("nmcli", &["-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "dev", "status"]) {
+        for line in raw.lines() {
+            let f = split_nmcli_terse(line);
+            if f.len() < 4 {
+                continue;
+            }
+            let dev = f[0].trim();
+            let dtype = f[1].trim();
+            let state = f[2].trim();
+            let conn = f[3].trim();
+            let is_conn = state == "connected" || state.starts_with("connected ");
+            if dtype == "ethernet" {
+                if st.ethernet_device.is_empty() || is_conn || state != "unavailable" {
+                    st.ethernet_device = dev.to_string();
+                }
+                if is_conn {
+                    st.ethernet_connected = true;
+                    st.ethernet_plugged = true;
+                    st.ethernet_device = dev.to_string();
+                    eth_conn_name = if conn.is_empty() { "Wired".to_string() } else { conn.to_string() };
+                } else if state != "unavailable" && !state.is_empty() {
+                    st.ethernet_plugged = true;
+                }
+            } else if dtype == "wifi" {
+                if wifi_dev.is_empty() || is_conn {
+                    wifi_dev = dev.to_string();
+                }
+                if is_conn {
+                    wifi_connected = true;
+                    wifi_conn = conn.to_string();
+                }
+            } else if matches!(dtype, "tun" | "vpn" | "wireguard") && is_conn && st.vpn_name.is_none() {
+                st.vpn_name = Some(if conn.is_empty() { dev.to_string() } else { conn.to_string() });
+            }
+        }
+    }
+
+    if st.ethernet_connected {
+        st.kind = NetworkKind::Ethernet;
+        st.active_device = st.ethernet_device.clone();
+        st.active_name = eth_conn_name;
+    } else if wifi_connected {
+        st.kind = NetworkKind::Wifi;
+        st.active_device = wifi_dev;
+        st.active_name = wifi_conn;
+    } else {
+        st.kind = NetworkKind::Offline;
+    }
+
+    if !st.active_device.is_empty() {
+        st.ip_addr = read_device_ipv4(&st.active_device);
+    }
+
+    let mut saved_ssids = HashSet::new();
+    if let Some(raw) = run_capture("nmcli", &["-t", "-f", "NAME,TYPE", "con", "show"]) {
+        for line in raw.lines() {
+            let f = split_nmcli_terse(line);
+            if f.len() >= 2 && f[1].trim() == "802-11-wireless" {
+                let name = f[0].trim();
+                if !name.is_empty() {
+                    saved_ssids.insert(name.to_string());
+                }
+            }
+        }
+    }
+
+    if st.wifi_enabled {
+        let rescan_arg = if rescan { "yes" } else { "no" };
+        if let Some(raw) = run_capture(
+            "nmcli",
+            &["-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "dev", "wifi", "list", "--rescan", rescan_arg],
+        ) {
+            let mut by_ssid: BTreeMap<String, WifiNetwork> = BTreeMap::new();
+            for line in raw.lines() {
+                let f = split_nmcli_terse(line);
+                if f.len() < 4 {
+                    continue;
+                }
+                let active = f[0].trim() == "*";
+                let ssid = f[1].trim().to_string();
+                if ssid.is_empty() {
+                    continue;
+                }
+                let signal = f[2].trim().parse::<u8>().unwrap_or(0).min(100);
+                let security = f[3].trim().to_string();
+                let saved = saved_ssids.contains(&ssid);
+                if active {
+                    st.signal = signal;
+                    if st.kind == NetworkKind::Wifi && st.active_name.is_empty() {
+                        st.active_name = ssid.clone();
+                    }
+                }
+                match by_ssid.get_mut(&ssid) {
+                    Some(prev) => {
+                        if active && !prev.active {
+                            prev.active = true;
+                            prev.signal = prev.signal.max(signal);
+                        } else if signal > prev.signal {
+                            prev.signal = signal;
+                        }
+                        if prev.security.is_empty() && !security.is_empty() {
+                            prev.security = security;
+                        }
+                    }
+                    None => {
+                        by_ssid.insert(
+                            ssid.clone(),
+                            WifiNetwork {
+                                ssid,
+                                signal,
+                                security,
+                                active,
+                                saved,
+                            },
+                        );
+                    }
+                }
+            }
+            let mut nets: Vec<WifiNetwork> = by_ssid.into_values().collect();
+            nets.sort_by(|a, b| {
+                b.active
+                    .cmp(&a.active)
+                    .then_with(|| b.saved.cmp(&a.saved))
+                    .then_with(|| b.signal.cmp(&a.signal))
+                    .then_with(|| a.ssid.to_lowercase().cmp(&b.ssid.to_lowercase()))
+            });
+            st.networks = nets;
+        }
+    }
+    st
+}
+
+fn run_nmcli_action(args: &[&str]) -> Result<(), String> {
+    let out = Command::new("nmcli")
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| e.to_string())?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let msg = if err.is_empty() {
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        } else {
+            err
+        };
+        Err(if msg.is_empty() {
+            "Network command failed.".to_string()
+        } else {
+            msg
+        })
+    }
+}
+
+pub fn set_wifi_enabled(enabled: bool) -> Result<(), String> {
+    run_nmcli_action(&["radio", "wifi", if enabled { "on" } else { "off" }])
+}
+
+pub fn connect_wifi(ssid: &str, password: Option<&str>, saved: bool) -> Result<(), String> {
+    if let Some(pw) = password {
+        return run_nmcli_action(&["dev", "wifi", "connect", ssid, "password", pw]);
+    }
+    if saved && run_nmcli_action(&["con", "up", "id", ssid]).is_ok() {
+        return Ok(());
+    }
+    run_nmcli_action(&["dev", "wifi", "connect", ssid])
+}
+
+pub fn disconnect_network_device(device: &str) -> Result<(), String> {
+    if device.trim().is_empty() {
+        return Err("No active interface.".to_string());
+    }
+    run_nmcli_action(&["dev", "disconnect", device])
+}
+
+pub fn connect_network_device(device: &str) -> Result<(), String> {
+    if device.trim().is_empty() {
+        return Err("No interface found.".to_string());
+    }
+    run_nmcli_action(&["dev", "connect", device])
 }
 
 #[derive(Clone, Debug)]
@@ -1252,7 +1598,7 @@ fn default_night_temp() -> u32 {
 }
 
 fn default_bar_opacity() -> u8 {
-    60
+    50
 }
 
 fn default_bar_tone() -> i8 {
@@ -1268,7 +1614,7 @@ fn default_font_scale() -> u8 {
 }
 
 fn default_dock_size() -> u8 {
-    25
+    36
 }
 
 fn default_widget_opacity() -> u8 {
@@ -1284,11 +1630,11 @@ fn default_icon_scale() -> u8 {
 }
 
 fn default_app_icon_scale() -> u8 {
-    100
+    110
 }
 
 fn default_font_weight() -> u16 {
-    500
+    400
 }
 
 fn default_border_hue() -> u16 {
@@ -1296,11 +1642,11 @@ fn default_border_hue() -> u16 {
 }
 
 fn default_folder_accent_hue() -> u16 {
-    212
+    0
 }
 
 fn default_folder_accent_sat() -> u8 {
-    75
+    0
 }
 
 fn default_widget_padding() -> u8 {
@@ -1308,11 +1654,11 @@ fn default_widget_padding() -> u8 {
 }
 
 fn default_widget_padding_v() -> u8 {
-    5
+    10
 }
 
 fn default_window_gap() -> u8 {
-    8
+    10
 }
 
 fn default_window_opacity() -> u8 {
@@ -1328,7 +1674,7 @@ fn default_fg_muted_light() -> u8 {
 }
 
 fn default_border_radius() -> u8 {
-    12
+    16
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1342,10 +1688,60 @@ pub enum BarStyle {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum DockIconStyle {
-    #[default]
     Active,
     Pill,
+    #[default]
     Icon,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BarWidgetsConfig {
+    #[serde(default = "default_true")]
+    pub show_power: bool,
+    #[serde(default = "default_true")]
+    pub show_audio: bool,
+    #[serde(default)]
+    pub label_audio: bool,
+    #[serde(default = "default_true")]
+    pub show_network: bool,
+    #[serde(default)]
+    pub label_network: bool,
+    #[serde(default = "default_true")]
+    pub show_brightness: bool,
+    #[serde(default)]
+    pub label_brightness: bool,
+    #[serde(default = "default_true")]
+    pub show_powerprofile: bool,
+    #[serde(default)]
+    pub label_powerprofile: bool,
+    #[serde(default = "default_true")]
+    pub show_fan: bool,
+    #[serde(default)]
+    pub label_fan: bool,
+    #[serde(default = "default_true")]
+    pub show_capture: bool,
+    #[serde(default = "default_true")]
+    pub show_wallpaper: bool,
+}
+
+impl Default for BarWidgetsConfig {
+    fn default() -> Self {
+        Self {
+            show_power: true,
+            show_audio: true,
+            label_audio: false,
+            show_network: true,
+            label_network: false,
+            show_brightness: true,
+            label_brightness: false,
+            show_powerprofile: true,
+            label_powerprofile: false,
+            show_fan: true,
+            label_fan: false,
+            show_capture: true,
+            show_wallpaper: true,
+        }
+    }
 }
 
 impl Default for BarStyle {
@@ -1445,11 +1841,11 @@ pub struct ShellConfig {
     pub dock_icon_radius: u8,
     #[serde(default = "default_border_radius")]
     pub border_radius: u8,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub goth_corners: bool,
     #[serde(default)]
     pub bar_auto_hide: bool,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub wallpaper_anim_enabled: bool,
     #[serde(default, skip_serializing)]
     pub calendar_ics_urls: Vec<String>,
@@ -1475,7 +1871,7 @@ pub struct ShellConfig {
     pub border_hue: u16,
     #[serde(default)]
     pub border_sat: u8,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub folder_accent_custom: bool,
     #[serde(default = "default_folder_accent_hue")]
     pub folder_accent_hue: u16,
@@ -1495,7 +1891,7 @@ pub struct ShellConfig {
     pub window_blur_enabled: bool,
     #[serde(default = "default_window_opacity")]
     pub window_opacity: u8,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub window_sync_bar: bool,
     #[serde(default = "default_true")]
     pub fg_main_custom: bool,
@@ -1515,18 +1911,20 @@ pub struct ShellConfig {
     pub fg_muted_light: u8,
     #[serde(default)]
     pub workspace_names: BTreeMap<String, String>,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub workspace_show_names: bool,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub workspace_show_numbers: bool,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub workspace_show_layout: bool,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub workspace_show_dividers: bool,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub apps_grid_view: bool,
     #[serde(default)]
     pub auto_restore_session: bool,
+    #[serde(default)]
+    pub bar_widgets: BarWidgetsConfig,
 }
 
 pub fn compute_workspace_remap(orig_visible: &[i32], target_visible: &[i32]) -> BTreeMap<i32, i32> {
@@ -1553,20 +1951,20 @@ impl Default for ShellConfig {
             tonal_from_wallpaper: false,
             custom_hue: 0,
             custom_sat: 0,
-            bar_opacity: 60,
+            bar_opacity: 50,
             bar_tone: -100,
             blur_enabled: true,
             blur_strength: 15,
             font_scale: 100,
-            dock_size: 25,
+            dock_size: 36,
             bar_edge: BarEdge::Bottom,
             bar_style: BarStyle::Full,
-            dock_icon_style: DockIconStyle::Active,
+            dock_icon_style: DockIconStyle::Icon,
             dock_icon_radius: 0,
-            border_radius: 12,
-            goth_corners: false,
+            border_radius: 16,
+            goth_corners: true,
             bar_auto_hide: false,
-            wallpaper_anim_enabled: true,
+            wallpaper_anim_enabled: false,
             calendar_ics_urls: Vec::new(),
             overlay_border: false,
             inner_border: false,
@@ -1574,22 +1972,22 @@ impl Default for ShellConfig {
             widget_bg_mode: WidgetBgMode::Default,
             widget_tone: 100,
             icon_scale: 100,
-            app_icon_scale: 100,
-            font_weight: 500,
+            app_icon_scale: 110,
+            font_weight: 400,
             border_custom_color: false,
             border_hue: 360,
             border_sat: 0,
-            folder_accent_custom: false,
-            folder_accent_hue: 212,
-            folder_accent_sat: 75,
+            folder_accent_custom: true,
+            folder_accent_hue: 0,
+            folder_accent_sat: 0,
             widget_padding: 7,
-            widget_padding_v: 5,
-            window_gap_inner: 8,
-            window_gap_outer: 8,
+            widget_padding_v: 10,
+            window_gap_inner: 10,
+            window_gap_outer: 10,
             wallpaper_dim: 0,
             window_blur_enabled: true,
             window_opacity: 50,
-            window_sync_bar: true,
+            window_sync_bar: false,
             fg_main_custom: true,
             fg_main_hue: 0,
             fg_main_sat: 0,
@@ -1599,12 +1997,13 @@ impl Default for ShellConfig {
             fg_muted_sat: 0,
             fg_muted_light: 74,
             workspace_names: BTreeMap::new(),
-            workspace_show_names: true,
-            workspace_show_numbers: true,
-            workspace_show_layout: true,
-            workspace_show_dividers: false,
-            apps_grid_view: false,
+            workspace_show_names: false,
+            workspace_show_numbers: false,
+            workspace_show_layout: false,
+            workspace_show_dividers: true,
+            apps_grid_view: true,
             auto_restore_session: false,
+            bar_widgets: BarWidgetsConfig::default(),
         }
     }
 }
@@ -1619,11 +2018,6 @@ impl ShellConfig {
         def.night_light_temp = self.night_light_temp;
         def.calendar_ics_urls = std::mem::take(&mut self.calendar_ics_urls);
         def.workspace_names = std::mem::take(&mut self.workspace_names);
-        def.workspace_show_names = self.workspace_show_names;
-        def.workspace_show_numbers = self.workspace_show_numbers;
-        def.workspace_show_layout = self.workspace_show_layout;
-        def.workspace_show_dividers = self.workspace_show_dividers;
-        def.apps_grid_view = self.apps_grid_view;
         def.auto_restore_session = self.auto_restore_session;
         *self = def;
     }
@@ -1729,27 +2123,37 @@ impl ShellConfig {
             && self.app_icon_scale == d.app_icon_scale
             && self.font_weight == d.font_weight
             && self.border_custom_color == d.border_custom_color
-            && self.border_hue == d.border_hue
-            && self.border_sat == d.border_sat
+            && (!self.border_custom_color
+                || (self.border_hue == d.border_hue && self.border_sat == d.border_sat))
             && self.folder_accent_custom == d.folder_accent_custom
-            && self.folder_accent_hue == d.folder_accent_hue
-            && self.folder_accent_sat == d.folder_accent_sat
+            && (!self.folder_accent_custom
+                || (self.folder_accent_hue == d.folder_accent_hue
+                    && self.folder_accent_sat == d.folder_accent_sat))
             && self.widget_padding == d.widget_padding
             && self.widget_padding_v == d.widget_padding_v
             && self.window_gap_inner == d.window_gap_inner
             && self.window_gap_outer == d.window_gap_outer
             && self.wallpaper_dim == d.wallpaper_dim
-            && self.window_blur_enabled == d.window_blur_enabled
-            && self.window_opacity == d.window_opacity
             && self.window_sync_bar == d.window_sync_bar
+            && (self.window_sync_bar
+                || (self.window_blur_enabled == d.window_blur_enabled
+                    && self.window_opacity == d.window_opacity))
             && self.fg_main_custom == d.fg_main_custom
-            && self.fg_main_hue == d.fg_main_hue
-            && self.fg_main_sat == d.fg_main_sat
-            && self.fg_main_light == d.fg_main_light
+            && (!self.fg_main_custom
+                || (self.fg_main_hue == d.fg_main_hue
+                    && self.fg_main_sat == d.fg_main_sat
+                    && self.fg_main_light == d.fg_main_light))
             && self.fg_muted_custom == d.fg_muted_custom
-            && self.fg_muted_hue == d.fg_muted_hue
-            && self.fg_muted_sat == d.fg_muted_sat
-            && self.fg_muted_light == d.fg_muted_light
+            && (!self.fg_muted_custom
+                || (self.fg_muted_hue == d.fg_muted_hue
+                    && self.fg_muted_sat == d.fg_muted_sat
+                    && self.fg_muted_light == d.fg_muted_light))
+            && self.workspace_show_names == d.workspace_show_names
+            && self.workspace_show_numbers == d.workspace_show_numbers
+            && self.workspace_show_layout == d.workspace_show_layout
+            && self.workspace_show_dividers == d.workspace_show_dividers
+            && self.apps_grid_view == d.apps_grid_view
+            && self.bar_widgets == d.bar_widgets
     }
 }
 
@@ -3617,7 +4021,8 @@ pub fn check_local_imap_mail() -> Option<MailCheckResult> {
 mod tests {
     use super::{
         match_media_player_client, recolor_svg_content, select_media_for_key,
-        select_media_for_monitor, ClientInfo, MediaStatus,
+        select_media_for_monitor, split_nmcli_terse, ClientInfo, DockIconStyle, MediaStatus,
+        ShellConfig,
     };
     use std::collections::HashMap;
 
@@ -3647,8 +4052,8 @@ mod tests {
         use super::{bar_float_margin, BarStyle, ShellConfig};
         let cfg: ShellConfig = serde_json::from_str("{}").expect("default ShellConfig");
         assert_eq!(cfg.bar_style, BarStyle::Full);
-        assert_eq!(cfg.border_radius, 12);
-        assert!(cfg.wallpaper_anim_enabled);
+        assert_eq!(cfg.border_radius, 16);
+        assert!(!cfg.wallpaper_anim_enabled);
         assert_eq!(bar_float_margin(BarStyle::Full, 12), 0);
         assert_eq!(bar_float_margin(BarStyle::Floating, 0), 4);
         assert_eq!(bar_float_margin(BarStyle::Floating, 12), 12);
@@ -3696,28 +4101,28 @@ mod tests {
         cfg.set_workspace_name("DP-3", 1, "   ");
         assert_eq!(cfg.workspace_name("DP-3", 1), None);
 
-        assert!(cfg.workspace_show_names);
-        assert!(cfg.workspace_show_numbers);
-        assert!(cfg.workspace_show_layout);
-        assert!(!cfg.workspace_show_dividers);
-        assert!(!cfg.apps_grid_view);
-        assert_eq!(cfg.dock_icon_style, DockIconStyle::Active);
+        assert!(!cfg.workspace_show_names);
+        assert!(!cfg.workspace_show_numbers);
+        assert!(!cfg.workspace_show_layout);
+        assert!(cfg.workspace_show_dividers);
+        assert!(cfg.apps_grid_view);
+        assert_eq!(cfg.dock_icon_style, DockIconStyle::Icon);
         assert_eq!(cfg.dock_icon_radius, 0);
-        cfg.workspace_show_names = false;
-        cfg.workspace_show_numbers = false;
-        cfg.workspace_show_layout = false;
-        cfg.workspace_show_dividers = true;
-        cfg.apps_grid_view = true;
+        cfg.workspace_show_names = true;
+        cfg.workspace_show_numbers = true;
+        cfg.workspace_show_layout = true;
+        cfg.workspace_show_dividers = false;
+        cfg.apps_grid_view = false;
         cfg.dock_icon_style = DockIconStyle::Pill;
         cfg.dock_icon_radius = 8;
         cfg.auto_restore_session = true;
         let json = serde_json::to_string(&cfg).expect("serialize ShellConfig");
         let parsed: ShellConfig = serde_json::from_str(&json).expect("deserialize ShellConfig");
-        assert!(!parsed.workspace_show_names);
-        assert!(!parsed.workspace_show_numbers);
-        assert!(!parsed.workspace_show_layout);
-        assert!(parsed.workspace_show_dividers);
-        assert!(parsed.apps_grid_view);
+        assert!(parsed.workspace_show_names);
+        assert!(parsed.workspace_show_numbers);
+        assert!(parsed.workspace_show_layout);
+        assert!(!parsed.workspace_show_dividers);
+        assert!(!parsed.apps_grid_view);
         assert_eq!(parsed.dock_icon_style, DockIconStyle::Pill);
         assert_eq!(parsed.dock_icon_radius, 8);
         assert!(parsed.auto_restore_session);
@@ -3997,5 +4402,31 @@ mod tests {
                 .map(|m| m.bus_name.as_str()),
             Some("org.mpris.MediaPlayer2.brave.instance1654")
         );
+    }
+
+    #[test]
+    fn test_split_nmcli_terse_escaped_colons() {
+        assert_eq!(
+            split_nmcli_terse("*:Cafe\\:Wifi\\\\Home:82:WPA2"),
+            vec!["*", "Cafe:Wifi\\Home", "82", "WPA2"]
+        );
+        assert_eq!(split_nmcli_terse("eno1:ethernet:unavailable:"), vec!["eno1", "ethernet", "unavailable", ""]);
+    }
+
+    #[test]
+    fn test_shell_config_defaults_and_bar_widgets() {
+        let cfg = ShellConfig::default();
+        assert!(cfg.is_default_design());
+        assert_eq!(cfg.bar_opacity, 50);
+        assert_eq!(cfg.dock_size, 36);
+        assert_eq!(cfg.dock_icon_style, DockIconStyle::Icon);
+        assert!(cfg.goth_corners);
+        assert!(!cfg.workspace_show_names);
+        assert!(cfg.bar_widgets.show_network);
+        assert!(!cfg.bar_widgets.label_audio);
+        assert!(!cfg.bar_widgets.label_brightness);
+        assert!(!cfg.bar_widgets.label_powerprofile);
+        assert!(!cfg.bar_widgets.label_fan);
+        assert!(!cfg.bar_widgets.label_network);
     }
 }

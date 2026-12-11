@@ -454,12 +454,12 @@ impl AppState {
 
     fn request_status_refresh(&self, target: &str) {
         let list: &[&str] = if target == "all" {
-            &["fan", "powerprofile", "brightness", "audio", "media"]
+            &["fan", "powerprofile", "brightness", "audio", "network", "media"]
         } else {
             &[target]
         };
         for &t in list {
-            if !matches!(t, "fan" | "powerprofile" | "brightness" | "audio" | "media") {
+            if !matches!(t, "fan" | "powerprofile" | "brightness" | "audio" | "network" | "media") {
                 continue;
             }
             {
@@ -480,6 +480,14 @@ impl AppState {
                         set.remove(&key);
                     }
                     let _ = tx.send(BgMessage::MediaPlayers(ms));
+                    return;
+                }
+                if key == "network" {
+                    let net = crate::system::read_bar_network_status();
+                    if let Ok(mut set) = inflight.lock() {
+                        set.remove(&key);
+                    }
+                    let _ = tx.send(BgMessage::NetworkBarStatus(net));
                     return;
                 }
                 let val = match key.as_str() {
@@ -2068,6 +2076,7 @@ impl AppState {
                 self.menu.shell_config.workspace_show_dividers,
                 &bar.dock_items,
                 &self.status,
+                &self.menu.shell_config.bar_widgets,
                 bar_media,
                 bar.hover_idx,
                 show_desk_tag,
@@ -2131,6 +2140,17 @@ impl AppState {
             self.menu.desktop_target_path = saved_desktop_path;
         }
         self.close_capture();
+        if kind == MenuKind::Display {
+            let parsed_bri = self
+                .status
+                .brightness
+                .split_whitespace()
+                .find_map(|tok| tok.strip_suffix('%').and_then(|s| s.parse::<u8>().ok()))
+                .unwrap_or(self.menu.brightness_pct)
+                .clamp(10, 100);
+            self.menu.brightness_pct = parsed_bri;
+            self.menu.brightness_dirty_apply = false;
+        }
         self.menu.open(kind, &self.bg_tx);
 
         let target_bar = preferred_connector
@@ -2839,6 +2859,33 @@ impl AppState {
         match res {
             MenuEventResult::None => {}
             MenuEventResult::Redraw => {
+                if let Some(ref mut mo) = self.menu_overlay {
+                    mo.dirty = true;
+                }
+                self.redraw_menu();
+            }
+            MenuEventResult::RedrawBarsAndMenu => {
+                self.mark_all_bars_dirty();
+                self.redraw_dirty_bars();
+                if let Some(ref mut mo) = self.menu_overlay {
+                    mo.dirty = true;
+                }
+                self.redraw_menu();
+            }
+            MenuEventResult::PreviewBrightness(pct) => {
+                self.status.brightness = format!("☀ {pct}%");
+                self.mark_all_bars_dirty();
+                self.redraw_dirty_bars();
+                if let Some(ref mut mo) = self.menu_overlay {
+                    mo.dirty = true;
+                }
+                self.redraw_menu();
+            }
+            MenuEventResult::ApplyBrightness(pct) => {
+                self.status.brightness = format!("☀ {pct}%");
+                crate::system::spawn_detached(&script_path("brightness.sh"), &["set", &pct.to_string()]);
+                self.mark_all_bars_dirty();
+                self.redraw_dirty_bars();
                 if let Some(ref mut mo) = self.menu_overlay {
                     mo.dirty = true;
                 }
@@ -4941,7 +4988,13 @@ impl PointerHandler for AppState {
                         let was_outer_gap_drag = self.menu.gap_outer_dragging;
                         let was_radius_drag = self.menu.border_radius_dragging;
                         let was_svg_hue_drag = self.menu.svg_hue_dragging;
+                        let was_bri_dirty = self.menu.brightness_dirty_apply;
+                        let bri_pct = self.menu.brightness_pct;
+                        self.menu.brightness_dirty_apply = false;
                         self.menu.stop_slider_drag();
+                        if was_bri_dirty {
+                            self.handle_menu_result(MenuEventResult::ApplyBrightness(bri_pct));
+                        }
                         if was_svg_hue_drag {
                             let h = self.menu.svg_tint.hue;
                             let s = if self.menu.svg_tint.sat == 0 {
@@ -5741,6 +5794,55 @@ fn handle_bg_message(msg: BgMessage, state: &mut AppState) {
                 state.redraw_dirty_bars();
             }
         }
+        BgMessage::NetworkBarStatus(net) => {
+            if state.status.network != net {
+                state.status.network = net;
+                state.mark_all_bars_dirty();
+                state.redraw_dirty_bars();
+            }
+        }
+        BgMessage::NetworkStateLoaded(st) => {
+            state.menu.network_busy = false;
+            state.status.network = crate::system::BarNetworkStatus {
+                kind: st.kind,
+                wifi_enabled: st.wifi_enabled,
+                signal: st.signal,
+                label: st.active_name.clone(),
+                vpn_active: st.vpn_name.is_some(),
+            };
+            state.menu.network_state = st;
+            state.mark_all_bars_dirty();
+            state.redraw_dirty_bars();
+            if state.menu.kind == Some(MenuKind::Network) {
+                state.redraw_menu();
+            }
+        }
+        BgMessage::NetworkActionDone(res, st) => {
+            state.menu.network_busy = false;
+            match res {
+                Ok(()) => {
+                    state.menu.net_pw_ssid = None;
+                    state.menu.net_pw_input.clear();
+                    state.menu.network_status_msg = None;
+                }
+                Err(err) => {
+                    state.menu.network_status_msg = Some(err);
+                }
+            }
+            state.status.network = crate::system::BarNetworkStatus {
+                kind: st.kind,
+                wifi_enabled: st.wifi_enabled,
+                signal: st.signal,
+                label: st.active_name.clone(),
+                vpn_active: st.vpn_name.is_some(),
+            };
+            state.menu.network_state = st;
+            state.mark_all_bars_dirty();
+            state.redraw_dirty_bars();
+            if state.menu.kind == Some(MenuKind::Network) {
+                state.redraw_menu();
+            }
+        }
         BgMessage::MediaPlayers(players) => {
             for p in &players {
                 if p.playing {
@@ -6145,6 +6247,9 @@ fn main() {
             }
             if sec_ticks % 4 == 0 {
                 state.request_status_refresh("fan");
+            }
+            if sec_ticks % 8 == 0 {
+                state.request_status_refresh("network");
             }
             if sec_ticks % 15 == 0 {
                 state.request_status_refresh("powerprofile");

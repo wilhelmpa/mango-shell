@@ -12,20 +12,35 @@ use tiny_skia::{
     FillRule, LineCap, LineJoin, Paint, PathBuilder, Rect, Stroke, Transform,
 };
 
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UiIcon {
     Apps,
     List,
     Fan,
+    FanOff,
+    FanMid,
+    FanHigh,
     FanFull,
     Perf,
     Balanced,
     Eco,
     Brightness,
+    BrightnessMid,
+    BrightnessLow,
     Wallpaper,
     Volume,
+    VolumeMid,
+    VolumeLow,
     VolumeMute,
     Bluetooth,
+    WifiHigh,
+    WifiMid,
+    WifiLow,
+    WifiOff,
+    Ethernet,
+    Lock,
+    Shield,
     Power,
     Minimized,
     Search,
@@ -173,8 +188,16 @@ pub fn draw_icon(canvas: &mut Canvas, icon: UiIcon, cx: f32, cy: f32, size: f32,
                 stroke_path(line, pm);
             }
         }
-        UiIcon::Fan => {
-            stroke_circle_24(12.0, 12.0, 2.4, pm);
+        UiIcon::Fan | UiIcon::FanOff | UiIcon::FanMid | UiIcon::FanHigh => {
+            let scale_f = if matches!(icon, UiIcon::FanMid | UiIcon::FanHigh) {
+                0.76
+            } else {
+                1.0
+            };
+            let ft = |lx: f32, ly: f32| -> (f32, f32) {
+                pt(12.0 + (lx - 12.0) * scale_f, 12.0 + (ly - 12.0) * scale_f)
+            };
+            stroke_circle_24(12.0, 12.0, 2.4 * scale_f, pm);
             for k in 0..4 {
                 let ang = (k as f32) * (PI * 0.5);
                 let cos = ang.cos();
@@ -182,7 +205,7 @@ pub fn draw_icon(canvas: &mut Canvas, icon: UiIcon, cx: f32, cy: f32, size: f32,
                 let rot = |lx: f32, ly: f32| -> (f32, f32) {
                     let dx = lx - 12.0;
                     let dy = ly - 12.0;
-                    pt(12.0 + dx * cos - dy * sin, 12.0 + dx * sin + dy * cos)
+                    ft(12.0 + dx * cos - dy * sin, 12.0 + dx * sin + dy * cos)
                 };
                 let mut pb = PathBuilder::new();
                 let (x0, y0) = rot(12.0, 9.5);
@@ -194,6 +217,31 @@ pub fn draw_icon(canvas: &mut Canvas, icon: UiIcon, cx: f32, cy: f32, size: f32,
                 pb.quad_to(c1x, c1y, x1, y1);
                 pb.quad_to(c2x, c2y, x2, y2);
                 stroke_path(pb, pm);
+            }
+            match icon {
+                UiIcon::FanOff => {
+                    let mut sl = PathBuilder::new();
+                    let (sx0, sy0) = pt(4.5, 4.5);
+                    let (sx1, sy1) = pt(19.5, 19.5);
+                    sl.move_to(sx0, sy0);
+                    sl.line_to(sx1, sy1);
+                    stroke_path(sl, pm);
+                }
+                UiIcon::FanMid => {
+                    for (a0, a1) in [(-35.0f32, 25.0f32), (145.0, 205.0)] {
+                        let mut arc = PathBuilder::new();
+                        push_arc_24(&mut arc, 12.0, 12.0, 9.8, a0, a1, true);
+                        stroke_path(arc, pm);
+                    }
+                }
+                UiIcon::FanHigh => {
+                    for (a0, a1) in [(-42.0f32, 22.0f32), (48.0, 112.0), (138.0, 202.0), (228.0, 292.0)] {
+                        let mut arc = PathBuilder::new();
+                        push_arc_24(&mut arc, 12.0, 12.0, 10.0, a0, a1, true);
+                        stroke_path(arc, pm);
+                    }
+                }
+                _ => {}
             }
         }
         UiIcon::FanFull => {
@@ -280,6 +328,37 @@ pub fn draw_icon(canvas: &mut Canvas, icon: UiIcon, cx: f32, cy: f32, size: f32,
             }
             stroke_path(pb, pm);
         }
+        UiIcon::BrightnessMid => {
+            // Half-filled sun: solid left semicircle + stroked full core + 8 medium rays
+            let mut half = PathBuilder::new();
+            push_arc_24(&mut half, 12.0, 12.0, 4.1, 90.0, 270.0, true);
+            half.close();
+            if let Some(p) = half.finish() {
+                pm.fill_path(&p, &paint, FillRule::Winding, Transform::identity(), None);
+            }
+            stroke_circle_24(12.0, 12.0, 4.1, pm);
+            let mut pb = PathBuilder::new();
+            for k in 0..8 {
+                let rad = (k as f32) * (PI * 0.25);
+                let (x0, y0) = pt(12.0 + 7.2 * rad.cos(), 12.0 + 7.2 * rad.sin());
+                let (x1, y1) = pt(12.0 + 9.4 * rad.cos(), 12.0 + 9.4 * rad.sin());
+                pb.move_to(x0, y0);
+                pb.line_to(x1, y1);
+            }
+            stroke_path(pb, pm);
+        }
+        UiIcon::BrightnessLow => {
+            stroke_circle_24(12.0, 12.0, 3.6, pm);
+            let mut pb = PathBuilder::new();
+            for k in 0..4 {
+                let rad = (k as f32) * (PI * 0.5);
+                let (x0, y0) = pt(12.0 + 6.8 * rad.cos(), 12.0 + 6.8 * rad.sin());
+                let (x1, y1) = pt(12.0 + 8.8 * rad.cos(), 12.0 + 8.8 * rad.sin());
+                pb.move_to(x0, y0);
+                pb.line_to(x1, y1);
+            }
+            stroke_path(pb, pm);
+        }
         UiIcon::Wallpaper => {
             // Crisp landscape image frame (Lucide Image)
             if let Some(frame) = rounded_rect_24(ox, oy, unit, 3.0, 4.0, 18.0, 16.0, 2.8) {
@@ -300,7 +379,7 @@ pub fn draw_icon(canvas: &mut Canvas, icon: UiIcon, cx: f32, cy: f32, size: f32,
             mt.line_to(m4x, m4y);
             stroke_path(mt, pm);
         }
-        UiIcon::Volume | UiIcon::VolumeMute => {
+        UiIcon::Volume | UiIcon::VolumeMid | UiIcon::VolumeLow | UiIcon::VolumeMute => {
             // Speaker cone
             let mut sp = PathBuilder::new();
             let pts = [
@@ -322,24 +401,124 @@ pub fn draw_icon(canvas: &mut Canvas, icon: UiIcon, cx: f32, cy: f32, size: f32,
                 pm.fill_path(&p, &fill_soft, FillRule::Winding, Transform::identity(), None);
                 pm.stroke_path(&p, &paint, &stroke, Transform::identity(), None);
             }
-            if icon == UiIcon::Volume {
-                let mut wv1 = PathBuilder::new();
-                push_arc_24(&mut wv1, 12.0, 12.0, 4.0, -45.0, 45.0, true);
-                stroke_path(wv1, pm);
-                let mut wv2 = PathBuilder::new();
-                push_arc_24(&mut wv2, 12.0, 12.0, 7.2, -50.0, 50.0, true);
-                stroke_path(wv2, pm);
-            } else {
-                let mut xm = PathBuilder::new();
-                let (a0, b0) = pt(15.6, 9.4);
-                let (a1, b1) = pt(20.4, 14.6);
-                let (c0, d0) = pt(20.4, 9.4);
-                let (c1, d1) = pt(15.6, 14.6);
-                xm.move_to(a0, b0);
-                xm.line_to(a1, b1);
-                xm.move_to(c0, d0);
-                xm.line_to(c1, d1);
-                stroke_path(xm, pm);
+            match icon {
+                UiIcon::Volume => {
+                    let mut wv1 = PathBuilder::new();
+                    push_arc_24(&mut wv1, 12.0, 12.0, 4.0, -45.0, 45.0, true);
+                    stroke_path(wv1, pm);
+                    let mut wv2 = PathBuilder::new();
+                    push_arc_24(&mut wv2, 12.0, 12.0, 7.2, -50.0, 50.0, true);
+                    stroke_path(wv2, pm);
+                }
+                UiIcon::VolumeMid => {
+                    let mut wv = PathBuilder::new();
+                    push_arc_24(&mut wv, 12.0, 12.0, 4.6, -42.0, 42.0, true);
+                    stroke_path(wv, pm);
+                }
+                UiIcon::VolumeLow => {
+                    let mut wv = PathBuilder::new();
+                    push_arc_24(&mut wv, 12.0, 12.0, 3.6, -35.0, 35.0, true);
+                    stroke_path(wv, pm);
+                }
+                _ => {
+                    let mut xm = PathBuilder::new();
+                    let (a0, b0) = pt(15.6, 9.4);
+                    let (a1, b1) = pt(20.4, 14.6);
+                    let (c0, d0) = pt(20.4, 9.4);
+                    let (c1, d1) = pt(15.6, 14.6);
+                    xm.move_to(a0, b0);
+                    xm.line_to(a1, b1);
+                    xm.move_to(c0, d0);
+                    xm.line_to(c1, d1);
+                    stroke_path(xm, pm);
+                }
+            }
+        }
+        UiIcon::WifiHigh | UiIcon::WifiMid | UiIcon::WifiLow | UiIcon::WifiOff => {
+            fill_circle_24(12.0, 19.0, 1.4, &paint, pm);
+            let max_arcs = match icon {
+                UiIcon::WifiHigh => 3,
+                UiIcon::WifiMid | UiIcon::WifiOff => 2,
+                _ => 1,
+            };
+            for (idx, radius) in [4.8f32, 8.4, 12.0].into_iter().take(max_arcs).enumerate() {
+                let mut arc = PathBuilder::new();
+                let spread = if idx == 2 { 46.0 } else { 44.0 };
+                push_arc_24(&mut arc, 12.0, 19.0, radius, -90.0 - spread, -90.0 + spread, true);
+                stroke_path(arc, pm);
+            }
+            if icon == UiIcon::WifiOff {
+                let mut sl = PathBuilder::new();
+                let (sx0, sy0) = pt(4.5, 4.5);
+                let (sx1, sy1) = pt(19.5, 19.5);
+                sl.move_to(sx0, sy0);
+                sl.line_to(sx1, sy1);
+                stroke_path(sl, pm);
+            }
+        }
+        UiIcon::Ethernet => {
+            if let Some(top) = rounded_rect_24(ox, oy, unit, 8.5, 3.5, 7.0, 5.0, 1.4) {
+                pm.fill_path(&top, &fill_soft, FillRule::Winding, Transform::identity(), None);
+                pm.stroke_path(&top, &paint, &stroke, Transform::identity(), None);
+            }
+            for rx in [3.5f32, 15.0f32] {
+                if let Some(node) = rounded_rect_24(ox, oy, unit, rx, 15.5, 5.5, 5.0, 1.4) {
+                    pm.fill_path(&node, &fill_soft, FillRule::Winding, Transform::identity(), None);
+                    pm.stroke_path(&node, &paint, &stroke, Transform::identity(), None);
+                }
+            }
+            let mut bus = PathBuilder::new();
+            let (s0x, s0y) = pt(12.0, 8.5);
+            let (s1x, s1y) = pt(12.0, 12.6);
+            let (h0x, h0y) = pt(6.25, 12.6);
+            let (h1x, h1y) = pt(17.75, 12.6);
+            let (l0x, l0y) = pt(6.25, 15.5);
+            let (r0x, r0y) = pt(17.75, 15.5);
+            bus.move_to(s0x, s0y);
+            bus.line_to(s1x, s1y);
+            bus.move_to(h0x, h0y);
+            bus.line_to(h1x, h1y);
+            bus.move_to(h0x, h0y);
+            bus.line_to(l0x, l0y);
+            bus.move_to(h1x, h1y);
+            bus.line_to(r0x, r0y);
+            stroke_path(bus, pm);
+        }
+        UiIcon::Lock => {
+            if let Some(body) = rounded_rect_24(ox, oy, unit, 5.5, 11.0, 13.0, 9.5, 2.2) {
+                pm.fill_path(&body, &fill_soft, FillRule::Winding, Transform::identity(), None);
+                pm.stroke_path(&body, &paint, &stroke, Transform::identity(), None);
+            }
+            let mut shackle = PathBuilder::new();
+            let (s0x, s0y) = pt(8.5, 11.0);
+            let (s1x, s1y) = pt(8.5, 8.0);
+            shackle.move_to(s0x, s0y);
+            shackle.line_to(s1x, s1y);
+            push_arc_24(&mut shackle, 12.0, 8.0, 3.5, 180.0, 360.0, false);
+            let (s2x, s2y) = pt(15.5, 11.0);
+            shackle.line_to(s2x, s2y);
+            stroke_path(shackle, pm);
+        }
+        UiIcon::Shield => {
+            let mut pb = PathBuilder::new();
+            let pts = [
+                (12.0, 3.2),
+                (19.0, 6.2),
+                (19.0, 11.8),
+                (12.0, 20.8),
+                (5.0, 11.8),
+                (5.0, 6.2),
+            ];
+            let (sx, sy) = pt(pts[0].0, pts[0].1);
+            pb.move_to(sx, sy);
+            for &(px, py) in &pts[1..] {
+                let (tx, ty) = pt(px, py);
+                pb.line_to(tx, ty);
+            }
+            pb.close();
+            if let Some(p) = pb.finish() {
+                pm.fill_path(&p, &fill_soft, FillRule::Winding, Transform::identity(), None);
+                pm.stroke_path(&p, &paint, &stroke, Transform::identity(), None);
             }
         }
         UiIcon::Bluetooth => {

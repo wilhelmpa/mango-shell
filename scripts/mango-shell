@@ -99,7 +99,7 @@ case "$cmd" in
         wait_and_send "$msg"
         ;;
     *)
-        echo "Usage: mango-shell {daemon|restart|toggle <menu>|open <menu>|capture|show-desktop [monitor]|restore-minimized [client_id]|media <play-pause|next|prev|stop>|refresh <fan|powerprofile|brightness|audio|media|all>|reload-theme|close|quit}" >&2
+        echo "Usage: mango-shell {daemon|restart|toggle <apps|network|audio|display|fan|powerprofile|wallpaper|calendar|minimized|power|layout>|open <menu>|capture|show-desktop [monitor]|restore-minimized [client_id]|media <play-pause|next|prev|stop>|refresh <fan|powerprofile|brightness|audio|network|media|all>|reload-theme|close|quit}" >&2
         exit 2
         ;;
 esac

@@ -12,7 +12,9 @@ A lightweight, GPU-conscious **Wayland desktop shell** for [MangoWM](https://git
   - Workspace switcher with **drag-and-drop reordering** synchronized to MangoWM, custom workspace names, optional workspace numbers, and layout indicator (`Tile`, `Monocle`, `Deck`, `Vertical`, `Right Tile`).
   - Integrated media pill (MPRIS Play/Pause, Next, Previous), **Show Desktop** button, notification dot on the clock pill, and minimized window indicator.
 - **Design & Glass Panel (`menu.rs`, `theme.rs`)**
-  - 3-tab control center (*Bar*, *Look*, *Wallpaper*) with live previews and persistence in `shell-config.json` & `theme.json`.
+  - 4-tab control center (*Wallpapers*, *Colors & Glass*, *Layout & Font*, *Widgets*) with live previews and persistence in `shell-config.json` & `theme.json`.
+  - Per-widget bar configuration (*Widgets* tab) with independent **Show/Hide** and **Label On/Icon Only** toggles (icon-only by default).
+  - Dynamic symbolic status icons across Power Mode, Brightness (low/half/full sun), Audio (mute/low/mid/high speaker), Fan (off/normal/mid/high), and Network (Ethernet, Wi-Fi signal bars, Offline).
   - Real-time glass tuning (Bar Opacity, Surface Opacity, Bar Scrim, plus compositor blur noise/brightness/saturation synced with MangoWM).
   - **Adaptive**, **Dark**, and **Light** modes with 12 accent presets synced automatically across `mango-shell-rs`, **GTK4**, **GTK3**, **Ghostty**, and **Mako**.
   - Built-in **Colloid folder icon accent tinting** and live `gtk-4.0` CSS color tokens.
@@ -22,7 +24,7 @@ A lightweight, GPU-conscious **Wayland desktop shell** for [MangoWM](https://git
   - Optional hardware-friendly procedural animated overlays for lofi scenes (flickering fireplace, steam, ambient rain/glow) and adaptive accent extraction via `scripts/wallpaper-theme.py`.
 - **Launcher, Search & System Popups (`menu.rs`, `system.rs`)**
   - Application launcher (`Super + Space`) with frecency sorting, inline math evaluator, and fast user file search (`Desktop`, `Documents`, `Downloads` — including German XDG folder fallbacks).
-  - Native **PipeWire / WirePlumber** audio sink & app stream mixer, DDC/CI & internal backlight brightness sliders, native `wlr-gamma-control` **Night Light** (`gamma.rs`), ACPI / laptop fan mode control, `power-profiles-daemon` switcher, and power menu.
+  - Native **NetworkManager (`nmcli`)** popover (Wi-Fi toggle, scan, active IP/VPN badge, inline password prompt, wired Ethernet connect, and `nm-connection-editor` shortcut), **PipeWire / WirePlumber** audio sink & app stream mixer, Display & Night Light popover with **Brightness slider** (`10–100%`) + native `wlr-gamma-control` **Night Light** (`gamma.rs`), K12 / ACPI fan control (`Auto (BIOS)`, `Custom Curve`, Fixed `0–5`), `power-profiles-daemon` switcher, and power menu.
 - **Calendar, Agenda & Email Notifications (`system.rs`, `scripts/mail-check.py`)**
   - Interactive monthly calendar & upcoming agenda popup powered by private `.ics` feeds (`calendar-urls.local.json`, gitignored).
   - Desktop notifications (`mako`) before events (*"Event in 10 min"* / *"Event starting now"*) and unread counter alerts across multiple IMAP accounts (`mail.local.json`, gitignored).
@@ -135,7 +137,7 @@ Trackpad gestures (`3-finger` workspace swipe/overview, `4-finger` directional f
 ```bash
 ~/.config/mango/scripts/mango-shell daemon            # Start daemon if not running
 ~/.config/mango/scripts/mango-shell restart           # Rebuild-safe clean restart (--no-restore)
-~/.config/mango/scripts/mango-shell toggle <menu>     # apps | wallpaper | audio | calendar | notifications | minimized | design | power
+~/.config/mango/scripts/mango-shell toggle <menu>     # apps | network | wallpaper | audio | display | fan | powerprofile | calendar | minimized | power | layout
 ~/.config/mango/scripts/mango-shell capture           # Open capture overlay
 ~/.config/mango/scripts/mango-shell show-desktop      # Toggle desktop visibility
 ~/.config/mango/scripts/mango-shell reload-theme      # Re-apply theme & CSS tokens
@@ -156,7 +158,7 @@ Trackpad gestures (`3-finger` workspace swipe/overview, `4-finger` directional f
 │   └── src/
 │       ├── main.rs              # Daemon entry, Unix socket IPC, bar/menu/desktop coordination & alerts
 │       ├── bar.rs               # Layer-shell edge panel renderer & workspace drag-and-drop
-│       ├── menu.rs              # Popups, 3-tab Design & Glass panel, calendar, audio, wallpaper & power menus
+│       ├── menu.rs              # Popups, 4-tab Design & Widgets panel, network, calendar, audio, fan & power menus
 │       ├── capture.rs           # Screenshot & screen recording overlay (grim / wf-recorder)
 │       ├── desktop.rs           # Desktop icon grid, rubber-band selection & drag-ghost surface
 │       ├── gamma.rs             # Native wlr-gamma-control Night Light controller
