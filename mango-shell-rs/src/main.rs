@@ -161,10 +161,21 @@ struct BarSurface {
     dirty: bool,
     fullscreen_active: bool,
     fullscreen_revealed: bool,
+    auto_hide_revealed: bool,
     reveal_hide_at: Option<Instant>,
     trigger: Option<BarTriggerSurface>,
     frame_pending: bool,
     frame_sent_at: Option<Instant>,
+}
+
+#[derive(Clone, Debug)]
+struct SlidClientState {
+    id: i64,
+    monitor: String,
+    was_floating: bool,
+    was_maximized: bool,
+    dx: i32,
+    dy: i32,
 }
 
 struct MenuOverlay {
@@ -350,7 +361,9 @@ struct AppState {
     hot_corners: Vec<HotCornerSurface>,
     last_hot_corner: Instant,
     show_desktop_tags: HashMap<String, (Vec<i32>, i32, bool, Instant)>,
-    show_desktop_minimized: HashMap<String, Vec<i64>>,
+    show_desktop_slid: HashMap<String, (Vec<SlidClientState>, Arc<AtomicBool>)>,
+    minimized_slide_restore: HashMap<i64, (SlidClientState, Arc<AtomicBool>)>,
+    seen_brave_ids: HashSet<i64>,
     gamma: GammaManager,
 
     desktop: Option<DesktopOverlay>,
@@ -684,6 +697,7 @@ impl AppState {
 
     fn sync_fullscreen_triggers(&mut self) {
         let edge = self.menu.shell_config.bar_edge;
+        let auto_hide = self.menu.shell_config.bar_auto_hide;
         for i in 0..self.bars.len() {
             let conn = self.bars[i].connector.clone();
             let active_tag = self
@@ -696,8 +710,16 @@ impl AppState {
                     && !c.is_minimized
                     && active_tag.map_or(true, |at| c.tags.is_empty() || c.tags.contains(&at))
             });
-            if has_fs && !self.bars[i].fullscreen_active {
-                self.bars[i].fullscreen_active = true;
+            self.bars[i].fullscreen_active = has_fs;
+            if !has_fs && self.bars[i].fullscreen_revealed {
+                self.bars[i].fullscreen_revealed = false;
+                if !self.bars[i].auto_hide_revealed {
+                    self.bars[i].layer.set_layer(Layer::Top);
+                    self.bars[i].layer.commit();
+                }
+            }
+            let want_trigger = has_fs || auto_hide;
+            if want_trigger {
                 if self.bars[i].trigger.is_none() {
                     if let Ok(tpool) = SlotPool::new(3840 * 4 * 4, &self.shm_state) {
                         let tsurf = self.compositor_state.create_surface(&self.qh);
@@ -709,10 +731,10 @@ impl AppState {
                             Some(&self.bars[i].output),
                         );
                         let (anc, m_top, m_right, m_bot, m_left, tw, th) = match edge {
-                            BarEdge::Bottom => (Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT, 0, 6, 0, 6, 0u32, 2u32),
-                            BarEdge::Top => (Anchor::TOP | Anchor::LEFT | Anchor::RIGHT, 0, 6, 0, 6, 0, 2),
-                            BarEdge::Left => (Anchor::LEFT | Anchor::TOP | Anchor::BOTTOM, 6, 0, 6, 0, 2, 0),
-                            BarEdge::Right => (Anchor::RIGHT | Anchor::TOP | Anchor::BOTTOM, 6, 0, 6, 0, 2, 0),
+                            BarEdge::Bottom => (Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT, 0, 12, 0, 12, 0u32, 2u32),
+                            BarEdge::Top => (Anchor::TOP | Anchor::LEFT | Anchor::RIGHT, 0, 12, 0, 12, 0, 2),
+                            BarEdge::Left => (Anchor::LEFT | Anchor::TOP | Anchor::BOTTOM, 12, 0, 12, 0, 2, 0),
+                            BarEdge::Right => (Anchor::RIGHT | Anchor::TOP | Anchor::BOTTOM, 12, 0, 12, 0, 2, 0),
                         };
                         tlayer.set_anchor(anc);
                         tlayer.set_margin(m_top, m_right, m_bot, m_left);
@@ -729,14 +751,15 @@ impl AppState {
                         });
                     }
                 }
-            } else if !has_fs && self.bars[i].fullscreen_active {
-                self.bars[i].fullscreen_active = false;
+            } else {
                 self.bars[i].trigger = None;
                 self.bars[i].reveal_hide_at = None;
-                if self.bars[i].fullscreen_revealed {
+                if self.bars[i].fullscreen_revealed || self.bars[i].auto_hide_revealed {
                     self.bars[i].fullscreen_revealed = false;
+                    self.bars[i].auto_hide_revealed = false;
                     self.bars[i].layer.set_layer(Layer::Top);
                     self.bars[i].layer.commit();
+                    self.bars[i].dirty = true;
                 }
             }
         }
@@ -748,31 +771,40 @@ impl AppState {
         thick: u32,
         style: BarStyle,
         gap_outer: u8,
+        goth_corners: bool,
+        border_radius: u8,
+        auto_hide: bool,
     ) {
         let m = bar_float_margin(style, gap_outer);
+        let ear_r = if goth_corners && style == BarStyle::Full {
+            border_radius.min(24) as u32
+        } else {
+            0
+        };
+        let surf_thick = thick + ear_r;
         match edge {
             BarEdge::Bottom => {
                 layer.set_anchor(Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
-                layer.set_size(0, thick);
+                layer.set_size(0, surf_thick);
                 layer.set_margin(0, m, m, m);
             }
             BarEdge::Top => {
                 layer.set_anchor(Anchor::TOP | Anchor::LEFT | Anchor::RIGHT);
-                layer.set_size(0, thick);
+                layer.set_size(0, surf_thick);
                 layer.set_margin(m, m, 0, m);
             }
             BarEdge::Left => {
                 layer.set_anchor(Anchor::LEFT | Anchor::TOP | Anchor::BOTTOM);
-                layer.set_size(thick, 0);
+                layer.set_size(surf_thick, 0);
                 layer.set_margin(m, 0, m, m);
             }
             BarEdge::Right => {
                 layer.set_anchor(Anchor::RIGHT | Anchor::TOP | Anchor::BOTTOM);
-                layer.set_size(thick, 0);
+                layer.set_size(surf_thick, 0);
                 layer.set_margin(m, m, m, 0);
             }
         }
-        layer.set_exclusive_zone(thick as i32);
+        layer.set_exclusive_zone(if auto_hide { 0 } else { thick as i32 });
         layer.commit();
     }
 
@@ -816,19 +848,40 @@ impl AppState {
         let edge = self.menu.shell_config.bar_edge;
         let style = self.menu.shell_config.bar_style;
         let gap_outer = self.menu.shell_config.window_gap_outer;
+        let goth_corners = self.menu.shell_config.goth_corners;
+        let border_radius = self.menu.shell_config.border_radius;
+        let auto_hide = self.menu.shell_config.bar_auto_hide;
         let thick = bar_thickness(
             edge,
             self.menu.shell_config.dock_size,
             self.menu.shell_config.widget_padding_v,
         );
         for bar in &mut self.bars {
-            Self::apply_bar_surface_config(&bar.layer, edge, thick, style, gap_outer);
+            Self::apply_bar_surface_config(
+                &bar.layer,
+                edge,
+                thick,
+                style,
+                gap_outer,
+                goth_corners,
+                border_radius,
+                auto_hide,
+            );
             bar.trigger = None;
             bar.fullscreen_active = false;
+            bar.auto_hide_revealed = auto_hide && self.menu.kind.is_some();
+            if !auto_hide && !bar.fullscreen_revealed {
+                bar.layer.set_layer(Layer::Top);
+                bar.layer.commit();
+            }
             bar.dirty = true;
         }
         self.sync_fullscreen_triggers();
-        let desk_res = thick + (bar_float_margin(style, gap_outer) as u32);
+        let desk_res = if auto_hide {
+            0
+        } else {
+            thick + (bar_float_margin(style, gap_outer) as u32)
+        };
         if let Some(ref mut d) = self.desktop {
             d.state.set_bar_layout(edge, desk_res);
             d.dirty = true;
@@ -1034,15 +1087,227 @@ impl AppState {
         vp.frame();
     }
 
-    fn restore_minimized_keep_cursor(&self, cid_opt: Option<i64>) {
+    fn slide_clients_offscreen(
+        clients: Vec<SlidClientState>,
+        cancel: Arc<AtomicBool>,
+        prev_mon: Option<String>,
+        conn: String,
+    ) {
+        thread::spawn(move || {
+            mmsg_dispatch_sync(&[&format!("focusmon,{conn}")]);
+            for sc in &clients {
+                let sx = if sc.dx >= 0 {
+                    format!("+{}", sc.dx)
+                } else {
+                    format!("{}", sc.dx)
+                };
+                let sy = if sc.dy >= 0 {
+                    format!("+{}", sc.dy)
+                } else {
+                    format!("{}", sc.dy)
+                };
+                mmsg_dispatch_sync(&[&format!("movewin,{sx},{sy},client,{}", sc.id)]);
+            }
+            for _ in 0..19 {
+                if cancel.load(Ordering::Acquire) {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            if cancel.load(Ordering::Acquire) {
+                return;
+            }
+            for sc in &clients {
+                mmsg_dispatch_sync(&[&format!("minimized,client,{}", sc.id)]);
+            }
+            if let Some(pm) = prev_mon {
+                if pm != conn {
+                    mmsg_dispatch_sync(&[&format!("focusmon,{pm}")]);
+                }
+            }
+        });
+    }
+
+    fn restore_slid_clients(
+        clients: Vec<SlidClientState>,
+        cancel: Arc<AtomicBool>,
+        prev_mon: Option<String>,
+        conn: String,
+        cursor_restore: Option<(CalloopSender<BgMessage>, (f64, f64))>,
+    ) {
+        cancel.store(true, Ordering::Release);
+        thread::spawn(move || {
+            if !conn.is_empty() {
+                mmsg_dispatch_sync(&[&format!("focusmon,{conn}")]);
+            }
+            let live_before = get_all_clients();
+            for sc in &clients {
+                let is_min = live_before
+                    .iter()
+                    .find(|c| c.id == sc.id)
+                    .map_or(true, |c| c.is_minimized);
+                if is_min {
+                    mmsg_dispatch_sync(&[&format!("restore_minimized,client,{}", sc.id)]);
+                }
+            }
+            let live_after = get_all_clients();
+            for sc in &clients {
+                if let Some(lc) = live_after.iter().find(|c| c.id == sc.id) {
+                    if !sc.was_floating {
+                        if lc.is_floating {
+                            mmsg_dispatch_sync(&[&format!("togglefloating,client,{}", sc.id)]);
+                        }
+                        if sc.was_maximized && !lc.is_maximized {
+                            mmsg_dispatch_sync(&[&format!("togglemaximizescreen,client,{}", sc.id)]);
+                        }
+                    } else if lc.is_floating {
+                        let rx = -sc.dx;
+                        let ry = -sc.dy;
+                        let sx = if rx >= 0 { format!("+{rx}") } else { format!("{rx}") };
+                        let sy = if ry >= 0 { format!("+{ry}") } else { format!("{ry}") };
+                        mmsg_dispatch_sync(&[&format!("movewin,{sx},{sy},client,{}", sc.id)]);
+                    }
+                }
+            }
+            if let Some(pm) = prev_mon {
+                if !conn.is_empty() && pm != conn {
+                    mmsg_dispatch_sync(&[&format!("focusmon,{pm}")]);
+                }
+            }
+            if let Some((tx, (cx, cy))) = cursor_restore {
+                thread::sleep(Duration::from_millis(12));
+                let _ = tx.send(BgMessage::RestoreCursorPos(cx, cy));
+                thread::sleep(Duration::from_millis(35));
+                let _ = tx.send(BgMessage::RestoreCursorPos(cx, cy));
+            }
+        });
+    }
+
+    fn minimize_client_downward(&mut self, cid_opt: Option<i64>) {
+        let all_clients = get_all_clients();
+        let target = if let Some(cid) = cid_opt {
+            all_clients
+                .iter()
+                .find(|c| c.id == cid && !c.is_minimized && !c.is_fullscreen)
+        } else {
+            all_clients
+                .iter()
+                .find(|c| c.is_focused && !c.is_minimized && !c.is_fullscreen)
+                .or_else(|| {
+                    all_clients
+                        .iter()
+                        .find(|c| c.is_visible && !c.is_minimized && !c.is_fullscreen)
+                })
+        };
+        let Some(c) = target else {
+            return;
+        };
+        if self.minimized_slide_restore.contains_key(&c.id) {
+            return;
+        }
+        let mon_h = self
+            .monitors_data
+            .get(&c.monitor)
+            .map(|m| m.height)
+            .filter(|&h| h > 0)
+            .unwrap_or_else(|| {
+                get_all_monitors()
+                    .into_iter()
+                    .find(|m| m.name == c.monitor)
+                    .map(|m| m.height)
+                    .filter(|&h| h > 0)
+                    .unwrap_or(1280)
+            });
+        let prev_active_mon = self
+            .monitors_data
+            .values()
+            .find(|m| m.active)
+            .map(|m| m.name.clone());
+        let sc = SlidClientState {
+            id: c.id,
+            monitor: c.monitor.clone(),
+            was_floating: c.is_floating,
+            was_maximized: c.is_maximized,
+            dx: 0,
+            dy: mon_h.max(1280),
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.minimized_slide_restore
+            .insert(c.id, (sc.clone(), Arc::clone(&cancel)));
+        let conn = c.monitor.clone();
+        Self::slide_clients_offscreen(vec![sc], cancel, prev_active_mon, conn);
+    }
+
+    fn restore_minimized_ids(&mut self, cids: Vec<i64>) {
+        let saved_pos = crate::system::get_cursor_pos();
+        let tx = self.bg_tx.clone();
+        let mut slid_groups: HashMap<String, Vec<(SlidClientState, Arc<AtomicBool>)>> = HashMap::new();
+        let mut plain_ids = Vec::new();
+        for cid in cids {
+            if let Some((sc, cancel)) = self.minimized_slide_restore.remove(&cid) {
+                self.show_desktop_slid.retain(|_, (list, _)| {
+                    list.retain(|item| item.id != cid);
+                    !list.is_empty()
+                });
+                slid_groups
+                    .entry(sc.monitor.clone())
+                    .or_default()
+                    .push((sc, cancel));
+            } else {
+                plain_ids.push(cid);
+            }
+        }
+        let mut cursor_arg = saved_pos.map(|pos| (tx.clone(), pos));
+        for (conn, items) in slid_groups {
+            let cancel = items[0].1.clone();
+            for (_, c) in items.iter().skip(1) {
+                c.store(true, Ordering::Release);
+            }
+            let clients: Vec<SlidClientState> = items.into_iter().map(|(s, _)| s).collect();
+            Self::restore_slid_clients(clients, cancel, None, conn, cursor_arg.take());
+        }
+        if !plain_ids.is_empty() {
+            thread::spawn(move || {
+                for cid in plain_ids {
+                    mmsg_dispatch_sync(&["restore_minimized", &format!("client,{cid}")]);
+                }
+                if let Some((tx2, (cx, cy))) = cursor_arg {
+                    thread::sleep(Duration::from_millis(12));
+                    let _ = tx2.send(BgMessage::RestoreCursorPos(cx, cy));
+                    thread::sleep(Duration::from_millis(35));
+                    let _ = tx2.send(BgMessage::RestoreCursorPos(cx, cy));
+                }
+            });
+        }
+    }
+
+    fn restore_minimized_keep_cursor(&mut self, cid_opt: Option<i64>) {
+        if let Some(cid) = cid_opt {
+            self.restore_minimized_ids(vec![cid]);
+            return;
+        }
+        let active_mon = self
+            .monitors_data
+            .values()
+            .find(|m| m.active)
+            .map(|m| m.name.as_str())
+            .unwrap_or("");
+        if let Some(c) = self
+            .clients
+            .iter()
+            .find(|c| c.is_minimized && (active_mon.is_empty() || c.monitor == active_mon))
+            .or_else(|| self.clients.iter().find(|c| c.is_minimized))
+        {
+            let cid = c.id;
+            if self.minimized_slide_restore.contains_key(&cid) {
+                self.restore_minimized_ids(vec![cid]);
+                return;
+            }
+        }
         let saved_pos = crate::system::get_cursor_pos();
         let tx = self.bg_tx.clone();
         thread::spawn(move || {
-            if let Some(cid) = cid_opt {
-                mmsg_dispatch_sync(&["restore_minimized", &format!("client,{cid}")]);
-            } else {
-                mmsg_dispatch_sync(&["restore_minimized"]);
-            }
+            mmsg_dispatch_sync(&["restore_minimized"]);
             if let Some((cx, cy)) = saved_pos {
                 thread::sleep(Duration::from_millis(12));
                 let _ = tx.send(BgMessage::RestoreCursorPos(cx, cy));
@@ -1058,6 +1323,8 @@ impl AppState {
             return;
         };
         let prev_active_mon = all_monitors.iter().find(|m| m.active).map(|m| m.name.clone());
+        let min_mon_x = all_monitors.iter().map(|m| m.x).min().unwrap_or(0);
+        let is_right_mon = all_monitors.len() > 1 && mon.x > min_mon_x;
         let cur_active: Vec<i32> = mon
             .tags
             .iter()
@@ -1080,7 +1347,11 @@ impl AppState {
                 thread::spawn(move || {
                     mmsg_dispatch_sync(&[&format!("focusmon,{conn}")]);
                     if used_carousel_wrap && saved_tags.len() == 1 {
-                        mmsg_dispatch_sync(&["viewtoright,0"]);
+                        mmsg_dispatch_sync(&[if is_right_mon {
+                            "viewtoright,0"
+                        } else {
+                            "viewtoleft,0"
+                        }]);
                     } else {
                         mmsg_dispatch_sync(&[&format!("view,{}", saved_tags[0])]);
                         for &extra in saved_tags.iter().skip(1) {
@@ -1099,28 +1370,18 @@ impl AppState {
             }
         }
 
-        if let Some(saved_ids) = self.show_desktop_minimized.remove(connector) {
-            let to_restore: Vec<i64> = saved_ids
-                .into_iter()
-                .filter(|id| {
-                    self.clients
-                        .iter()
-                        .any(|c| c.id == *id && c.is_minimized)
-                })
-                .collect();
-            if !to_restore.is_empty() {
-                let conn = connector.to_string();
-                let prev_mon = prev_active_mon;
-                thread::spawn(move || {
-                    for cid in to_restore {
-                        mmsg_dispatch_sync(&["restore_minimized", &format!("client,{cid}")]);
-                    }
-                    if let Some(pm) = prev_mon {
-                        if pm != conn {
-                            mmsg_dispatch_sync(&[&format!("focusmon,{pm}")]);
-                        }
-                    }
-                });
+        if let Some((slid_clients, cancel)) = self.show_desktop_slid.remove(connector) {
+            for sc in &slid_clients {
+                self.minimized_slide_restore.remove(&sc.id);
+            }
+            if !slid_clients.is_empty() {
+                Self::restore_slid_clients(
+                    slid_clients,
+                    cancel,
+                    prev_active_mon,
+                    connector.to_string(),
+                    None,
+                );
                 self.mark_all_bars_dirty();
                 self.redraw_dirty_bars();
                 return;
@@ -1132,8 +1393,6 @@ impl AppState {
         if !has_windows {
             return;
         }
-        let min_mon_x = all_monitors.iter().map(|m| m.x).min().unwrap_or(0);
-        let is_right_mon = all_monitors.len() > 1 && mon.x > min_mon_x;
         let cur_first = cur_active.first().copied().unwrap_or(1);
         let max_tag = mon.tags.iter().map(|t| t.index).max().unwrap_or(9);
 
@@ -1155,42 +1414,59 @@ impl AppState {
                         None
                     }
                 })
-                .or_else(|| {
-                    mon.tags
-                        .iter()
-                        .rev()
-                        .find(|t| !t.is_active && t.client_count == 0)
-                        .map(|t| (t.index, false))
-                })
         } else {
             mon.tags
                 .iter()
                 .rev()
-                .find(|t| !t.is_active && t.client_count == 0)
+                .find(|t| !t.is_active && t.client_count == 0 && t.index > cur_first)
                 .map(|t| (t.index, false))
+                .or_else(|| {
+                    if cur_active.as_slice() == [max_tag]
+                        && mon
+                            .tags
+                            .iter()
+                            .find(|t| t.index == 1)
+                            .map_or(false, |t| !t.is_active && t.client_count == 0)
+                    {
+                        Some((1, true))
+                    } else {
+                        None
+                    }
+                })
         };
         let Some((empty_tag, use_carousel_wrap)) = target_opt else {
-            let vis_ids: Vec<i64> = self
-                .clients
-                .iter()
-                .filter(|c| c.monitor == connector && c.is_visible && !c.is_minimized)
-                .map(|c| c.id)
+            let live_clients = get_all_clients();
+            let dx = if is_right_mon {
+                mon.width.max(1920)
+            } else {
+                -mon.width.max(1920)
+            };
+            let slid: Vec<SlidClientState> = live_clients
+                .into_iter()
+                .filter(|c| c.monitor == connector && c.is_visible && !c.is_minimized && !c.is_fullscreen)
+                .map(|c| SlidClientState {
+                    id: c.id,
+                    monitor: connector.to_string(),
+                    was_floating: c.is_floating,
+                    was_maximized: c.is_maximized,
+                    dx,
+                    dy: 0,
+                })
                 .collect();
-            if !vis_ids.is_empty() {
-                self.show_desktop_minimized
-                    .insert(connector.to_string(), vis_ids.clone());
-                let conn = connector.to_string();
-                let prev_mon = prev_active_mon;
-                thread::spawn(move || {
-                    for cid in vis_ids {
-                        mmsg_dispatch_sync(&["minimized", &format!("client,{cid}")]);
-                    }
-                    if let Some(pm) = prev_mon {
-                        if pm != conn {
-                            mmsg_dispatch_sync(&[&format!("focusmon,{pm}")]);
-                        }
-                    }
-                });
+            if !slid.is_empty() {
+                let cancel = Arc::new(AtomicBool::new(false));
+                for sc in &slid {
+                    self.minimized_slide_restore
+                        .insert(sc.id, (sc.clone(), Arc::clone(&cancel)));
+                }
+                self.show_desktop_slid
+                    .insert(connector.to_string(), (slid.clone(), Arc::clone(&cancel)));
+                Self::slide_clients_offscreen(
+                    slid,
+                    cancel,
+                    prev_active_mon,
+                    connector.to_string(),
+                );
                 self.mark_all_bars_dirty();
                 self.redraw_dirty_bars();
             }
@@ -1206,7 +1482,11 @@ impl AppState {
         thread::spawn(move || {
             mmsg_dispatch_sync(&[&format!("focusmon,{conn}")]);
             if use_carousel_wrap {
-                mmsg_dispatch_sync(&["viewtoleft,0"]);
+                if is_right_mon {
+                    mmsg_dispatch_sync(&["viewtoleft,0"]);
+                } else {
+                    mmsg_dispatch_sync(&["viewtoright,0"]);
+                }
             } else {
                 mmsg_dispatch_sync(&[&format!("view,{empty_tag}")]);
             }
@@ -1224,13 +1504,20 @@ impl AppState {
         let Some(conn) = self.desktop.as_ref().map(|d| d.connector.clone()) else {
             return;
         };
-        self.show_desktop_minimized.remove(&conn);
+        self.show_desktop_slid.remove(&conn);
         if let Some((saved_tags, _dt, used_carousel_wrap, _)) =
             self.show_desktop_tags.remove(&conn)
         {
             if used_carousel_wrap && saved_tags.len() == 1 {
+                let min_x = self.monitors_data.values().map(|m| m.x).min().unwrap_or(0);
+                let is_right = self.monitors_data.len() > 1
+                    && self.monitors_data.get(&conn).map_or(false, |m| m.x > min_x);
                 mmsg_dispatch_sync(&[&format!("focusmon,{conn}")]);
-                mmsg_dispatch_sync(&["viewtoright,0"]);
+                mmsg_dispatch_sync(&[if is_right {
+                    "viewtoright,0"
+                } else {
+                    "viewtoleft,0"
+                }]);
             } else if let Some(&first) = saved_tags.first() {
                 mmsg_dispatch_sync(&[&format!("focusmon,{conn}")]);
                 mmsg_dispatch_sync(&[&format!("view,{first}")]);
@@ -1864,6 +2151,27 @@ impl AppState {
                 continue;
             }
             bar.dirty = false;
+            if self.menu.shell_config.bar_auto_hide
+                && !bar.auto_hide_revealed
+                && self.menu.kind.is_none()
+            {
+                if let Ok((buf, data)) = bar.pool.create_buffer(1, 1, 4, wl_shm::Format::Argb8888) {
+                    data.fill(0);
+                    bar.hits.clear();
+                    let surf = bar.layer.wl_surface();
+                    if let Ok(region) = Region::new(&self.compositor_state) {
+                        surf.set_input_region(Some(region.wl_region()));
+                    }
+                    surf.set_buffer_scale(1);
+                    let _ = buf.attach_to(surf);
+                    surf.damage_buffer(0, 0, 1, 1);
+                    surf.frame(&self.qh, surf.clone());
+                    surf.commit();
+                    bar.frame_pending = true;
+                    bar.frame_sent_at = Some(Instant::now());
+                }
+                continue;
+            }
             let mon_data = self
                 .monitors_data
                 .get(&bar.connector)
@@ -1937,6 +2245,8 @@ impl AppState {
                 edge,
                 style,
                 self.menu.shell_config.border_radius,
+                self.menu.shell_config.window_gap_outer,
+                self.menu.shell_config.goth_corners,
                 dock_size,
                 self.menu.shell_config.widget_padding,
                 self.menu.shell_config.widget_padding_v,
@@ -2303,8 +2613,14 @@ impl AppState {
             self.pointer_target = None;
         }
         for bar in &mut self.bars {
-            if bar.fullscreen_revealed && !matches!(self.pointer_target, Some(PointerTarget::Bar(id)) if id == bar.layer.wl_surface().id().protocol_id()) {
-                bar.reveal_hide_at = Some(Instant::now() + Duration::from_millis(350));
+            let on_this_bar = matches!(
+                self.pointer_target,
+                Some(PointerTarget::Bar(id)) if id == bar.layer.wl_surface().id().protocol_id()
+            );
+            if (bar.fullscreen_revealed || (self.menu.shell_config.bar_auto_hide && bar.auto_hide_revealed))
+                && !on_this_bar
+            {
+                bar.reveal_hide_at = Some(Instant::now() + Duration::from_millis(380));
             }
         }
         self.pending_trim = true;
@@ -2846,6 +3162,14 @@ impl AppState {
                 let br = self.menu.shell_config.border_radius;
                 thread::spawn(move || apply_mango_geometry_config(gi, go, br));
             }
+            MenuEventResult::MinimizeClient(cid_opt) => {
+                self.close_menu();
+                self.minimize_client_downward(cid_opt);
+            }
+            MenuEventResult::RestoreMinimizedClients(ids) => {
+                self.close_menu();
+                self.restore_minimized_ids(ids);
+            }
             MenuEventResult::MediaAction(act) => {
                 let conn = self.menu.target_connector.clone();
                 self.trigger_media_action(act, (!conn.is_empty()).then_some(conn.as_str()));
@@ -2946,6 +3270,10 @@ impl AppState {
             }
             "capture" => {
                 self.open_capture(None);
+            }
+            "minimize" => {
+                let cid = parts.get(1).and_then(|s| s.parse::<i64>().ok());
+                self.minimize_client_downward(cid);
             }
             "restore-minimized" => {
                 let cid = parts.get(1).and_then(|s| s.parse::<i64>().ok());
@@ -3220,12 +3548,24 @@ impl OutputHandler for AppState {
         let edge = self.menu.shell_config.bar_edge;
         let style = self.menu.shell_config.bar_style;
         let gap_outer = self.menu.shell_config.window_gap_outer;
+        let goth_corners = self.menu.shell_config.goth_corners;
+        let border_radius = self.menu.shell_config.border_radius;
+        let auto_hide = self.menu.shell_config.bar_auto_hide;
         let thick = bar_thickness(
             edge,
             self.menu.shell_config.dock_size,
             self.menu.shell_config.widget_padding_v,
         );
-        Self::apply_bar_surface_config(&layer, edge, thick, style, gap_outer);
+        Self::apply_bar_surface_config(
+            &layer,
+            edge,
+            thick,
+            style,
+            gap_outer,
+            goth_corners,
+            border_radius,
+            auto_hide,
+        );
 
         self.gamma.add_output(&output, qh);
 
@@ -3289,6 +3629,7 @@ impl OutputHandler for AppState {
             dirty: true,
             fullscreen_active: false,
             fullscreen_revealed: false,
+            auto_hide_revealed: false,
             reveal_hide_at: None,
             trigger: None,
             frame_pending: false,
@@ -3967,7 +4308,7 @@ impl AppState {
             }
             DockState::Focused => {
                 if let Some(cid) = item.client_id {
-                    mmsg_dispatch(&["minimized", &format!("client,{cid}")]);
+                    self.minimize_client_downward(Some(cid));
                 }
             }
             DockState::Running => {
@@ -4406,12 +4747,23 @@ impl PointerHandler for AppState {
                             == Some(sid)
                     }) {
                         b.reveal_hide_at = None;
+                        let mut need_redraw_bars = false;
                         if b.fullscreen_active && !b.fullscreen_revealed {
                             b.fullscreen_revealed = true;
                             b.layer.set_layer(Layer::Overlay);
                             b.layer.commit();
                         }
+                        if self.menu.shell_config.bar_auto_hide && !b.auto_hide_revealed {
+                            b.auto_hide_revealed = true;
+                            b.layer.set_layer(Layer::Overlay);
+                            b.layer.commit();
+                            b.dirty = true;
+                            need_redraw_bars = true;
+                        }
                         self.pointer_target = Some(PointerTarget::BarTrigger(b.connector.clone()));
+                        if need_redraw_bars {
+                            self.redraw_dirty_bars();
+                        }
                     } else if let Some((connector, action)) = self
                         .hot_corners
                         .iter()
@@ -4433,14 +4785,31 @@ impl PointerHandler for AppState {
                 }
                 PointerEventKind::Leave { .. } => {
                     for b in &mut self.bars {
-                        if b.layer.wl_surface().id().protocol_id() == sid {
+                        let is_bar = b.layer.wl_surface().id().protocol_id() == sid;
+                        let is_trig = b
+                            .trigger
+                            .as_ref()
+                            .map(|t| t.layer.wl_surface().id().protocol_id())
+                            == Some(sid);
+                        if is_bar {
                             if b.hover_idx.is_some() {
                                 b.hover_idx = None;
                                 b.dirty = true;
                             }
-                            if b.fullscreen_revealed && self.menu.kind.is_none() {
-                                b.reveal_hide_at = Some(Instant::now() + Duration::from_millis(350));
+                            if (b.fullscreen_revealed
+                                || (self.menu.shell_config.bar_auto_hide && b.auto_hide_revealed))
+                                && self.menu.kind.is_none()
+                                && self.dock_drag.is_none()
+                                && self.ws_drag.is_none()
+                            {
+                                b.reveal_hide_at = Some(Instant::now() + Duration::from_millis(380));
                             }
+                        } else if is_trig
+                            && self.menu.shell_config.bar_auto_hide
+                            && b.auto_hide_revealed
+                            && self.menu.kind.is_none()
+                        {
+                            b.reveal_hide_at = Some(Instant::now() + Duration::from_millis(380));
                         }
                     }
                     self.redraw_dirty_bars();
@@ -4753,6 +5122,7 @@ impl PointerHandler for AppState {
                             || self.menu.gap_outer_dragging
                             || self.menu.border_radius_dragging;
                         let was_outer_gap_drag = self.menu.gap_outer_dragging;
+                        let was_radius_drag = self.menu.border_radius_dragging;
                         let was_svg_hue_drag = self.menu.svg_hue_dragging;
                         self.menu.stop_slider_drag();
                         if was_svg_hue_drag {
@@ -4776,7 +5146,11 @@ impl PointerHandler for AppState {
                         if was_folder_hue_drag {
                             self.sync_folder_accent();
                         }
-                        if was_outer_gap_drag && self.menu.shell_config.bar_style != BarStyle::Full {
+                        if (was_outer_gap_drag && self.menu.shell_config.bar_style != BarStyle::Full)
+                            || (was_radius_drag
+                                && self.menu.shell_config.goth_corners
+                                && self.menu.shell_config.bar_style == BarStyle::Full)
+                        {
                             self.reconfigure_all_bars();
                         }
                         if was_geom_drag {
@@ -5427,6 +5801,23 @@ fn handle_bg_message(msg: BgMessage, state: &mut AppState) {
                         })
                         .collect()
                 };
+            state.seen_brave_ids.retain(|id| clients.iter().any(|c| c.id == *id));
+            for c in &clients {
+                if matches!(c.appid.as_str(), "brave-origin" | "brave-browser")
+                    && !state.seen_brave_ids.contains(&c.id)
+                {
+                    state.seen_brave_ids.insert(c.id);
+                    if !c.is_maximized
+                        && !c.is_fullscreen
+                        && !c.is_minimized
+                        && !c.is_floating
+                        && !c.title.contains("Picture-in-Picture")
+                        && !c.title.contains("Bild-im-Bild")
+                    {
+                        mmsg_dispatch(&[&format!("togglemaximizescreen,client,{}", c.id)]);
+                    }
+                }
+            }
             state.clients = clients;
             if !prev_bar_media.is_empty() {
                 let mut media_changed_any = false;
@@ -5662,6 +6053,11 @@ fn main() {
         .iter()
         .find(|c| c.appid.eq_ignore_ascii_case("brave-mail.google.com__-default"))
         .and_then(|c| crate::system::parse_gmail_unread_from_title(&c.title));
+    let init_brave_ids: HashSet<i64> = initial_clients
+        .iter()
+        .filter(|c| matches!(c.appid.as_str(), "brave-origin" | "brave-browser"))
+        .map(|c| c.id)
+        .collect();
 
     let mut text_engine = TextEngine::new();
     text_engine.set_font_scale_pct(menu_state.shell_config.font_scale);
@@ -5696,7 +6092,9 @@ fn main() {
         hot_corners: Vec::new(),
         last_hot_corner: Instant::now() - Duration::from_secs(10),
         show_desktop_tags: HashMap::new(),
-        show_desktop_minimized: HashMap::new(),
+        show_desktop_slid: HashMap::new(),
+        minimized_slide_restore: HashMap::new(),
+        seen_brave_ids: init_brave_ids,
         gamma,
         desktop: None,
         drag_ghost: None,
@@ -5821,18 +6219,33 @@ fn main() {
     let mut last_sec_tick = Instant::now();
     let _ = loop_handle.insert_source(Timer::from_duration(Duration::from_millis(1000)), move |_, _, state| {
         let now = Instant::now();
-        if state.menu.kind.is_none() {
+        if state.menu.kind.is_none() && state.dock_drag.is_none() && state.ws_drag.is_none() {
+            let mut hide_dirty = false;
             for bar in &mut state.bars {
                 if let Some(deadline) = bar.reveal_hide_at {
                     if now >= deadline {
                         bar.reveal_hide_at = None;
                         if bar.fullscreen_revealed && bar.fullscreen_active {
                             bar.fullscreen_revealed = false;
-                            bar.layer.set_layer(Layer::Top);
-                            bar.layer.commit();
+                            if !bar.auto_hide_revealed {
+                                bar.layer.set_layer(Layer::Top);
+                                bar.layer.commit();
+                            }
+                        }
+                        if bar.auto_hide_revealed && state.menu.shell_config.bar_auto_hide {
+                            bar.auto_hide_revealed = false;
+                            if !bar.fullscreen_revealed {
+                                bar.layer.set_layer(Layer::Top);
+                                bar.layer.commit();
+                            }
+                            bar.dirty = true;
+                            hide_dirty = true;
                         }
                     }
                 }
+            }
+            if hide_dirty {
+                state.redraw_dirty_bars();
             }
         }
 

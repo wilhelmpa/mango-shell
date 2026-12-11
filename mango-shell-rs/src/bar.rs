@@ -220,7 +220,7 @@ fn build_status_pills<'a>(
         fg: theme.fg_main,
         action: PillAction::PowerProfile,
     });
-    let fan_lbl = strip_leading_symbol(&status.fan);
+    let fan_lbl = format_fan_bar_label(&status.fan, vertical_tall_h.is_some());
     specs.push(StatusPillSpec {
         icon: Some(UiIcon::Fan),
         label: Cow::Borrowed(fan_lbl),
@@ -327,6 +327,16 @@ fn strip_leading_symbol(raw: &str) -> &str {
         }
     }
     trimmed
+}
+
+/// Format fan status text cleanly for horizontal (`"48°C · Auto"`) vs vertical (`"48°C"`) bars.
+pub(crate) fn format_fan_bar_label(raw: &str, vertical: bool) -> &str {
+    let clean = strip_leading_symbol(raw);
+    if vertical {
+        clean.split('·').next().unwrap_or(clean).trim()
+    } else {
+        clean
+    }
 }
 
 fn parse_powerprofile_pill(raw: &str) -> (UiIcon, &str) {
@@ -506,6 +516,8 @@ pub fn render_bar(
     edge: BarEdge,
     bar_style: BarStyle,
     border_radius: u8,
+    window_gap_outer: u8,
+    goth_corners: bool,
     dock_size: u8,
     widget_padding: u8,
     widget_padding_v: u8,
@@ -536,6 +548,8 @@ pub fn render_bar(
             edge,
             bar_style,
             border_radius,
+            window_gap_outer,
+            goth_corners,
             dock_size,
             widget_padding,
             widget_padding_v,
@@ -566,6 +580,8 @@ pub fn render_bar(
         edge,
         bar_style,
         border_radius,
+        window_gap_outer,
+        goth_corners,
         dock_size,
         widget_padding,
         widget_padding_v,
@@ -598,6 +614,8 @@ fn render_bar_horizontal(
     edge: BarEdge,
     bar_style: BarStyle,
     border_radius: u8,
+    window_gap_outer: u8,
+    goth_corners: bool,
     dock_size: u8,
     widget_padding: u8,
     widget_padding_v: u8,
@@ -621,9 +639,25 @@ fn render_bar_horizontal(
     dragging_dock: Option<usize>,
     dragging_ws: Option<i32>,
 ) -> Option<RenderedBar> {
+    let ear_r = if goth_corners && bar_style == BarStyle::Full && border_radius > 0 {
+        (border_radius.min(24) as u32).min(height_logical.saturating_sub(24))
+    } else {
+        0
+    };
+    let bar_h_log = height_logical - ear_r;
+    let bar_y_off = if ear_r > 0 && edge == BarEdge::Bottom {
+        ear_r as f32
+    } else {
+        0.0
+    };
     let w = width_logical as f32;
-    let h = height_logical as f32;
+    let h = bar_h_log as f32;
     let vp = widget_padding_v.clamp(0, 10) as f32;
+    let edge_pad = if bar_style == BarStyle::Full {
+        window_gap_outer.min(24) as f32
+    } else {
+        vp.max(4.0)
+    };
     let pill_h = (h - 2.0 * vp).max(18.0).min(h);
     let pill_y = (h - pill_h) * 0.5;
     let square_w = pill_h.min((h - 10.0).max(22.0));
@@ -722,7 +756,7 @@ fn render_bar_horizontal(
 
     let (cap_w, cap_x, clk_x, max_dock_fit) = if bar_style == BarStyle::Dock {
         let left_base_w = icon_pill_w + gap + ws_group_w;
-        let fixed_w = 16.0 + left_base_w + sec_sep_w + center_total_w + sec_sep_w + right_total_w;
+        let fixed_w = (2.0 * edge_pad) + left_base_w + sec_sep_w + center_total_w + sec_sep_w + right_total_w;
         let avail_dock = (w - fixed_w - (gap + 3.0)).max(0.0);
         let fit = if dock_items.is_empty() || avail_dock < dock_pill_w {
             0
@@ -736,21 +770,21 @@ fn render_bar_horizontal(
         };
         let total_dock_w = (fixed_w + dock_area_w).ceil().min(w).max(64.0);
         let dx = ((w - total_dock_w) * 0.5).floor().max(0.0);
-        let cx_rel = 8.0 + left_base_w + dock_area_w + sec_sep_w;
+        let cx_rel = edge_pad + left_base_w + dock_area_w + sec_sep_w;
         (total_dock_w, dx, cx_rel, fit)
     } else {
         (w, 0.0, (w - center_total_w) * 0.5, dock_items.len())
     };
 
-    let mut canvas = Canvas::new(cap_w.round().max(1.0) as u32, height_logical, scale)?;
+    let mut canvas = Canvas::new(cap_w.round().max(1.0) as u32, bar_h_log, scale)?;
     if let Some((bw, bh, rgba)) = blur_backdrop {
-        canvas.blit_rgba(-cap_x, 0.0, w, h, bw, bh, rgba, true);
+        canvas.blit_rgba(-cap_x, -bar_y_off, w, height_logical as f32, bw, bh, rgba, true);
     }
     canvas.fill_rect(0.0, 0.0, cap_w, h, theme.bg);
 
     let mut hits: Vec<HitRect> = Vec::with_capacity(32);
     let cy = h * 0.5;
-    let mut lx = 8.0f32;
+    let mut lx = edge_pad;
 
     // --- Left: Apps (icon-only, symmetric with Power & other icon pills) ---
     draw_pill(
@@ -1027,7 +1061,7 @@ fn render_bar_horizontal(
     });
 
     // --- Right-to-left: Power, Audio, Brightness, PowerProfile, Fan, Capture, Wallpaper ---
-    let mut rx = cap_w - 8.0;
+    let mut rx = cap_w - edge_pad;
     for sp in right_specs {
         rx -= sp.size_hint;
         draw_pill(
@@ -1097,6 +1131,24 @@ fn render_bar_horizontal(
     }
 
     let bar_r = rad_px.min(cap_w * 0.5).min(h * 0.5);
+    if ear_r > 0 {
+        let mut full = Canvas::new(width_logical, height_logical, scale)?;
+        if let Some((bw, bh, rgba)) = blur_backdrop {
+            full.blit_rgba(0.0, 0.0, width_logical as f32, height_logical as f32, bw, bh, rgba, true);
+        }
+        full.fill_rect(0.0, 0.0, width_logical as f32, height_logical as f32, theme.bg);
+        full.apply_goth_corners_mask(edge, ear_r as f32);
+        full.clear_logical_rect(0.0, bar_y_off, width_logical as f32, h);
+        full.blit_canvas(0.0, bar_y_off, &canvas);
+        for hit in hits.iter_mut() {
+            hit.y += bar_y_off;
+        }
+        return Some(RenderedBar {
+            canvas: full,
+            hits,
+            capsule_rect: Some((0, bar_y_off.round() as i32, width_logical as i32, bar_h_log as i32)),
+        });
+    }
     finalize_bar_capsule(
         canvas,
         &mut hits,
@@ -1105,7 +1157,7 @@ fn render_bar_horizontal(
         cap_w,
         h,
         width_logical,
-        height_logical,
+        bar_h_log,
         bar_style,
         bar_r,
         overlay_border,
@@ -1121,6 +1173,8 @@ fn render_bar_vertical(
     edge: BarEdge,
     bar_style: BarStyle,
     border_radius: u8,
+    window_gap_outer: u8,
+    goth_corners: bool,
     dock_size: u8,
     widget_padding: u8,
     widget_padding_v: u8,
@@ -1144,9 +1198,25 @@ fn render_bar_vertical(
     dragging_dock: Option<usize>,
     dragging_ws: Option<i32>,
 ) -> Option<RenderedBar> {
-    let w = width_logical as f32;
+    let ear_r = if goth_corners && bar_style == BarStyle::Full && border_radius > 0 {
+        (border_radius.min(24) as u32).min(width_logical.saturating_sub(24))
+    } else {
+        0
+    };
+    let bar_w_log = width_logical - ear_r;
+    let bar_x_off = if ear_r > 0 && edge == BarEdge::Right {
+        ear_r as f32
+    } else {
+        0.0
+    };
+    let w = bar_w_log as f32;
     let h = height_logical as f32;
     let vp = widget_padding_v.clamp(0, 10) as f32;
+    let edge_pad = if bar_style == BarStyle::Full {
+        window_gap_outer.min(24) as f32
+    } else {
+        vp.max(4.0)
+    };
     let pill_w = (w - 2.0 * vp).max(20.0).min(w);
     let pill_x = (w - pill_w) * 0.5;
     let cx = w * 0.5;
@@ -1200,7 +1270,7 @@ fn render_bar_vertical(
 
     let (cap_h, cap_y, clk_y, max_dock_fit) = if bar_style == BarStyle::Dock {
         let top_base_h = pill_w + gap + ws_group_h;
-        let fixed_h = 16.0 + top_base_h + sec_sep_h + center_total_h + sec_sep_h + bot_total_h;
+        let fixed_h = (2.0 * edge_pad) + top_base_h + sec_sep_h + center_total_h + sec_sep_h + bot_total_h;
         let avail_dock = (h - fixed_h - (gap + 3.0)).max(0.0);
         let fit = if dock_items.is_empty() || avail_dock < dock_pill_h {
             0
@@ -1214,21 +1284,21 @@ fn render_bar_vertical(
         };
         let total_dock_h = (fixed_h + dock_area_h).ceil().min(h).max(64.0);
         let dy = ((h - total_dock_h) * 0.5).floor().max(0.0);
-        let cy_rel = 8.0 + top_base_h + dock_area_h + sec_sep_h;
+        let cy_rel = edge_pad + top_base_h + dock_area_h + sec_sep_h;
         (total_dock_h, dy, cy_rel, fit)
     } else {
         (h, 0.0, (h - center_total_h) * 0.5, dock_items.len())
     };
 
-    let mut canvas = Canvas::new(width_logical, cap_h.round().max(1.0) as u32, scale)?;
+    let mut canvas = Canvas::new(bar_w_log, cap_h.round().max(1.0) as u32, scale)?;
     if let Some((bw, bh, rgba)) = blur_backdrop {
-        canvas.blit_rgba(0.0, -cap_y, w, h, bw, bh, rgba, true);
+        canvas.blit_rgba(-bar_x_off, -cap_y, width_logical as f32, h, bw, bh, rgba, true);
     }
     canvas.fill_rect(0.0, 0.0, w, cap_h, theme.bg);
     let mut hits: Vec<HitRect> = Vec::with_capacity(32);
 
     // --- Top: Apps ---
-    let mut ly = 8.0f32;
+    let mut ly = edge_pad;
     draw_vertical_pill(
         &mut canvas,
         text,
@@ -1454,7 +1524,7 @@ fn render_bar_vertical(
     });
 
     // --- Bottom-to-top: System Pills ---
-    let mut by = cap_h - 8.0;
+    let mut by = cap_h - edge_pad;
     for sp in bot_specs {
         by -= sp.size_hint;
         draw_vertical_pill(
@@ -1518,6 +1588,24 @@ fn render_bar_vertical(
     }
 
     let bar_r = rad_px.min(w * 0.5).min(cap_h * 0.5);
+    if ear_r > 0 {
+        let mut full = Canvas::new(width_logical, height_logical, scale)?;
+        if let Some((bw, bh, rgba)) = blur_backdrop {
+            full.blit_rgba(0.0, 0.0, width_logical as f32, height_logical as f32, bw, bh, rgba, true);
+        }
+        full.fill_rect(0.0, 0.0, width_logical as f32, height_logical as f32, theme.bg);
+        full.apply_goth_corners_mask(edge, ear_r as f32);
+        full.clear_logical_rect(bar_x_off, 0.0, w, height_logical as f32);
+        full.blit_canvas(bar_x_off, 0.0, &canvas);
+        for hit in hits.iter_mut() {
+            hit.x += bar_x_off;
+        }
+        return Some(RenderedBar {
+            canvas: full,
+            hits,
+            capsule_rect: Some((bar_x_off.round() as i32, 0, bar_w_log as i32, height_logical as i32)),
+        });
+    }
     finalize_bar_capsule(
         canvas,
         &mut hits,
@@ -1525,7 +1613,7 @@ fn render_bar_vertical(
         cap_y,
         w,
         cap_h,
-        width_logical,
+        bar_w_log,
         height_logical,
         bar_style,
         bar_r,
@@ -1642,4 +1730,16 @@ pub fn handle_bar_workspace_scroll(connector: &str, prev: bool) {
             "viewtoright,0"
         }]);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_fan_bar_label;
+
+    #[test]
+    fn fan_label_drops_mode_only_in_vertical_bar() {
+        assert_eq!(format_fan_bar_label("❂ 48°C · Auto", true), "48°C");
+        assert_eq!(format_fan_bar_label("❂ 48°C · Auto", false), "48°C · Auto");
+        assert_eq!(format_fan_bar_label("❂ —", true), "—");
+    }
 }

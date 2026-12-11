@@ -1,3 +1,4 @@
+use crate::system::BarEdge;
 use crate::theme::Rgba;
 use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache, Weight};
 use tiny_skia::{
@@ -264,6 +265,112 @@ impl Canvas {
         clip_corner(data, 0..band, (pw - band)..pw, pw_f - r_px, r_px);
         clip_corner(data, (ph - band)..ph, 0..band, r_px, ph_f - r_px);
         clip_corner(data, (ph - band)..ph, (pw - band)..pw, pw_f - r_px, ph_f - r_px);
+    }
+
+    /// Zero out a logical rectangle so overlaying another canvas does not double-blend alpha.
+    pub fn clear_logical_rect(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let sc = self.scale.max(1) as f32;
+        let pw = self.pixmap.width() as usize;
+        let ph = self.pixmap.height() as usize;
+        let x0 = ((x * sc).floor().max(0.0) as usize).min(pw);
+        let y0 = ((y * sc).floor().max(0.0) as usize).min(ph);
+        let x1 = (((x + w) * sc).ceil().max(0.0) as usize).min(pw);
+        let y1 = (((y + h) * sc).ceil().max(0.0) as usize).min(ph);
+        let data = self.pixmap.data_mut();
+        for py in y0..y1 {
+            let row = py * pw * 4;
+            for px in x0..x1 {
+                let idx = row + px * 4;
+                data[idx] = 0;
+                data[idx + 1] = 0;
+                data[idx + 2] = 0;
+                data[idx + 3] = 0;
+            }
+        }
+    }
+
+    /// Mask an `ear_r`-thick inner band next to `edge` into two concave corner "ears" matching
+    /// MangoWM's `border_radius`, leaving the middle span completely transparent.
+    pub fn apply_goth_corners_mask(&mut self, edge: BarEdge, ear_r: f32) {
+        let pw = self.pixmap.width() as usize;
+        let ph = self.pixmap.height() as usize;
+        let sc = self.scale.max(1) as f32;
+        let r_px = (ear_r * sc).max(0.0);
+        if r_px <= 0.5 || pw == 0 || ph == 0 {
+            return;
+        }
+        let pw_f = pw as f32;
+        let ph_f = ph as f32;
+        let band = (r_px.ceil() as usize).min(pw).min(ph);
+        let data = self.pixmap.data_mut();
+        let mask_px = |data: &mut [u8], idx: usize, cov: f32| {
+            if cov <= 0.0 {
+                data[idx] = 0;
+                data[idx + 1] = 0;
+                data[idx + 2] = 0;
+                data[idx + 3] = 0;
+            } else if cov < 1.0 {
+                data[idx] = ((data[idx] as f32) * cov).round() as u8;
+                data[idx + 1] = ((data[idx + 1] as f32) * cov).round() as u8;
+                data[idx + 2] = ((data[idx + 2] as f32) * cov).round() as u8;
+                data[idx + 3] = ((data[idx + 3] as f32) * cov).round() as u8;
+            }
+        };
+        let ear_cov = |fx: f32, fy: f32, cx: f32, cy: f32| -> f32 {
+            let dx = fx - cx;
+            let dy = fy - cy;
+            let dist = (dx * dx + dy * dy).sqrt() - r_px;
+            (dist + 0.5).clamp(0.0, 1.0)
+        };
+
+        match edge {
+            BarEdge::Bottom | BarEdge::Top => {
+                let y_range = if edge == BarEdge::Bottom {
+                    0..band
+                } else {
+                    (ph - band)..ph
+                };
+                let cy = if edge == BarEdge::Bottom { 0.0 } else { ph_f };
+                for py in y_range {
+                    let fy = py as f32 + 0.5;
+                    let row_off = py * pw * 4;
+                    for px in 0..pw {
+                        let fx = px as f32 + 0.5;
+                        let cov = if fx < r_px {
+                            ear_cov(fx, fy, r_px, cy)
+                        } else if fx >= pw_f - r_px {
+                            ear_cov(fx, fy, pw_f - r_px, cy)
+                        } else {
+                            0.0
+                        };
+                        mask_px(data, row_off + px * 4, cov);
+                    }
+                }
+            }
+            BarEdge::Left | BarEdge::Right => {
+                let x_range = if edge == BarEdge::Right {
+                    0..band
+                } else {
+                    (pw - band)..pw
+                };
+                let cx = if edge == BarEdge::Right { 0.0 } else { pw_f };
+                for py in 0..ph {
+                    let fy = py as f32 + 0.5;
+                    let row_off = py * pw * 4;
+                    for px in x_range.clone() {
+                        let fx = px as f32 + 0.5;
+                        let cov = if fy < r_px {
+                            ear_cov(fx, fy, cx, r_px)
+                        } else if fy >= ph_f - r_px {
+                            ear_cov(fx, fy, cx, ph_f - r_px)
+                        } else {
+                            0.0
+                        };
+                        mask_px(data, row_off + px * 4, cov);
+                    }
+                }
+            }
+        }
     }
 
     pub fn stroke_rounded_rect(
@@ -601,4 +708,47 @@ fn rounded_rect_path(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<tiny_skia
     pb.cubic_to(x, y + r - k, x + r - k, y, x + r, y);
     pb.close();
     pb.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn goth_corners_mask_preserves_ears_and_clears_center() {
+        for edge in [BarEdge::Bottom, BarEdge::Top, BarEdge::Left, BarEdge::Right] {
+            let mut canvas = Canvas::new(120, 50, 1).unwrap();
+            canvas.fill_rect(0.0, 0.0, 120.0, 50.0, Rgba::new(20, 20, 20, 200));
+            canvas.apply_goth_corners_mask(edge, 12.0);
+            let alpha_at = |x: usize, y: usize| -> u8 {
+                canvas.pixmap.data()[(y * 120 + x) * 4 + 3]
+            };
+            match edge {
+                BarEdge::Bottom => {
+                    assert_eq!(alpha_at(60, 4), 0, "center gap must be transparent");
+                    assert_eq!(alpha_at(0, 11), 200, "outer left ear must stay opaque");
+                    assert_eq!(alpha_at(119, 11), 200, "outer right ear must stay opaque");
+                    assert_eq!(alpha_at(60, 25), 200, "bar strip must stay untouched");
+                }
+                BarEdge::Top => {
+                    assert_eq!(alpha_at(60, 44), 0);
+                    assert_eq!(alpha_at(0, 38), 200);
+                    assert_eq!(alpha_at(119, 38), 200);
+                    assert_eq!(alpha_at(60, 10), 200);
+                }
+                BarEdge::Left => {
+                    assert_eq!(alpha_at(115, 25), 0);
+                    assert_eq!(alpha_at(108, 0), 200);
+                    assert_eq!(alpha_at(108, 49), 200);
+                    assert_eq!(alpha_at(10, 25), 200);
+                }
+                BarEdge::Right => {
+                    assert_eq!(alpha_at(4, 25), 0);
+                    assert_eq!(alpha_at(11, 0), 200);
+                    assert_eq!(alpha_at(11, 49), 200);
+                    assert_eq!(alpha_at(60, 25), 200);
+                }
+            }
+        }
+    }
 }

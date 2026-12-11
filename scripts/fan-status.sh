@@ -24,7 +24,7 @@ l2="$(cat "$DEV/fan2/level" 2>/dev/null || true)"
 if [ "$m1" = "auto" ] && [ "$m2" = "auto" ]; then
     echo "❂ ${temp} · Auto"
 elif [ "$m1" = "curve" ] && [ "$m2" = "curve" ]; then
-    echo "❂ ${temp} · Kurve"
+    echo "❂ ${temp} · Curve"
 elif [ "$m1" = "fixed" ] && [ "$m2" = "fixed" ] && [ -n "$l1" ] && [ "$l1" = "$l2" ]; then
     echo "❂ ${temp} · S${l1}"
 else

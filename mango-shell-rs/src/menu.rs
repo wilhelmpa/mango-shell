@@ -180,6 +180,8 @@ pub enum MenuHitAction {
     SetFontWeight(u16),
     SetBarEdge(BarEdge),
     SetBarStyle(BarStyle),
+    ToggleGothCorners,
+    ToggleBarAutoHide,
     ToggleWallpaperAnim,
     SetWallpaperTab(WallpaperTab),
     DesktopOpen,
@@ -236,6 +238,8 @@ pub enum MenuEventResult {
     ApplyWallpaperAnim,
     ApplyFolderAccent,
     ApplyAllDesign,
+    MinimizeClient(Option<i64>),
+    RestoreMinimizedClients(Vec<i64>),
     MediaAction(&'static str),
     ActivateNotif(String, String, String),
     DesktopOpen(Option<PathBuf>),
@@ -3084,7 +3088,7 @@ impl MenuState {
         let total_h: u32 = if self.wp_tab == WallpaperTab::Colors {
             636
         } else if self.wp_tab == WallpaperTab::Layout {
-            636
+            646
         } else if has_svg_tint {
             562
         } else {
@@ -4342,9 +4346,9 @@ impl MenuState {
                 self.fg_main_hue_slider = main_slider_out;
                 self.fg_muted_hue_slider = muted_slider_out;
 
-                // Card 2: BAR & DOCK (y = 286, h = 148)
+                // Card 2: BAR & DOCK (y = 286, h = 184)
                 let c2_y = c1_y + c1_h + 8.0;
-                let c2_h = 148.0f32;
+                let c2_h = 184.0f32;
                 Self::draw_section_card(&mut canvas, text, pad_x, c2_y, inner_w, c2_h, "BAR & DOCK", theme, card_bd);
 
                 let tri_gap = 10.0f32;
@@ -4461,6 +4465,39 @@ impl MenuState {
                         h: 28.0,
                         list_idx: None,
                         action: MenuHitAction::SetBarStyle(*st_val),
+                    });
+                }
+
+                let opt_y = c2_y + 144.0;
+                canvas.draw_text_left(text, "Options", in_x + 2.0, opt_y + 14.0, 12.0, theme.fg_soft, None);
+                let opt_w = (((in_x + in_w) - chips_x - chip_gap) / 2.0).floor();
+                for (oi, (lbl, act_on, opt_act)) in [
+                    ("Goth Corners", self.shell_config.goth_corners, MenuHitAction::ToggleGothCorners),
+                    ("Auto-Hide", self.shell_config.bar_auto_hide, MenuHitAction::ToggleBarAutoHide),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let bx = chips_x + (oi as f32) * (opt_w + chip_gap);
+                    let hidx = self.hits.len();
+                    let hov = self.hover_hit == Some(hidx);
+                    let cbg = if act_on {
+                        theme.active_bg
+                    } else if hov {
+                        theme.hover_btn
+                    } else {
+                        theme.popover
+                    };
+                    let cfg = if act_on { theme.fg_dark } else { theme.fg_soft };
+                    canvas.fill_rounded_rect(bx, opt_y, opt_w, 28.0, 7.0, cbg);
+                    canvas.draw_text_center(text, lbl, bx + opt_w * 0.5, opt_y + 14.0, 11.5, cfg, None);
+                    self.hits.push(MenuHit {
+                        x: bx,
+                        y: opt_y,
+                        w: opt_w,
+                        h: 28.0,
+                        list_idx: None,
+                        action: opt_act,
                     });
                 }
 
@@ -5173,7 +5210,7 @@ impl MenuState {
                     if self.shell_config.bar_style != BarStyle::Full {
                         return MenuEventResult::ApplyBarLayout;
                     }
-                    return MenuEventResult::Redraw;
+                    return MenuEventResult::ApplyTheme;
                 }
             }
             return MenuEventResult::None;
@@ -5187,6 +5224,9 @@ impl MenuState {
                 if self.shell_config.border_radius != br {
                     self.shell_config.border_radius = br;
                     save_shell_config(&self.shell_config);
+                    if self.shell_config.goth_corners && self.shell_config.bar_style == BarStyle::Full {
+                        return MenuEventResult::ApplyBarLayout;
+                    }
                     return MenuEventResult::ApplyTheme;
                 }
             }
@@ -5333,10 +5373,7 @@ impl MenuState {
                 });
                 MenuEventResult::Close
             }
-            MenuHitAction::MinimizeClient(cid) => {
-                mmsg_dispatch(&["minimized", &format!("client,{cid}")]);
-                MenuEventResult::Close
-            }
+            MenuHitAction::MinimizeClient(cid) => MenuEventResult::MinimizeClient(Some(cid)),
             MenuHitAction::CloseClient(cid) => {
                 mmsg_dispatch(&["killclient", &format!("client,{cid}")]);
                 MenuEventResult::Close
@@ -5672,6 +5709,19 @@ impl MenuState {
                 }
                 MenuEventResult::None
             }
+            MenuHitAction::ToggleGothCorners => {
+                self.shell_config.goth_corners = !self.shell_config.goth_corners;
+                if self.shell_config.goth_corners && self.shell_config.bar_style != BarStyle::Full {
+                    self.shell_config.bar_style = BarStyle::Full;
+                }
+                save_shell_config(&self.shell_config);
+                MenuEventResult::ApplyBarLayout
+            }
+            MenuHitAction::ToggleBarAutoHide => {
+                self.shell_config.bar_auto_hide = !self.shell_config.bar_auto_hide;
+                save_shell_config(&self.shell_config);
+                MenuEventResult::ApplyBarLayout
+            }
             MenuHitAction::ToggleWallpaperAnim => {
                 self.shell_config.wallpaper_anim_enabled = !self.shell_config.wallpaper_anim_enabled;
                 save_shell_config(&self.shell_config);
@@ -5746,46 +5796,9 @@ impl MenuState {
                     MenuEventResult::Redraw
                 }
             }
-            MenuHitAction::MinimizeFocused => {
-                mmsg_dispatch(&["minimized"]);
-                MenuEventResult::Close
-            }
-            MenuHitAction::RestoreMinimized(cid) => {
-                let saved_pos = crate::system::get_cursor_pos();
-                let tx = bg_tx.clone();
-                thread::spawn(move || {
-                    crate::system::mmsg_dispatch_sync(&[
-                        "restore_minimized",
-                        &format!("client,{cid}"),
-                    ]);
-                    if let Some((cx, cy)) = saved_pos {
-                        std::thread::sleep(std::time::Duration::from_millis(12));
-                        let _ = tx.send(BgMessage::RestoreCursorPos(cx, cy));
-                        std::thread::sleep(std::time::Duration::from_millis(35));
-                        let _ = tx.send(BgMessage::RestoreCursorPos(cx, cy));
-                    }
-                });
-                MenuEventResult::Close
-            }
-            MenuHitAction::RestoreAllMinimized(ids) => {
-                let saved_pos = crate::system::get_cursor_pos();
-                let tx = bg_tx.clone();
-                thread::spawn(move || {
-                    for cid in ids {
-                        crate::system::mmsg_dispatch_sync(&[
-                            "restore_minimized",
-                            &format!("client,{cid}"),
-                        ]);
-                    }
-                    if let Some((cx, cy)) = saved_pos {
-                        std::thread::sleep(std::time::Duration::from_millis(15));
-                        let _ = tx.send(BgMessage::RestoreCursorPos(cx, cy));
-                        std::thread::sleep(std::time::Duration::from_millis(35));
-                        let _ = tx.send(BgMessage::RestoreCursorPos(cx, cy));
-                    }
-                });
-                MenuEventResult::Close
-            }
+            MenuHitAction::MinimizeFocused => MenuEventResult::MinimizeClient(None),
+            MenuHitAction::RestoreMinimized(cid) => MenuEventResult::RestoreMinimizedClients(vec![cid]),
+            MenuHitAction::RestoreAllMinimized(ids) => MenuEventResult::RestoreMinimizedClients(ids),
             MenuHitAction::CalPrevMonth => {
                 if self.cal_month == 1 {
                     self.cal_month = 12;

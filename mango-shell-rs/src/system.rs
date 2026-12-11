@@ -1354,6 +1354,10 @@ pub struct ShellConfig {
     pub bar_style: BarStyle,
     #[serde(default = "default_border_radius")]
     pub border_radius: u8,
+    #[serde(default)]
+    pub goth_corners: bool,
+    #[serde(default)]
+    pub bar_auto_hide: bool,
     #[serde(default = "default_true")]
     pub wallpaper_anim_enabled: bool,
     #[serde(default, skip_serializing)]
@@ -1459,6 +1463,8 @@ impl Default for ShellConfig {
             bar_edge: BarEdge::Bottom,
             bar_style: BarStyle::Full,
             border_radius: 12,
+            goth_corners: false,
+            bar_auto_hide: false,
             wallpaper_anim_enabled: true,
             calendar_ics_urls: Vec::new(),
             overlay_border: false,
@@ -1602,6 +1608,8 @@ impl ShellConfig {
             && self.bar_edge == d.bar_edge
             && self.bar_style == d.bar_style
             && self.border_radius == d.border_radius
+            && self.goth_corners == d.goth_corners
+            && self.bar_auto_hide == d.bar_auto_hide
             && self.wallpaper_anim_enabled == d.wallpaper_anim_enabled
             && self.overlay_border == d.overlay_border
             && self.inner_border == d.inner_border
