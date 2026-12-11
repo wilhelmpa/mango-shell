@@ -1128,6 +1128,29 @@ impl AppState {
         vp.frame();
     }
 
+    fn send_restore_cursor(tx: &CalloopSender<BgMessage>, saved_pos: Option<(f64, f64)>) {
+        if let Some((cx, cy)) = saved_pos {
+            let _ = tx.send(BgMessage::RestoreCursorPos(cx, cy));
+            thread::sleep(Duration::from_millis(16));
+            let _ = tx.send(BgMessage::RestoreCursorPos(cx, cy));
+            thread::sleep(Duration::from_millis(45));
+            let _ = tx.send(BgMessage::RestoreCursorPos(cx, cy));
+        }
+    }
+
+    fn minimize_keep_cursor(&self, cid_opt: Option<i64>) {
+        let saved_pos = crate::system::get_cursor_pos();
+        let tx = self.bg_tx.clone();
+        thread::spawn(move || {
+            if let Some(cid) = cid_opt {
+                mmsg_dispatch_sync(&["minimized", &format!("client,{cid}")]);
+            } else {
+                mmsg_dispatch_sync(&["minimized"]);
+            }
+            Self::send_restore_cursor(&tx, saved_pos);
+        });
+    }
+
     fn restore_minimized_ids(&self, cids: Vec<i64>) {
         let saved_pos = crate::system::get_cursor_pos();
         let tx = self.bg_tx.clone();
@@ -1135,12 +1158,7 @@ impl AppState {
             for cid in cids {
                 mmsg_dispatch_sync(&["restore_minimized", &format!("client,{cid}")]);
             }
-            if let Some((cx, cy)) = saved_pos {
-                thread::sleep(Duration::from_millis(12));
-                let _ = tx.send(BgMessage::RestoreCursorPos(cx, cy));
-                thread::sleep(Duration::from_millis(35));
-                let _ = tx.send(BgMessage::RestoreCursorPos(cx, cy));
-            }
+            Self::send_restore_cursor(&tx, saved_pos);
         });
     }
 
@@ -1153,16 +1171,13 @@ impl AppState {
             } else {
                 mmsg_dispatch_sync(&["restore_minimized"]);
             }
-            if let Some((cx, cy)) = saved_pos {
-                thread::sleep(Duration::from_millis(12));
-                let _ = tx.send(BgMessage::RestoreCursorPos(cx, cy));
-                thread::sleep(Duration::from_millis(35));
-                let _ = tx.send(BgMessage::RestoreCursorPos(cx, cy));
-            }
+            Self::send_restore_cursor(&tx, saved_pos);
         });
     }
 
     fn toggle_show_desktop(&mut self, connector: &str) {
+        let saved_pos = crate::system::get_cursor_pos();
+        let tx = self.bg_tx.clone();
         let all_monitors = get_all_monitors();
         let Some(mon) = all_monitors.iter().find(|m| m.name == connector) else {
             return;
@@ -1189,8 +1204,11 @@ impl AppState {
             if still_on_desktop && !saved_tags.is_empty() {
                 let conn = connector.to_string();
                 let prev_mon = prev_active_mon;
+                let tx_branch = tx.clone();
                 thread::spawn(move || {
-                    mmsg_dispatch_sync(&[&format!("focusmon,{conn}")]);
+                    if prev_mon.as_deref() != Some(conn.as_str()) {
+                        mmsg_dispatch_sync(&[&format!("focusmon,{conn}")]);
+                    }
                     if used_carousel_wrap && saved_tags.len() == 1 {
                         mmsg_dispatch_sync(&[if is_right_mon {
                             "viewtoright,0"
@@ -1208,6 +1226,7 @@ impl AppState {
                             mmsg_dispatch_sync(&[&format!("focusmon,{pm}")]);
                         }
                     }
+                    Self::send_restore_cursor(&tx_branch, saved_pos);
                 });
                 self.mark_all_bars_dirty();
                 self.redraw_dirty_bars();
@@ -1227,6 +1246,7 @@ impl AppState {
             if !to_restore.is_empty() {
                 let conn = connector.to_string();
                 let prev_mon = prev_active_mon;
+                let tx_branch = tx.clone();
                 thread::spawn(move || {
                     for cid in to_restore {
                         mmsg_dispatch_sync(&["restore_minimized", &format!("client,{cid}")]);
@@ -1236,6 +1256,7 @@ impl AppState {
                             mmsg_dispatch_sync(&[&format!("focusmon,{pm}")]);
                         }
                     }
+                    Self::send_restore_cursor(&tx_branch, saved_pos);
                 });
                 self.mark_all_bars_dirty();
                 self.redraw_dirty_bars();
@@ -1303,6 +1324,7 @@ impl AppState {
                 let prev_mon = prev_active_mon;
                 let slide_dir = if is_right_mon { "right" } else { "left" };
                 let supports_dir = running_mango_supports_minimize_direction();
+                let tx_branch = tx.clone();
                 thread::spawn(move || {
                     for cid in vis_ids {
                         if supports_dir {
@@ -1316,6 +1338,7 @@ impl AppState {
                             mmsg_dispatch_sync(&[&format!("focusmon,{pm}")]);
                         }
                     }
+                    Self::send_restore_cursor(&tx_branch, saved_pos);
                 });
                 self.mark_all_bars_dirty();
                 self.redraw_dirty_bars();
@@ -1329,8 +1352,11 @@ impl AppState {
         );
         let conn = connector.to_string();
         let prev_mon = prev_active_mon;
+        let tx_branch = tx;
         thread::spawn(move || {
-            mmsg_dispatch_sync(&[&format!("focusmon,{conn}")]);
+            if prev_mon.as_deref() != Some(conn.as_str()) {
+                mmsg_dispatch_sync(&[&format!("focusmon,{conn}")]);
+            }
             if use_carousel_wrap {
                 if is_right_mon {
                     mmsg_dispatch_sync(&["viewtoleft,0"]);
@@ -1345,6 +1371,7 @@ impl AppState {
                     mmsg_dispatch_sync(&[&format!("focusmon,{pm}")]);
                 }
             }
+            Self::send_restore_cursor(&tx_branch, saved_pos);
         });
         self.mark_all_bars_dirty();
         self.redraw_dirty_bars();
@@ -1404,11 +1431,22 @@ impl AppState {
     }
 
     fn sync_folder_accent(&self) {
-        let custom = self.menu.shell_config.folder_accent_custom;
-        let hue = self.menu.shell_config.folder_accent_hue;
-        let sat = self.menu.shell_config.folder_accent_sat;
+        let from_wp = self.menu.shell_config.folder_accent_from_wallpaper;
+        let wp_path = if self.menu.current_wp.is_empty() {
+            crate::system::get_current_wallpaper()
+        } else {
+            self.menu.current_wp.clone()
+        };
+        let custom = self.menu.shell_config.folder_accent_custom || from_wp;
+        let mut hue = self.menu.shell_config.folder_accent_hue;
+        let mut sat = self.menu.shell_config.folder_accent_sat;
         let tx = self.bg_tx.clone();
         thread::spawn(move || {
+            if from_wp {
+                let (wh, ws) = crate::theme::current_wallpaper_tonal_hs(&wp_path).unwrap_or((34, 78));
+                hue = wh;
+                sat = ws;
+            }
             if crate::system::apply_folder_accent_theme(custom, hue, sat) {
                 let _ = tx.send(BgMessage::FolderIconsUpdated);
             }
@@ -3183,6 +3221,10 @@ impl AppState {
             "capture" => {
                 self.open_capture(None);
             }
+            "minimize" => {
+                let cid = parts.get(1).and_then(|s| s.parse::<i64>().ok());
+                self.minimize_keep_cursor(cid);
+            }
             "restore-minimized" => {
                 let cid = parts.get(1).and_then(|s| s.parse::<i64>().ok());
                 self.restore_minimized_keep_cursor(cid);
@@ -3218,6 +3260,9 @@ impl AppState {
                 self.request_desktop_redraw();
                 if self.menu.shell_config.window_sync_bar {
                     self.sync_mango_window_style();
+                }
+                if self.menu.shell_config.folder_accent_from_wallpaper {
+                    self.sync_folder_accent();
                 }
                 if self.menu_overlay.is_some() {
                     if let Some(ref mut mo) = self.menu_overlay {
@@ -4217,19 +4262,29 @@ impl AppState {
             }
             DockState::Focused => {
                 if let Some(cid) = item.client_id {
-                    mmsg_dispatch(&["minimized", &format!("client,{cid}")]);
+                    self.minimize_keep_cursor(Some(cid));
                 }
             }
             DockState::Running => {
                 if let Some(cid) = item.client_id {
+                    let saved_pos = crate::system::get_cursor_pos();
+                    let tx = self.bg_tx.clone();
+                    let prev_active_mon = self
+                        .monitors_data
+                        .values()
+                        .find(|m| m.active)
+                        .map(|m| m.name.clone());
                     let tag_opt = item.tag;
                     let c_name = conn.to_string();
                     thread::spawn(move || {
-                        mmsg_dispatch_sync(&[&format!("focusmon,{c_name}")]);
+                        if prev_active_mon.as_deref() != Some(c_name.as_str()) {
+                            mmsg_dispatch_sync(&[&format!("focusmon,{c_name}")]);
+                        }
                         if let Some(t) = tag_opt {
                             mmsg_dispatch_sync(&[&format!("view,{t}")]);
                         }
                         mmsg_dispatch_sync(&[&format!("focusid,{cid}")]);
+                        Self::send_restore_cursor(&tx, saved_pos);
                     });
                 }
             }
@@ -6125,7 +6180,9 @@ fn main() {
         }
     });
 
-    if state.menu.shell_config.folder_accent_custom {
+    if state.menu.shell_config.folder_accent_from_wallpaper {
+        state.sync_folder_accent();
+    } else if state.menu.shell_config.folder_accent_custom {
         let theme_name = crate::icons::detect_icon_theme();
         let fm_bak = crate::system::home_dir()
             .join(".local/share/icons")

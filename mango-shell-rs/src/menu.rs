@@ -200,6 +200,7 @@ pub enum MenuHitAction {
     SetBorderColorAuto,
     SelectBorderColorPreset(u16, u8),
     SetFolderAccentOrig,
+    SetFolderAccentWallpaper,
     SelectFolderAccentPreset(u16, u8),
     SetFgMainAuto,
     SelectFgMainPreset(u16, u8, u8),
@@ -5026,13 +5027,15 @@ impl MenuState {
                 let fc_y = c3_y + 140.0;
                 let fc_cy = fc_y + 12.0;
                 canvas.draw_text_left(text, "Folder Color", in_x + 2.0, fc_cy, 12.0, theme.fg_soft, None);
-                let orig_on = !self.shell_config.folder_accent_custom;
+                let orig_on = !self.shell_config.folder_accent_custom && !self.shell_config.folder_accent_from_wallpaper;
+                let wall_on = self.shell_config.folder_accent_from_wallpaper;
+                let f_btn_w = 40.0f32;
                 let f_oidx = self.hits.len();
                 let f_ohov = self.hover_hit == Some(f_oidx);
                 canvas.fill_rounded_rect(
                     auto_x,
                     fc_y + 1.0,
-                    auto_w,
+                    f_btn_w,
                     22.0,
                     6.0,
                     if orig_on { theme.active_bg } else if f_ohov { theme.hover_btn } else { theme.popover },
@@ -5040,7 +5043,7 @@ impl MenuState {
                 canvas.draw_text_center(
                     text,
                     "Orig",
-                    auto_x + auto_w * 0.5,
+                    auto_x + f_btn_w * 0.5,
                     fc_cy,
                     11.0,
                     if orig_on { theme.fg_dark } else { theme.fg_soft },
@@ -5049,17 +5052,47 @@ impl MenuState {
                 self.hits.push(MenuHit {
                     x: auto_x,
                     y: fc_y + 1.0,
-                    w: auto_w,
+                    w: f_btn_w,
                     h: 22.0,
                     list_idx: None,
                     action: MenuHitAction::SetFolderAccentOrig,
                 });
 
-                let mut fp_x = auto_x + auto_w + 14.0;
+                let wall_x = auto_x + f_btn_w + 4.0;
+                let f_widx = self.hits.len();
+                let f_whov = self.hover_hit == Some(f_widx);
+                canvas.fill_rounded_rect(
+                    wall_x,
+                    fc_y + 1.0,
+                    f_btn_w,
+                    22.0,
+                    6.0,
+                    if wall_on { theme.active_bg } else if f_whov { theme.hover_btn } else { theme.popover },
+                );
+                canvas.draw_text_center(
+                    text,
+                    "Wall",
+                    wall_x + f_btn_w * 0.5,
+                    fc_cy,
+                    11.0,
+                    if wall_on { theme.fg_dark } else { theme.fg_soft },
+                    None,
+                );
+                self.hits.push(MenuHit {
+                    x: wall_x,
+                    y: fc_y + 1.0,
+                    w: f_btn_w,
+                    h: 22.0,
+                    list_idx: None,
+                    action: MenuHitAction::SetFolderAccentWallpaper,
+                });
+
+                let mut fp_x = wall_x + f_btn_w + 14.0;
                 for (fh, fs, col) in bpresets {
                     let hidx = self.hits.len();
                     let hov = self.hover_hit == Some(hidx);
                     let sel = self.shell_config.folder_accent_custom
+                        && !self.shell_config.folder_accent_from_wallpaper
                         && self.shell_config.folder_accent_sat == fs
                         && self.shell_config.folder_accent_hue == fh;
                     if sel || hov {
@@ -5079,33 +5112,60 @@ impl MenuState {
                     fp_x += 20.0;
                 }
 
+                let fhue_x = fp_x + 4.0;
+                let fhue_w = ((in_x + in_w) - fhue_x - 4.0).max(60.0);
+                let f_seg_w = fhue_w / 40.0;
                 for si in 0..40usize {
                     let deg = (si as f32 / 40.0) * 360.0;
                     let col = hls_to_rgba(deg, 0.56, 0.80, 255);
-                    canvas.fill_rect(bhue_x + (si as f32) * b_seg_w, fc_cy - 3.5, b_seg_w + 0.6, 7.0, col);
+                    canvas.fill_rect(fhue_x + (si as f32) * f_seg_w, fc_cy - 3.5, f_seg_w + 0.6, 7.0, col);
                 }
                 if self.shell_config.inner_border {
-                    canvas.stroke_rounded_rect(bhue_x, fc_cy - 3.5, bhue_w, 7.0, 3.5, 1.0, theme.border_strong);
+                    canvas.stroke_rounded_rect(fhue_x, fc_cy - 3.5, fhue_w, 7.0, 3.5, 1.0, theme.border_strong);
                 }
-                let fh_frac = (self.shell_config.folder_accent_hue.min(360) as f32) / 360.0;
-                let fh_kx = bhue_x + fh_frac * bhue_w;
-                let fh_kcol = if !self.shell_config.folder_accent_custom {
-                    hls_to_rgba(212.0, 0.54, 0.85, 255)
+                let wp_hs = if wall_on {
+                    crate::theme::cached_wallpaper_tonal_hs(&self.current_wp)
+                } else {
+                    None
+                };
+                let (fh_val, fh_kcol) = if let Some((wh, ws)) = wp_hs {
+                    let kc = if ws <= 2 {
+                        Rgba::new(0x76, 0x76, 0x76, 255)
+                    } else {
+                        hls_to_rgba(wh as f32, 0.56, 0.80, 255)
+                    };
+                    (wh, kc)
+                } else if wall_on {
+                    (
+                        self.shell_config.folder_accent_hue,
+                        hls_to_rgba(self.shell_config.folder_accent_hue as f32, 0.56, 0.80, 255),
+                    )
+                } else if !self.shell_config.folder_accent_custom {
+                    (
+                        self.shell_config.folder_accent_hue,
+                        hls_to_rgba(212.0, 0.54, 0.85, 255),
+                    )
                 } else if self.shell_config.folder_accent_sat <= 2 {
-                    if self.shell_config.folder_accent_hue >= 180 {
+                    let kc = if self.shell_config.folder_accent_hue >= 180 {
                         Rgba::new(0xec, 0xec, 0xec, 255)
                     } else {
                         Rgba::new(0x76, 0x76, 0x76, 255)
-                    }
+                    };
+                    (self.shell_config.folder_accent_hue, kc)
                 } else {
-                    hls_to_rgba(self.shell_config.folder_accent_hue as f32, 0.56, 0.80, 255)
+                    (
+                        self.shell_config.folder_accent_hue,
+                        hls_to_rgba(self.shell_config.folder_accent_hue as f32, 0.56, 0.80, 255),
+                    )
                 };
+                let fh_frac = (fh_val.min(360) as f32) / 360.0;
+                let fh_kx = fhue_x + fh_frac * fhue_w;
                 canvas.fill_circle(fh_kx, fc_cy, 6.8, theme.fg_main);
                 canvas.fill_circle(fh_kx, fc_cy, 4.8, fh_kcol);
                 self.folder_accent_hue_slider = Some(SliderRect {
-                    x: bhue_x - 6.0,
+                    x: fhue_x - 6.0,
                     y: fc_y,
-                    w: bhue_w + 12.0,
+                    w: fhue_w + 12.0,
                     h: 24.0,
                 });
             }
@@ -6303,7 +6363,11 @@ impl MenuState {
                 let real_w = (fsl.w - 12.0).max(1.0);
                 let frac = ((x - real_x) / real_w).clamp(0.0, 1.0);
                 let h = (frac * 360.0).round() as u16;
-                if !self.shell_config.folder_accent_custom || self.shell_config.folder_accent_hue != h {
+                if !self.shell_config.folder_accent_custom
+                    || self.shell_config.folder_accent_from_wallpaper
+                    || self.shell_config.folder_accent_hue != h
+                {
+                    self.shell_config.folder_accent_from_wallpaper = false;
                     self.shell_config.folder_accent_custom = true;
                     self.shell_config.folder_accent_hue = h;
                     if self.shell_config.folder_accent_sat < 20 {
@@ -7225,7 +7289,17 @@ impl MenuState {
                 }
             }
             MenuHitAction::SetFolderAccentOrig => {
-                if self.shell_config.folder_accent_custom {
+                if self.shell_config.folder_accent_custom || self.shell_config.folder_accent_from_wallpaper {
+                    self.shell_config.folder_accent_from_wallpaper = false;
+                    self.shell_config.folder_accent_custom = false;
+                    save_shell_config(&self.shell_config);
+                    return MenuEventResult::ApplyFolderAccent;
+                }
+                MenuEventResult::None
+            }
+            MenuHitAction::SetFolderAccentWallpaper => {
+                if !self.shell_config.folder_accent_from_wallpaper {
+                    self.shell_config.folder_accent_from_wallpaper = true;
                     self.shell_config.folder_accent_custom = false;
                     save_shell_config(&self.shell_config);
                     return MenuEventResult::ApplyFolderAccent;
@@ -7233,6 +7307,7 @@ impl MenuState {
                 MenuEventResult::None
             }
             MenuHitAction::SelectFolderAccentPreset(hue, sat) => {
+                self.shell_config.folder_accent_from_wallpaper = false;
                 self.shell_config.folder_accent_custom = true;
                 self.shell_config.folder_accent_hue = hue;
                 self.shell_config.folder_accent_sat = sat;

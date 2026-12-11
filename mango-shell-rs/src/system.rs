@@ -1601,8 +1601,16 @@ fn default_bar_opacity() -> u8 {
     50
 }
 
+fn default_custom_hue() -> u16 {
+    41
+}
+
+fn default_custom_sat() -> u8 {
+    100
+}
+
 fn default_bar_tone() -> i8 {
-    -100
+    0
 }
 
 fn default_blur_strength() -> u8 {
@@ -1642,11 +1650,11 @@ fn default_border_hue() -> u16 {
 }
 
 fn default_folder_accent_hue() -> u16 {
-    0
+    34
 }
 
 fn default_folder_accent_sat() -> u8 {
-    0
+    78
 }
 
 fn default_widget_padding() -> u8 {
@@ -1813,11 +1821,11 @@ pub struct ShellConfig {
     pub night_light_enabled: bool,
     #[serde(default = "default_night_temp")]
     pub night_light_temp: u32,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub tonal_from_wallpaper: bool,
-    #[serde(default)]
+    #[serde(default = "default_custom_hue")]
     pub custom_hue: u16,
-    #[serde(default)]
+    #[serde(default = "default_custom_sat")]
     pub custom_sat: u8,
     #[serde(default = "default_bar_opacity")]
     pub bar_opacity: u8,
@@ -1872,6 +1880,8 @@ pub struct ShellConfig {
     #[serde(default)]
     pub border_sat: u8,
     #[serde(default)]
+    pub folder_accent_from_wallpaper: bool,
+    #[serde(default = "default_true")]
     pub folder_accent_custom: bool,
     #[serde(default = "default_folder_accent_hue")]
     pub folder_accent_hue: u16,
@@ -1891,7 +1901,7 @@ pub struct ShellConfig {
     pub window_blur_enabled: bool,
     #[serde(default = "default_window_opacity")]
     pub window_opacity: u8,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub window_sync_bar: bool,
     #[serde(default = "default_true")]
     pub fg_main_custom: bool,
@@ -1911,7 +1921,7 @@ pub struct ShellConfig {
     pub fg_muted_light: u8,
     #[serde(default)]
     pub workspace_names: BTreeMap<String, String>,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub workspace_show_names: bool,
     #[serde(default)]
     pub workspace_show_numbers: bool,
@@ -1950,11 +1960,11 @@ impl Default for ShellConfig {
             dock_workspace_isolated: true,
             night_light_enabled: false,
             night_light_temp: 3500,
-            tonal_from_wallpaper: false,
-            custom_hue: 0,
-            custom_sat: 0,
+            tonal_from_wallpaper: true,
+            custom_hue: 41,
+            custom_sat: 100,
             bar_opacity: 50,
-            bar_tone: -100,
+            bar_tone: 0,
             blur_enabled: true,
             blur_strength: 15,
             font_scale: 100,
@@ -1979,9 +1989,10 @@ impl Default for ShellConfig {
             border_custom_color: false,
             border_hue: 360,
             border_sat: 0,
-            folder_accent_custom: false,
-            folder_accent_hue: 0,
-            folder_accent_sat: 0,
+            folder_accent_from_wallpaper: false,
+            folder_accent_custom: true,
+            folder_accent_hue: 34,
+            folder_accent_sat: 78,
             widget_padding: 7,
             widget_padding_v: 10,
             window_gap_inner: 10,
@@ -1989,7 +2000,7 @@ impl Default for ShellConfig {
             wallpaper_dim: 0,
             window_blur_enabled: true,
             window_opacity: 50,
-            window_sync_bar: false,
+            window_sync_bar: true,
             fg_main_custom: true,
             fg_main_hue: 0,
             fg_main_sat: 0,
@@ -1999,7 +2010,7 @@ impl Default for ShellConfig {
             fg_muted_sat: 0,
             fg_muted_light: 74,
             workspace_names: BTreeMap::new(),
-            workspace_show_names: false,
+            workspace_show_names: true,
             workspace_show_numbers: false,
             workspace_show_icons: false,
             workspace_show_layout: false,
@@ -2102,8 +2113,8 @@ impl ShellConfig {
     pub fn is_default_design(&self) -> bool {
         let d = Self::default();
         self.tonal_from_wallpaper == d.tonal_from_wallpaper
-            && self.custom_hue == d.custom_hue
-            && self.custom_sat == d.custom_sat
+            && (self.tonal_from_wallpaper
+                || (self.custom_hue == d.custom_hue && self.custom_sat == d.custom_sat))
             && self.bar_opacity == d.bar_opacity
             && self.bar_tone == d.bar_tone
             && self.blur_enabled == d.blur_enabled
@@ -2128,8 +2139,10 @@ impl ShellConfig {
             && self.border_custom_color == d.border_custom_color
             && (!self.border_custom_color
                 || (self.border_hue == d.border_hue && self.border_sat == d.border_sat))
+            && self.folder_accent_from_wallpaper == d.folder_accent_from_wallpaper
             && self.folder_accent_custom == d.folder_accent_custom
             && (!self.folder_accent_custom
+                || self.folder_accent_from_wallpaper
                 || (self.folder_accent_hue == d.folder_accent_hue
                     && self.folder_accent_sat == d.folder_accent_sat))
             && self.widget_padding == d.widget_padding
@@ -2326,8 +2339,16 @@ pub fn recolor_folder_svg(raw: &str, hue: u16, sat: u8) -> String {
     })
 }
 
+static LAST_APPLIED_FOLDER_ACCENT: OnceLock<Mutex<Option<(bool, u16, u8)>>> = OnceLock::new();
+
 pub fn apply_folder_accent_theme(custom: bool, hue: u16, sat: u8) -> bool {
     let _guard = MANGO_CONF_LOCK.get_or_init(|| Mutex::new(())).lock();
+    let last_lock = LAST_APPLIED_FOLDER_ACCENT.get_or_init(|| Mutex::new(None));
+    if let Ok(last) = last_lock.lock() {
+        if *last == Some((custom, hue, sat)) {
+            return false;
+        }
+    }
     let theme_name = crate::icons::detect_icon_theme();
     let icons_base = home_dir().join(".local/share/icons");
     let theme_dir = icons_base.join(&theme_name);
@@ -2428,6 +2449,9 @@ pub fn apply_folder_accent_theme(custom: bool, hue: u16, sat: u8) -> bool {
                     .output();
             }
         }
+    }
+    if let Ok(mut last) = last_lock.lock() {
+        *last = Some((custom, hue, sat));
     }
     true
 }
@@ -4105,31 +4129,34 @@ mod tests {
         cfg.set_workspace_name("DP-3", 1, "   ");
         assert_eq!(cfg.workspace_name("DP-3", 1), None);
 
-        assert!(!cfg.workspace_show_names);
+        assert!(cfg.workspace_show_names);
         assert!(!cfg.workspace_show_numbers);
         assert!(!cfg.workspace_show_icons);
         assert!(!cfg.workspace_show_layout);
         assert!(cfg.workspace_show_dividers);
         assert!(cfg.apps_grid_view);
+        assert!(!cfg.folder_accent_from_wallpaper);
         assert_eq!(cfg.dock_icon_style, DockIconStyle::Icon);
         assert_eq!(cfg.dock_icon_radius, 0);
-        cfg.workspace_show_names = true;
+        cfg.workspace_show_names = false;
         cfg.workspace_show_numbers = true;
         cfg.workspace_show_icons = true;
         cfg.workspace_show_layout = true;
         cfg.workspace_show_dividers = false;
         cfg.apps_grid_view = false;
+        cfg.folder_accent_from_wallpaper = true;
         cfg.dock_icon_style = DockIconStyle::Pill;
         cfg.dock_icon_radius = 8;
         cfg.auto_restore_session = true;
         let json = serde_json::to_string(&cfg).expect("serialize ShellConfig");
         let parsed: ShellConfig = serde_json::from_str(&json).expect("deserialize ShellConfig");
-        assert!(parsed.workspace_show_names);
+        assert!(!parsed.workspace_show_names);
         assert!(parsed.workspace_show_numbers);
         assert!(parsed.workspace_show_icons);
         assert!(parsed.workspace_show_layout);
         assert!(!parsed.workspace_show_dividers);
         assert!(!parsed.apps_grid_view);
+        assert!(parsed.folder_accent_from_wallpaper);
         assert_eq!(parsed.dock_icon_style, DockIconStyle::Pill);
         assert_eq!(parsed.dock_icon_radius, 8);
         assert!(parsed.auto_restore_session);
@@ -4422,18 +4449,29 @@ mod tests {
 
     #[test]
     fn test_shell_config_defaults_and_bar_widgets() {
-        let cfg = ShellConfig::default();
+        let mut cfg = ShellConfig::default();
         assert!(cfg.is_default_design());
+        assert!(cfg.tonal_from_wallpaper);
         assert_eq!(cfg.bar_opacity, 50);
+        assert_eq!(cfg.bar_tone, 0);
         assert_eq!(cfg.dock_size, 36);
         assert_eq!(cfg.dock_icon_style, DockIconStyle::Icon);
         assert!(cfg.goth_corners);
-        assert!(!cfg.workspace_show_names);
+        assert!(cfg.window_sync_bar);
+        assert!(cfg.folder_accent_custom);
+        assert!(!cfg.folder_accent_from_wallpaper);
+        assert_eq!(cfg.folder_accent_hue, 34);
+        assert_eq!(cfg.folder_accent_sat, 78);
+        assert!(cfg.workspace_show_names);
         assert!(cfg.bar_widgets.show_network);
         assert!(!cfg.bar_widgets.label_audio);
         assert!(!cfg.bar_widgets.label_brightness);
         assert!(!cfg.bar_widgets.label_powerprofile);
         assert!(!cfg.bar_widgets.label_fan);
         assert!(!cfg.bar_widgets.label_network);
+
+        // Changing custom_hue while tonal_from_wallpaper is enabled keeps design recognized as default.
+        cfg.custom_hue = 210;
+        assert!(cfg.is_default_design());
     }
 }

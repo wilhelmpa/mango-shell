@@ -748,6 +748,34 @@ fn load_cached_wallpaper(path: &str) -> Option<Arc<CachedWallpaper>> {
     Some(arc)
 }
 
+fn tonal_hs_from_cached(cw: &CachedWallpaper) -> (u16, u8) {
+    if cw.tonal_sat > 0 {
+        let hue = (cw.tonal_hue.round().rem_euclid(360.0) as u16) % 360;
+        (hue, cw.tonal_sat)
+    } else {
+        (0, 0)
+    }
+}
+
+pub fn current_wallpaper_tonal_hs(path: &str) -> Option<(u16, u8)> {
+    let cw = load_cached_wallpaper(path)?;
+    Some(tonal_hs_from_cached(&cw))
+}
+
+pub fn cached_wallpaper_tonal_hs(path: &str) -> Option<(u16, u8)> {
+    if path.is_empty() {
+        return None;
+    }
+    let cache = WALLPAPER_CACHE.get_or_init(|| Mutex::new(None));
+    let guard = cache.lock().ok()?;
+    let cw = guard.as_ref()?;
+    if cw.path == path {
+        Some(tonal_hs_from_cached(cw))
+    } else {
+        None
+    }
+}
+
 fn sample_rgb_bilinear(rgb: &[u8], iw: u32, ih: u32, fx: f32, fy: f32) -> [f32; 3] {
     let x = fx.clamp(0.0, (iw - 1) as f32);
     let y = fy.clamp(0.0, (ih - 1) as f32);

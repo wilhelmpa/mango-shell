@@ -17,7 +17,7 @@ A lightweight, GPU-conscious **Wayland desktop shell** for [MangoWM](https://git
   - Dynamic symbolic status icons across Power Mode, Brightness (low/half/full sun), Audio (mute/low/mid/high speaker), Fan (off/normal/mid/high), and Network (Ethernet, Wi-Fi signal bars, Offline).
   - Real-time glass tuning (Bar Opacity, Surface Opacity, Bar Scrim, plus compositor blur noise/brightness/saturation synced with MangoWM).
   - **Adaptive**, **Dark**, and **Light** modes with 12 accent presets synced automatically across `mango-shell-rs`, **GTK4**, **GTK3**, **Ghostty**, and **Mako**.
-  - Built-in **Colloid folder icon accent tinting** and live `gtk-4.0` CSS color tokens.
+  - Built-in **Colloid folder icon accent tinting** (original, adaptive wallpaper color, or custom hue/presets) and live `gtk-4.0` CSS color tokens.
   - Toggleable **Hot Corners** (top-left Overview, top-right Capture) and window border radius / gap synchronization.
 - **Bundled 4K Wallpapers & Live Animations (`wp_anim.rs`)**
   - **32 curated 4K wallpapers** bundled in `wallpapers/` (cozy lofi scenes, alpine mist, Nordic grain, obsidian architecture) plus **12 tintable SVG sources** in `wallpapers/svg/` rendered via `scripts/render-svg-dither.py` with Floyd-Steinberg dithering to prevent gradient banding.
