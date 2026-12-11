@@ -353,6 +353,8 @@ pub struct MenuState {
     pub widget_tone_dragging: bool,
     pub icon_scale_slider: Option<SliderRect>,
     pub icon_scale_dragging: bool,
+    pub app_icon_scale_slider: Option<SliderRect>,
+    pub app_icon_scale_dragging: bool,
     pub fg_main_hue_slider: Option<SliderRect>,
     pub fg_main_hue_dragging: bool,
     pub fg_muted_hue_slider: Option<SliderRect>,
@@ -464,6 +466,8 @@ impl MenuState {
             widget_tone_dragging: false,
             icon_scale_slider: None,
             icon_scale_dragging: false,
+            app_icon_scale_slider: None,
+            app_icon_scale_dragging: false,
             fg_main_hue_slider: None,
             fg_main_hue_dragging: false,
             fg_muted_hue_slider: None,
@@ -617,6 +621,7 @@ impl MenuState {
             || self.window_opacity_dragging
             || self.widget_tone_dragging
             || self.icon_scale_dragging
+            || self.app_icon_scale_dragging
             || self.fg_main_hue_dragging
             || self.fg_muted_hue_dragging
             || self.svg_hue_dragging
@@ -692,6 +697,7 @@ impl MenuState {
         self.window_opacity_dragging = false;
         self.widget_tone_dragging = false;
         self.icon_scale_dragging = false;
+        self.app_icon_scale_dragging = false;
         self.fg_main_hue_dragging = false;
         self.fg_muted_hue_dragging = false;
         self.svg_hue_dragging = false;
@@ -866,6 +872,7 @@ impl MenuState {
         self.window_opacity_slider = None;
         self.widget_tone_slider = None;
         self.icon_scale_slider = None;
+        self.app_icon_scale_slider = None;
         self.fg_main_hue_slider = None;
         self.fg_muted_hue_slider = None;
         if self.shell_config.blur_enabled {
@@ -1048,7 +1055,8 @@ impl MenuState {
         self.draw_card_frame(&mut canvas, w, total_h as f32, theme);
         self.draw_search_box(&mut canvas, text, pad_x, pad_y, w - 2.0 * pad_x, "Apps, Calculate (=), Files…", theme);
 
-        let icon_target_px = (20 * scale.max(1)) as u32;
+        let app_ico_sz = (20.0 * crate::icons::app_icon_scale_factor()).round().clamp(14.0, 26.0);
+        let icon_target_px = (app_ico_sz as u32 * scale.max(1) as u32).max(20);
         let item_w = w - 2.0 * pad_x - if self.max_scroll > 0.0 { 8.0 } else { 0.0 };
         let mut view = Canvas::new(w as u32, view_h.ceil() as u32, scale)?;
 
@@ -1120,10 +1128,10 @@ impl MenuState {
 
             if let Some(cached) = self.icon_resolver.get_icon(&icon_name, icon_target_px) {
                 view.blit_rgba(
-                    pad_x + 8.0,
-                    ry + (row_h - 20.0) * 0.5,
-                    20.0,
-                    20.0,
+                    pad_x + 18.0 - app_ico_sz * 0.5,
+                    ry + (row_h - app_ico_sz) * 0.5,
+                    app_ico_sz,
+                    app_ico_sz,
                     cached.width,
                     cached.height,
                     &cached.premul_rgba,
@@ -2634,7 +2642,8 @@ impl MenuState {
         self.draw_card_frame(&mut canvas, w, total_h as f32, theme);
         canvas.draw_text_left(text, &hdr, pad_x + 8.0, pad_y + 10.0, 11.0, theme.fg_muted, None);
 
-        let icon_target_px = (18 * scale.max(1)) as u32;
+        let app_ico_sz = (18.0 * crate::icons::app_icon_scale_factor()).round().clamp(14.0, 24.0);
+        let icon_target_px = (app_ico_sz as u32 * scale.max(1) as u32).max(18);
         let item_w = w - 2.0 * pad_x - if self.max_scroll > 0.0 { 8.0 } else { 0.0 };
         let all_ids: Vec<i64> = self.minimized.iter().map(|c| c.id).collect();
         let mut view = Canvas::new(w as u32, view_h.ceil() as u32, scale)?;
@@ -2657,10 +2666,10 @@ impl MenuState {
             let icon_name = self.find_icon_name_for_appid(&c.appid);
             if let Some(cached) = self.icon_resolver.get_icon(&icon_name, icon_target_px) {
                 view.blit_rgba(
-                    pad_x + 7.0,
-                    ry + (row_h - 18.0) * 0.5,
-                    18.0,
-                    18.0,
+                    pad_x + 16.0 - app_ico_sz * 0.5,
+                    ry + (row_h - app_ico_sz) * 0.5,
+                    app_ico_sz,
+                    app_ico_sz,
                     cached.width,
                     cached.height,
                     &cached.premul_rgba,
@@ -4108,8 +4117,8 @@ impl MenuState {
             WallpaperTab::Layout => {
                 let in_x = pad_x + 12.0;
                 let in_w = inner_w - 24.0;
-                let half_w = ((in_w - 16.0) * 0.5).floor();
-                let col2_x = in_x + half_w + 16.0;
+                let tri_gap = 10.0f32;
+                let tri_w = ((in_w - 2.0 * tri_gap) / 3.0).floor();
 
                 // Card 1: FONT & ICONS (y = 86, h = 192)
                 let c1_y = body_y;
@@ -4122,7 +4131,7 @@ impl MenuState {
                     text,
                     in_x,
                     c1_y + 24.0,
-                    half_w,
+                    tri_w,
                     "Font Size",
                     &format!("{fs_pct}%"),
                     ((fs_pct - 85) as f32) / 45.0,
@@ -4134,12 +4143,26 @@ impl MenuState {
                 self.icon_scale_slider = Some(Self::draw_design_slider(
                     &mut canvas,
                     text,
-                    col2_x,
+                    in_x + tri_w + tri_gap,
                     c1_y + 24.0,
-                    half_w,
-                    "Icon Size",
+                    tri_w,
+                    "UI Icons",
                     &format!("{is_pct}%"),
                     ((is_pct - 75) as f32) / 60.0,
+                    true,
+                    theme,
+                ));
+
+                let ais_pct = self.shell_config.app_icon_scale.clamp(60, 125);
+                self.app_icon_scale_slider = Some(Self::draw_design_slider(
+                    &mut canvas,
+                    text,
+                    in_x + 2.0 * (tri_w + tri_gap),
+                    c1_y + 24.0,
+                    tri_w,
+                    "App Icons",
+                    &format!("{ais_pct}%"),
+                    ((ais_pct - 60) as f32) / 65.0,
                     true,
                     theme,
                 ));
@@ -4829,6 +4852,7 @@ impl MenuState {
                 (self.wallpaper_dim_slider, &mut self.wallpaper_dim_dragging),
                 (self.font_scale_slider, &mut self.font_scale_dragging),
                 (self.icon_scale_slider, &mut self.icon_scale_dragging),
+                (self.app_icon_scale_slider, &mut self.app_icon_scale_dragging),
                 (self.fg_main_hue_slider, &mut self.fg_main_hue_dragging),
                 (self.fg_muted_hue_slider, &mut self.fg_muted_hue_dragging),
                 (self.dock_size_slider, &mut self.dock_size_dragging),
@@ -5075,6 +5099,22 @@ impl MenuState {
                 let is_clamped = stepped.clamp(75, 135);
                 if self.shell_config.icon_scale != is_clamped {
                     self.shell_config.icon_scale = is_clamped;
+                    save_shell_config(&self.shell_config);
+                    return MenuEventResult::ApplyTheme;
+                }
+            }
+            return MenuEventResult::None;
+        }
+        if self.app_icon_scale_dragging {
+            if let Some(aisl) = self.app_icon_scale_slider {
+                let real_x = aisl.x + 6.0;
+                let real_w = (aisl.w - 12.0).max(1.0);
+                let frac = ((x - real_x) / real_w).clamp(0.0, 1.0);
+                let ais = (60.0 + frac * 65.0).round() as u8;
+                let stepped = ((ais + 2) / 5) * 5;
+                let ais_clamped = stepped.clamp(60, 125);
+                if self.shell_config.app_icon_scale != ais_clamped {
+                    self.shell_config.app_icon_scale = ais_clamped;
                     save_shell_config(&self.shell_config);
                     return MenuEventResult::ApplyTheme;
                 }

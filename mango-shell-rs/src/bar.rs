@@ -160,6 +160,14 @@ fn dock_item_bg(item: &DockItem, hovered: bool, is_dragged: bool, theme: &Theme)
     }
 }
 
+fn dock_slot_metrics(dock_size: u8, pill_cross: f32, min_pill_along: f32, app_icon_scale: f32) -> (f32, f32) {
+    let base_icon = (dock_size.clamp(20, 36) as f32).min((pill_cross - 4.0).max(14.0));
+    let max_fit = (pill_cross - 2.0).max(14.0);
+    let icon_sz = (base_icon * app_icon_scale).round().clamp(12.0, max_fit);
+    let pill_along = (icon_sz + 4.0).max(min_pill_along);
+    (icon_sz, pill_along)
+}
+
 fn build_status_pills<'a>(
     status: &'a BarSharedStatus,
     theme: &Theme,
@@ -665,8 +673,7 @@ fn render_bar_horizontal(
     let gap = (pad_x * 0.55).round().clamp(3.0, 9.0);
     let ico_sz = BAR_ICON_SIZE * crate::icons::icon_scale_factor();
     let icon_pill_w = (ico_sz + 2.0 * pad_x).ceil().max(square_w);
-    let dock_icon_sz = (dock_size.clamp(20, 36) as f32).min(h - 6.0);
-    let dock_pill_w = (dock_icon_sz + 2.0).max(square_w);
+    let (dock_icon_sz, dock_pill_w) = dock_slot_metrics(dock_size, pill_h, square_w, crate::icons::app_icon_scale_factor());
     let rad_px = border_radius.min(24) as f32;
     let pill_r = (rad_px * 0.72).min(pill_h * 0.5);
     let slot_r = (pill_r - 2.0).max(0.0);
@@ -929,6 +936,8 @@ fn render_bar_horizontal(
             if is_dragged {
                 canvas.stroke_rounded_rect(lx, pill_y, dock_pill_w, pill_h, pill_r, 1.5, theme.active_bg);
             } else if item.state == DockState::Minimized {
+                canvas.stroke_rounded_rect(lx, pill_y, dock_pill_w, pill_h, pill_r, 1.0, theme.border);
+            } else if inner_border && bg_opt.is_some() {
                 canvas.stroke_rounded_rect(lx, pill_y, dock_pill_w, pill_h, pill_r, 1.0, theme.border);
             }
 
@@ -1222,8 +1231,12 @@ fn render_bar_vertical(
     let cx = w * 0.5;
     let pad = widget_padding.clamp(4, 16) as f32;
     let gap = (pad * 0.55).round().clamp(3.0, 9.0);
-    let dock_icon_sz = (dock_size.clamp(20, 36) as f32).min(w - 6.0);
-    let dock_pill_h = (dock_icon_sz + 2.0).max(pill_w.min((w - 10.0).max(24.0)));
+    let (dock_icon_sz, dock_pill_h) = dock_slot_metrics(
+        dock_size,
+        pill_w,
+        pill_w.min((w - 10.0).max(24.0)),
+        crate::icons::app_icon_scale_factor(),
+    );
     let rad_px = border_radius.min(24) as f32;
     let pill_r = (rad_px * 0.72).min(pill_w * 0.5);
     let slot_r = (pill_r - 2.0).max(0.0);
@@ -1430,6 +1443,8 @@ fn render_bar_vertical(
             if is_dragged {
                 canvas.stroke_rounded_rect(pill_x, ly, pill_w, dock_pill_h, pill_r, 1.5, theme.active_bg);
             } else if item.state == DockState::Minimized {
+                canvas.stroke_rounded_rect(pill_x, ly, pill_w, dock_pill_h, pill_r, 1.0, theme.border);
+            } else if inner_border && bg_opt.is_some() {
                 canvas.stroke_rounded_rect(pill_x, ly, pill_w, dock_pill_h, pill_r, 1.0, theme.border);
             }
             let alpha = if item.state == DockState::Minimized { 0.45 } else { 1.0 };
@@ -1734,12 +1749,20 @@ pub fn handle_bar_workspace_scroll(connector: &str, prev: bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::format_fan_bar_label;
+    use super::{dock_slot_metrics, format_fan_bar_label};
 
     #[test]
     fn fan_label_drops_mode_only_in_vertical_bar() {
         assert_eq!(format_fan_bar_label("❂ 48°C · Auto", true), "48°C");
         assert_eq!(format_fan_bar_label("❂ 48°C · Auto", false), "48°C · Auto");
         assert_eq!(format_fan_bar_label("❂ —", true), "—");
+    }
+
+    #[test]
+    fn dock_slot_metrics_fits_icons_inside_pill() {
+        assert_eq!(dock_slot_metrics(36, 29.0, 29.0, 1.0), (25.0, 29.0));
+        assert_eq!(dock_slot_metrics(36, 29.0, 29.0, 0.8), (20.0, 29.0));
+        assert_eq!(dock_slot_metrics(36, 29.0, 29.0, 1.25), (27.0, 31.0));
+        assert_eq!(dock_slot_metrics(36, 41.0, 39.0, 1.0), (36.0, 40.0));
     }
 }

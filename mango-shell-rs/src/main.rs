@@ -2879,6 +2879,7 @@ impl AppState {
                 self.text.set_font_scale_pct(self.menu.shell_config.font_scale);
                 self.text.set_font_weight(self.menu.shell_config.font_weight);
                 crate::icons::set_icon_scale_pct(self.menu.shell_config.icon_scale);
+                crate::icons::set_app_icon_scale_pct(self.menu.shell_config.app_icon_scale);
                 let dragging = self.menu.is_dragging_slider();
                 self.theme = load_effective_theme_with_sync(&self.menu.shell_config, !dragging);
                 self.mark_all_bars_dirty();
@@ -2946,6 +2947,7 @@ impl AppState {
                 self.text.set_font_scale_pct(self.menu.shell_config.font_scale);
                 self.text.set_font_weight(self.menu.shell_config.font_weight);
                 crate::icons::set_icon_scale_pct(self.menu.shell_config.icon_scale);
+                crate::icons::set_app_icon_scale_pct(self.menu.shell_config.app_icon_scale);
                 self.theme = load_effective_theme(&self.menu.shell_config);
                 self.sync_wallpaper_anim();
                 self.update_wallpaper_dims();
@@ -5855,6 +5857,7 @@ fn main() {
     text_engine.set_font_scale_pct(menu_state.shell_config.font_scale);
     text_engine.set_font_weight(menu_state.shell_config.font_weight);
     crate::icons::set_icon_scale_pct(menu_state.shell_config.icon_scale);
+    crate::icons::set_app_icon_scale_pct(menu_state.shell_config.app_icon_scale);
 
     let mut state = AppState {
         registry_state: RegistryState::new(&globals),

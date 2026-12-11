@@ -1209,6 +1209,10 @@ fn default_icon_scale() -> u8 {
     100
 }
 
+fn default_app_icon_scale() -> u8 {
+    100
+}
+
 fn default_font_weight() -> u16 {
     500
 }
@@ -1374,6 +1378,8 @@ pub struct ShellConfig {
     pub widget_tone: i8,
     #[serde(default = "default_icon_scale")]
     pub icon_scale: u8,
+    #[serde(default = "default_app_icon_scale")]
+    pub app_icon_scale: u8,
     #[serde(default = "default_font_weight")]
     pub font_weight: u16,
     #[serde(default)]
@@ -1473,6 +1479,7 @@ impl Default for ShellConfig {
             widget_bg_mode: WidgetBgMode::Default,
             widget_tone: 100,
             icon_scale: 100,
+            app_icon_scale: 100,
             font_weight: 500,
             border_custom_color: false,
             border_hue: 360,
@@ -1616,6 +1623,7 @@ impl ShellConfig {
             && self.widget_opacity == d.widget_opacity
             && self.widget_tone == d.widget_tone
             && self.icon_scale == d.icon_scale
+            && self.app_icon_scale == d.app_icon_scale
             && self.font_weight == d.font_weight
             && self.border_custom_color == d.border_custom_color
             && self.border_hue == d.border_hue

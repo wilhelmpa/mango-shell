@@ -62,6 +62,7 @@ pub struct CachedIcon {
 }
 
 static ICON_SCALE_PCT: AtomicU8 = AtomicU8::new(100);
+static APP_ICON_SCALE_PCT: AtomicU8 = AtomicU8::new(100);
 
 pub fn set_icon_scale_pct(pct: u8) {
     ICON_SCALE_PCT.store(pct.clamp(75, 135), Ordering::Relaxed);
@@ -69,6 +70,14 @@ pub fn set_icon_scale_pct(pct: u8) {
 
 pub fn icon_scale_factor() -> f32 {
     (ICON_SCALE_PCT.load(Ordering::Relaxed) as f32) / 100.0
+}
+
+pub fn set_app_icon_scale_pct(pct: u8) {
+    APP_ICON_SCALE_PCT.store(pct.clamp(60, 125), Ordering::Relaxed);
+}
+
+pub fn app_icon_scale_factor() -> f32 {
+    (APP_ICON_SCALE_PCT.load(Ordering::Relaxed) as f32) / 100.0
 }
 
 /// Draw a normalized 24x24 Lucide-style vector icon centered at `(cx, cy)` with uniform `size`.
