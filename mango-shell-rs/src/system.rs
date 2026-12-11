@@ -1916,6 +1916,8 @@ pub struct ShellConfig {
     #[serde(default)]
     pub workspace_show_numbers: bool,
     #[serde(default)]
+    pub workspace_show_icons: bool,
+    #[serde(default)]
     pub workspace_show_layout: bool,
     #[serde(default = "default_true")]
     pub workspace_show_dividers: bool,
@@ -1999,6 +2001,7 @@ impl Default for ShellConfig {
             workspace_names: BTreeMap::new(),
             workspace_show_names: false,
             workspace_show_numbers: false,
+            workspace_show_icons: false,
             workspace_show_layout: false,
             workspace_show_dividers: true,
             apps_grid_view: true,
@@ -2150,6 +2153,7 @@ impl ShellConfig {
                     && self.fg_muted_light == d.fg_muted_light))
             && self.workspace_show_names == d.workspace_show_names
             && self.workspace_show_numbers == d.workspace_show_numbers
+            && self.workspace_show_icons == d.workspace_show_icons
             && self.workspace_show_layout == d.workspace_show_layout
             && self.workspace_show_dividers == d.workspace_show_dividers
             && self.apps_grid_view == d.apps_grid_view
@@ -4103,6 +4107,7 @@ mod tests {
 
         assert!(!cfg.workspace_show_names);
         assert!(!cfg.workspace_show_numbers);
+        assert!(!cfg.workspace_show_icons);
         assert!(!cfg.workspace_show_layout);
         assert!(cfg.workspace_show_dividers);
         assert!(cfg.apps_grid_view);
@@ -4110,6 +4115,7 @@ mod tests {
         assert_eq!(cfg.dock_icon_radius, 0);
         cfg.workspace_show_names = true;
         cfg.workspace_show_numbers = true;
+        cfg.workspace_show_icons = true;
         cfg.workspace_show_layout = true;
         cfg.workspace_show_dividers = false;
         cfg.apps_grid_view = false;
@@ -4120,6 +4126,7 @@ mod tests {
         let parsed: ShellConfig = serde_json::from_str(&json).expect("deserialize ShellConfig");
         assert!(parsed.workspace_show_names);
         assert!(parsed.workspace_show_numbers);
+        assert!(parsed.workspace_show_icons);
         assert!(parsed.workspace_show_layout);
         assert!(!parsed.workspace_show_dividers);
         assert!(!parsed.apps_grid_view);

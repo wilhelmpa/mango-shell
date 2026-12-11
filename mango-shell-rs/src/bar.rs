@@ -125,6 +125,31 @@ fn lookup_workspace_name<'a>(
     names.get(&fb).map(|v| v.trim()).filter(|s| !s.is_empty())
 }
 
+pub(crate) fn format_workspace_entry(
+    tag: i32,
+    custom_name: Option<&str>,
+    show_names: bool,
+    show_numbers: bool,
+    show_icons: bool,
+    has_icons: bool,
+) -> String {
+    if let Some(name) = show_names.then_some(custom_name).flatten() {
+        if show_numbers {
+            format!("{tag} {name}")
+        } else {
+            name.to_string()
+        }
+    } else if show_icons && has_icons {
+        if show_numbers {
+            tag.to_string()
+        } else {
+            String::new()
+        }
+    } else {
+        tag.to_string()
+    }
+}
+
 pub fn collect_visible_tags(mon: &MonitorState, workspace_order: &[i32]) -> Vec<TagState> {
     let mut visible: Vec<_> = mon
         .tags
@@ -706,9 +731,11 @@ pub fn render_bar(
     workspace_order: &[i32],
     workspace_show_names: bool,
     workspace_show_numbers: bool,
+    workspace_show_icons: bool,
     workspace_show_layout: bool,
     workspace_show_dividers: bool,
     dock_items: &[DockItem],
+    workspace_icons: &std::collections::BTreeMap<i32, Vec<String>>,
     status: &BarSharedStatus,
     bar_widgets: &BarWidgetsConfig,
     media: Option<&MediaStatus>,
@@ -743,9 +770,11 @@ pub fn render_bar(
             workspace_order,
             workspace_show_names,
             workspace_show_numbers,
+            workspace_show_icons,
             workspace_show_layout,
             workspace_show_dividers,
             dock_items,
+            workspace_icons,
             status,
             bar_widgets,
             media,
@@ -780,9 +809,11 @@ pub fn render_bar(
         workspace_order,
         workspace_show_names,
         workspace_show_numbers,
+        workspace_show_icons,
         workspace_show_layout,
         workspace_show_dividers,
         dock_items,
+        workspace_icons,
         status,
         bar_widgets,
         media,
@@ -819,9 +850,11 @@ fn render_bar_horizontal(
     workspace_order: &[i32],
     workspace_show_names: bool,
     workspace_show_numbers: bool,
+    workspace_show_icons: bool,
     workspace_show_layout: bool,
     workspace_show_dividers: bool,
     dock_items: &[DockItem],
+    workspace_icons: &std::collections::BTreeMap<i32, Vec<String>>,
     status: &BarSharedStatus,
     bar_widgets: &BarWidgetsConfig,
     media: Option<&MediaStatus>,
@@ -907,28 +940,56 @@ fn render_bar_horizontal(
     };
 
     let visible_tags = collect_visible_tags(mon, workspace_order);
-    let ws_entries: Vec<(String, f32)> = visible_tags
+    let ws_icon_sz = ((ws_slot - 4.0) * crate::icons::app_icon_scale_factor())
+        .round()
+        .clamp(12.0, (ws_slot - 1.0).max(12.0));
+    let ws_icon_px = (ws_icon_sz as u32 * scale.max(1) as u32).max(18);
+    let ws_icon_gap = 3.0f32;
+    let ws_entries: Vec<(String, &[String], f32, f32, f32, f32)> = visible_tags
         .iter()
         .map(|t| {
             if show_desktop_tag == Some(t.index) && t.client_count == 0 {
-                (String::new(), ws_slot)
-            } else if let Some(name) = workspace_show_names
-                .then(|| lookup_workspace_name(workspace_names, &mon.name, t.index))
-                .flatten()
-            {
-                let lbl = if workspace_show_numbers {
-                    format!("{} {}", t.index, name)
-                } else {
-                    name.to_string()
-                };
-                let ew = (text.measure_width(&lbl, FONT_SIZE) + 12.0).ceil().max(ws_slot);
-                (lbl, ew)
-            } else {
-                (t.index.to_string(), ws_slot)
+                return (String::new(), &[][..], 0.0, 0.0, 0.0, ws_slot);
             }
+            let icons: &[String] = if workspace_show_icons {
+                workspace_icons.get(&t.index).map(|v| v.as_slice()).unwrap_or(&[])
+            } else {
+                &[]
+            };
+            let custom = lookup_workspace_name(workspace_names, &mon.name, t.index);
+            let lbl = format_workspace_entry(
+                t.index,
+                custom,
+                workspace_show_names,
+                workspace_show_numbers,
+                workspace_show_icons,
+                !icons.is_empty(),
+            );
+            let tw = if lbl.is_empty() {
+                0.0
+            } else {
+                text.measure_width(&lbl, FONT_SIZE)
+            };
+            let iw = if icons.is_empty() {
+                0.0
+            } else {
+                (icons.len() as f32) * ws_icon_sz
+                    + ((icons.len().saturating_sub(1)) as f32) * ws_icon_gap
+            };
+            let tg = if tw > 0.0 && iw > 0.0 { 5.0 } else { 0.0 };
+            let ew = if tw == 0.0 && iw > 0.0 && icons.len() == 1 {
+                ws_slot.max((iw + 6.0).ceil())
+            } else if tw == 0.0 && iw > 0.0 {
+                (iw + 10.0).ceil().max(ws_slot)
+            } else if lbl.chars().count() <= 1 && iw == 0.0 {
+                ws_slot
+            } else {
+                (tw + tg + iw + 12.0).ceil().max(ws_slot)
+            };
+            (lbl, icons, tw, tg, iw, ew)
         })
         .collect();
-    let ws_slots_sum: f32 = ws_entries.iter().map(|(_, ew)| *ew).sum();
+    let ws_slots_sum: f32 = ws_entries.iter().map(|(_, _, _, _, _, ew)| *ew).sum();
     let lay_lbl = if mon.layout_symbol.is_empty() {
         "T"
     } else {
@@ -1021,7 +1082,7 @@ fn render_bar_horizontal(
     let mut cur_x = lx + ws_pad;
     for (i, t) in visible_tags.iter().enumerate() {
         let wx = cur_x;
-        let (ref lbl, entry_w) = ws_entries[i];
+        let (ref lbl, icons, tw, tg, iw, entry_w) = ws_entries[i];
         let hit_idx = hits.len();
         let hovered = hover_idx == Some(hit_idx);
         let is_dragged = dragging_ws == Some(t.index);
@@ -1054,6 +1115,38 @@ fn render_bar_horizontal(
         };
         if show_desktop_tag == Some(t.index) && t.client_count == 0 {
             draw_icon(&mut canvas, UiIcon::Desktop, wx + entry_w * 0.5, cy, 14.0, fg);
+        } else if !icons.is_empty() {
+            let content_w = tw + tg + iw;
+            let mut cx_cur = wx + (entry_w - content_w) * 0.5;
+            if !lbl.is_empty() {
+                canvas.draw_text_left(text, lbl, cx_cur, cy, FONT_SIZE, fg, None);
+                cx_cur += tw + tg;
+            }
+            let iy = cy - ws_icon_sz * 0.5;
+            for icon_name in icons {
+                if let Some(cached) = icon_resolver.get_icon(icon_name, ws_icon_px) {
+                    canvas.blit_rgba(
+                        cx_cur,
+                        iy,
+                        ws_icon_sz,
+                        ws_icon_sz,
+                        cached.width,
+                        cached.height,
+                        &cached.premul_rgba,
+                        true,
+                    );
+                } else {
+                    draw_icon(
+                        &mut canvas,
+                        UiIcon::AppFallback,
+                        cx_cur + ws_icon_sz * 0.5,
+                        cy,
+                        (ws_icon_sz * 0.72).max(11.0),
+                        fg,
+                    );
+                }
+                cx_cur += ws_icon_sz + ws_icon_gap;
+            }
         } else {
             canvas.draw_text_center(text, lbl, wx + entry_w * 0.5, cy, FONT_SIZE, fg, None);
         }
@@ -1402,9 +1495,11 @@ fn render_bar_vertical(
     workspace_order: &[i32],
     _workspace_show_names: bool,
     _workspace_show_numbers: bool,
+    workspace_show_icons: bool,
     workspace_show_layout: bool,
     workspace_show_dividers: bool,
     dock_items: &[DockItem],
+    workspace_icons: &std::collections::BTreeMap<i32, Vec<String>>,
     status: &BarSharedStatus,
     bar_widgets: &BarWidgetsConfig,
     media: Option<&MediaStatus>,
@@ -1551,6 +1646,10 @@ fn render_bar_vertical(
         canvas.stroke_rounded_rect(pill_x, ly, pill_w, ws_group_h, pill_r, 1.0, theme.border);
     }
 
+    let ws_icon_sz_v = ((ws_slot - 4.0) * crate::icons::app_icon_scale_factor())
+        .round()
+        .clamp(12.0, (ws_slot - 1.0).max(12.0));
+    let ws_icon_px_v = (ws_icon_sz_v as u32 * scale.max(1) as u32).max(18);
     let mut cur_y = ly + ws_pad;
     for (i, t) in visible_tags.iter().enumerate() {
         let wy = cur_y;
@@ -1586,6 +1685,33 @@ fn render_bar_vertical(
         };
         if show_desktop_tag == Some(t.index) && t.client_count == 0 {
             draw_icon(&mut canvas, UiIcon::Desktop, cx, wy + ws_slot * 0.5, 13.0, fg);
+        } else if let Some(first_ico) = workspace_show_icons
+            .then(|| workspace_icons.get(&t.index).and_then(|v| v.first()))
+            .flatten()
+        {
+            let ix = cx - ws_icon_sz_v * 0.5;
+            let iy = wy + (ws_slot - ws_icon_sz_v) * 0.5;
+            if let Some(cached) = icon_resolver.get_icon(first_ico, ws_icon_px_v) {
+                canvas.blit_rgba(
+                    ix,
+                    iy,
+                    ws_icon_sz_v,
+                    ws_icon_sz_v,
+                    cached.width,
+                    cached.height,
+                    &cached.premul_rgba,
+                    true,
+                );
+            } else {
+                draw_icon(
+                    &mut canvas,
+                    UiIcon::AppFallback,
+                    cx,
+                    wy + ws_slot * 0.5,
+                    (ws_icon_sz_v * 0.72).max(11.0),
+                    fg,
+                );
+            }
         } else {
             canvas.draw_text_center(text, &t.index.to_string(), cx, wy + ws_slot * 0.5, FONT_SIZE, fg, None);
         }
@@ -1973,8 +2099,9 @@ pub fn handle_bar_workspace_scroll(connector: &str, prev: bool) {
 #[cfg(test)]
 mod tests {
     use super::{
-        build_status_pills, dock_slot_metrics, format_fan_bar_label, parse_audio_pill,
-        parse_brightness_pill, parse_fan_pill, parse_network_pill, BarSharedStatus, PillAction,
+        build_status_pills, dock_slot_metrics, format_fan_bar_label, format_workspace_entry,
+        parse_audio_pill, parse_brightness_pill, parse_fan_pill, parse_network_pill,
+        BarSharedStatus, PillAction,
     };
     use crate::icons::UiIcon;
     use crate::render::TextEngine;
@@ -2064,5 +2191,19 @@ mod tests {
         assert_eq!(dock_slot_metrics(36, 29.0, 49.0, 29.0, 1.35, DockIconStyle::Active), (33.0, 29.0));
         assert_eq!(dock_slot_metrics(36, 29.0, 49.0, 29.0, 1.35, DockIconStyle::Pill), (25.0, 29.0));
         assert_eq!(dock_slot_metrics(36, 41.0, 49.0, 39.0, 1.0, DockIconStyle::Active), (36.0, 40.0));
+    }
+
+    #[test]
+    fn workspace_entry_formatting_combos() {
+        // Default: no name, no icons -> always show number
+        assert_eq!(format_workspace_entry(3, Some("Mail"), false, false, false, true), "3");
+        // Icons only: empty text when icons exist, falls back to tag number when workspace has no apps
+        assert_eq!(format_workspace_entry(3, Some("Mail"), false, false, true, true), "");
+        assert_eq!(format_workspace_entry(3, Some("Mail"), false, false, true, false), "3");
+        // Number + icons
+        assert_eq!(format_workspace_entry(3, Some("Mail"), false, true, true, true), "3");
+        // Name (+ optional number) + icons
+        assert_eq!(format_workspace_entry(3, Some("Mail"), true, false, true, true), "Mail");
+        assert_eq!(format_workspace_entry(3, Some("Mail"), true, true, true, true), "3 Mail");
     }
 }

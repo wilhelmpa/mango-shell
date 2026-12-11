@@ -9,7 +9,7 @@ A lightweight, GPU-conscious **Wayland desktop shell** for [MangoWM](https://git
 - **Edge Bar (`bar.rs`)**
   - Configurable placement on **Top, Bottom, Left, or Right** monitor edges.
   - Three bar styles: **Full Width**, **Floating** (configurable margin and corner radius), and **Dock** (compact pill).
-  - Workspace switcher with **drag-and-drop reordering** synchronized to MangoWM, custom workspace names, optional workspace numbers, and layout indicator (`Tile`, `Monocle`, `Deck`, `Vertical`, `Right Tile`).
+  - Workspace switcher with **drag-and-drop reordering** synchronized to MangoWM, custom workspace names, optional workspace numbers, optional per-workspace app icons, and layout indicator (`Tile`, `Monocle`, `Deck`, `Vertical`, `Right Tile`).
   - Integrated media pill (MPRIS Play/Pause, Next, Previous), **Show Desktop** button, notification dot on the clock pill, and minimized window indicator.
 - **Design & Glass Panel (`menu.rs`, `theme.rs`)**
   - 4-tab control center (*Wallpapers*, *Colors & Glass*, *Layout & Font*, *Widgets*) with live previews and persistence in `shell-config.json` & `theme.json`.

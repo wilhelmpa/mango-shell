@@ -53,6 +53,7 @@
   "workspace_names": {},
   "workspace_show_names": false,
   "workspace_show_numbers": false,
+  "workspace_show_icons": false,
   "workspace_show_layout": false,
   "workspace_show_dividers": true,
   "apps_grid_view": true,

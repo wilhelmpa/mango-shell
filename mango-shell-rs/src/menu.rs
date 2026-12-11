@@ -143,6 +143,7 @@ pub enum MenuHitAction {
     ToggleAutoRestoreSession,
     ToggleWorkspaceShowNames,
     ToggleWorkspaceShowNumbers,
+    ToggleWorkspaceShowIcons,
     ToggleWorkspaceShowLayout,
     ToggleWorkspaceShowDividers,
     PowerAction(PowerOp),
@@ -1546,7 +1547,7 @@ impl MenuState {
                 self.max_scroll = 0.0;
                 self.scroll_y = 0.0;
                 let extra = if self.session_feedback.is_some() { 18.0 } else { 0.0 };
-                (body_y + 420.0 + extra + pad_y).ceil() as u32
+                (body_y + 454.0 + extra + pad_y).ceil() as u32
             }
         };
         self.card_height = total_h;
@@ -1907,6 +1908,56 @@ impl MenuState {
                     h: row_h,
                     list_idx: None,
                     action: MenuHitAction::ToggleWorkspaceShowNumbers,
+                });
+                y += row_h + 4.0;
+
+                // Show workspace app icons toggle (Yes / No)
+                let ico_hidx = self.hits.len();
+                let ico_hov = self.hover_hit == Some(ico_hidx);
+                let show_icons = self.shell_config.workspace_show_icons;
+                canvas.fill_rounded_rect(
+                    pad_x,
+                    y,
+                    inner_w,
+                    row_h,
+                    8.0,
+                    if ico_hov { theme.hover_btn } else { theme.dialog },
+                );
+                canvas.draw_text_left(
+                    text,
+                    "Show app icons",
+                    pad_x + 10.0,
+                    y + row_h * 0.5,
+                    12.0,
+                    if ico_hov { theme.fg_main } else { theme.fg_soft },
+                    Some(inner_w - 64.0),
+                );
+                let ipx = pad_x + inner_w - pill_w - 8.0;
+                let ipy = y + (row_h - pill_h) * 0.5;
+                canvas.fill_rounded_rect(
+                    ipx,
+                    ipy,
+                    pill_w,
+                    pill_h,
+                    pill_h * 0.5,
+                    if show_icons { theme.active_bg } else { theme.elevated },
+                );
+                canvas.draw_text_center(
+                    text,
+                    if show_icons { "Yes" } else { "No" },
+                    ipx + pill_w * 0.5,
+                    ipy + pill_h * 0.5,
+                    10.5,
+                    if show_icons { theme.fg_dark } else { theme.fg_muted },
+                    None,
+                );
+                self.hits.push(MenuHit {
+                    x: pad_x,
+                    y,
+                    w: inner_w,
+                    h: row_h,
+                    list_idx: None,
+                    action: MenuHitAction::ToggleWorkspaceShowIcons,
                 });
                 y += row_h + 4.0;
 
@@ -6798,6 +6849,11 @@ impl MenuState {
             }
             MenuHitAction::ToggleWorkspaceShowNumbers => {
                 self.shell_config.workspace_show_numbers = !self.shell_config.workspace_show_numbers;
+                save_shell_config(&self.shell_config);
+                MenuEventResult::ApplyBarLayout
+            }
+            MenuHitAction::ToggleWorkspaceShowIcons => {
+                self.shell_config.workspace_show_icons = !self.shell_config.workspace_show_icons;
                 save_shell_config(&self.shell_config);
                 MenuEventResult::ApplyBarLayout
             }

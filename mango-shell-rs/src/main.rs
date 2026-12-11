@@ -158,6 +158,7 @@ struct BarSurface {
     configured: bool,
     hits: Vec<HitRect>,
     dock_items: Vec<DockItem>,
+    workspace_icons: std::collections::BTreeMap<i32, Vec<String>>,
     hover_idx: Option<usize>,
     dirty: bool,
     fullscreen_active: bool,
@@ -677,17 +678,58 @@ impl AppState {
         items
     }
 
+    fn build_workspace_icons(&self, connector: &str) -> std::collections::BTreeMap<i32, Vec<String>> {
+        let mut sorted: Vec<&ClientInfo> = self
+            .clients
+            .iter()
+            .filter(|c| c.monitor == connector)
+            .collect();
+        sorted.sort_by_key(|c| {
+            let prio = if c.is_focused {
+                0u8
+            } else if !c.is_minimized {
+                1u8
+            } else {
+                2u8
+            };
+            let order_pos = self
+                .dock_unpinned_order
+                .iter()
+                .position(|&id| id == c.id)
+                .unwrap_or(usize::MAX);
+            (prio, order_pos, c.id)
+        });
+        let mut map: std::collections::BTreeMap<i32, Vec<String>> = std::collections::BTreeMap::new();
+        for c in sorted {
+            let icon_name = match_app_for_client(&self.menu.apps_cache, &c.appid)
+                .map(|a| a.icon_name.clone())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| c.appid.clone());
+            if icon_name.is_empty() {
+                continue;
+            }
+            for &tag in &c.tags {
+                let entry = map.entry(tag).or_default();
+                if entry.len() < 3 && !entry.iter().any(|x| x.eq_ignore_ascii_case(&icon_name)) {
+                    entry.push(icon_name.clone());
+                }
+            }
+        }
+        map
+    }
+
     fn rebuild_all_docks(&mut self) {
         self.dock_unpinned_order
             .retain(|id| self.clients.iter().any(|c| c.id == *id));
-        let items_per_bar: Vec<Vec<DockItem>> = self
+        let items_per_bar: Vec<(Vec<DockItem>, std::collections::BTreeMap<i32, Vec<String>>)> = self
             .bars
             .iter()
-            .map(|b| self.build_dock_items(&b.connector))
+            .map(|b| (self.build_dock_items(&b.connector), self.build_workspace_icons(&b.connector)))
             .collect();
-        for (bar, items) in self.bars.iter_mut().zip(items_per_bar) {
-            if bar.dock_items != items {
+        for (bar, (items, ws_icons)) in self.bars.iter_mut().zip(items_per_bar) {
+            if bar.dock_items != items || bar.workspace_icons != ws_icons {
                 bar.dock_items = items;
+                bar.workspace_icons = ws_icons;
                 bar.dirty = true;
             }
         }
@@ -2072,9 +2114,11 @@ impl AppState {
                 &ws_order,
                 self.menu.shell_config.workspace_show_names,
                 self.menu.shell_config.workspace_show_numbers,
+                self.menu.shell_config.workspace_show_icons,
                 self.menu.shell_config.workspace_show_layout,
                 self.menu.shell_config.workspace_show_dividers,
                 &bar.dock_items,
+                &bar.workspace_icons,
                 &self.status,
                 &self.menu.shell_config.bar_widgets,
                 bar_media,
@@ -3489,6 +3533,7 @@ impl OutputHandler for AppState {
             configured: false,
             hits: Vec::new(),
             dock_items: Vec::new(),
+            workspace_icons: std::collections::BTreeMap::new(),
             hover_idx: None,
             dirty: true,
             fullscreen_active: false,
