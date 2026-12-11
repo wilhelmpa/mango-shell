@@ -123,6 +123,7 @@ impl MenuKind {
 pub enum MenuHitAction {
     LaunchApp(usize),
     ToggleAppsGridView,
+    ToggleAppsGridLabels,
     CopyText(String),
     OpenPath(String),
     OpenUrl(String),
@@ -1142,6 +1143,7 @@ impl MenuState {
         text: &mut TextEngine,
     ) -> Option<Canvas> {
         let grid_mode = self.shell_config.apps_grid_view;
+        let grid_labels = self.shell_config.apps_grid_labels;
         let matched = self.filtered_apps();
         let calc_res = eval_math_expr(&self.query);
         let pad_x = 10.0f32;
@@ -1150,14 +1152,20 @@ impl MenuState {
         let search_gap = 10.0f32;
         let btn_w = 36.0f32;
         let btn_gap = 6.0f32;
-        let search_w = w - 2.0 * pad_x - btn_w - btn_gap;
-        let btn_x = pad_x + search_w + btn_gap;
+        let extra_btns = if grid_mode { 2.0 } else { 1.0 };
+        let search_w = w - 2.0 * pad_x - extra_btns * btn_w - extra_btns * btn_gap;
+        let lbl_btn_x = pad_x + search_w + btn_gap;
+        let btn_x = if grid_mode {
+            lbl_btn_x + btn_w + btn_gap
+        } else {
+            pad_x + search_w + btn_gap
+        };
         let row_h = 34.0f32;
         let row_gap = 2.0f32;
         let step = row_h + row_gap;
         let cols = 4usize;
         let col_gap = 6.0f32;
-        let cell_h = 78.0f32;
+        let cell_h = if grid_labels { 78.0f32 } else { 62.0f32 };
         let grid_row_gap = 6.0f32;
         let grid_step = cell_h + grid_row_gap;
         let calc_h = if calc_res.is_some() { 40.0 + 8.0 } else { 0.0 };
@@ -1182,7 +1190,8 @@ impl MenuState {
             } else {
                 (calc_h + ah + af_gap + fh).max(40.0)
             };
-            let vh = ch.min(5.0 * grid_step - grid_row_gap).max(40.0);
+            let max_vis_rows = if grid_labels { 5.0 } else { 6.0 };
+            let vh = ch.min(max_vis_rows * grid_step - grid_row_gap).max(40.0);
             (ch, vh, ah, af_gap)
         } else {
             let ch = if total_rows == 0 && calc_res.is_none() {
@@ -1213,9 +1222,68 @@ impl MenuState {
             self.selected_idx = 0;
         }
 
+        let search_placeholder = if grid_mode && !grid_labels && self.query.is_empty() {
+            let calc_off = usize::from(calc_res.is_some());
+            if self.selected_idx >= calc_off {
+                matched
+                    .get(self.selected_idx - calc_off)
+                    .map(|&ai| self.apps_cache[ai].name.clone())
+                    .unwrap_or_else(|| "Apps, Calculate (=), Files…".to_string())
+            } else {
+                "Apps, Calculate (=), Files…".to_string()
+            }
+        } else {
+            "Apps, Calculate (=), Files…".to_string()
+        };
+
         let mut canvas = Canvas::new(w as u32, total_h, scale)?;
         self.draw_card_frame(&mut canvas, w, total_h as f32, theme);
-        self.draw_search_box(&mut canvas, text, pad_x, pad_y, search_w, "Apps, Calculate (=), Files…", theme);
+        self.draw_search_box(&mut canvas, text, pad_x, pad_y, search_w, &search_placeholder, theme);
+
+        if grid_mode {
+            let lbl_hit_idx = self.hits.len();
+            let lbl_hov = self.hover_hit == Some(lbl_hit_idx);
+            canvas.fill_rounded_rect(
+                lbl_btn_x,
+                pad_y,
+                btn_w,
+                search_h,
+                9.0,
+                if grid_labels {
+                    theme.active_bg
+                } else if lbl_hov {
+                    theme.hover_btn
+                } else {
+                    theme.popover
+                },
+            );
+            if self.shell_config.inner_border {
+                canvas.stroke_rounded_rect(lbl_btn_x, pad_y, btn_w, search_h, 9.0, 1.0, theme.border_strong);
+            }
+            canvas.draw_text_center(
+                text,
+                "Aa",
+                lbl_btn_x + btn_w * 0.5,
+                pad_y + search_h * 0.5,
+                12.0,
+                if grid_labels {
+                    theme.fg_dark
+                } else if lbl_hov {
+                    theme.fg_main
+                } else {
+                    theme.fg_soft
+                },
+                None,
+            );
+            self.hits.push(MenuHit {
+                x: lbl_btn_x,
+                y: pad_y,
+                w: btn_w,
+                h: search_h,
+                list_idx: None,
+                action: MenuHitAction::ToggleAppsGridLabels,
+            });
+        }
 
         let toggle_hit_idx = self.hits.len();
         let toggle_hov = self.hover_hit == Some(toggle_hit_idx);
@@ -1333,10 +1401,16 @@ impl MenuState {
                     .shell_config
                     .is_pinned_on_monitor(&self.target_connector, &desktop_id);
 
+                let ico_y = if grid_labels {
+                    ry + 8.0 + (44.0 - grid_ico_sz) * 0.5
+                } else {
+                    ry + (cell_h - grid_ico_sz) * 0.5
+                };
+                let fallback_y = if grid_labels { ry + 30.0 } else { ry + cell_h * 0.5 };
                 if let Some(cached) = self.icon_resolver.get_icon(&icon_name, grid_icon_target_px) {
                     view.blit_rgba(
                         tx + (cell_w - grid_ico_sz) * 0.5,
-                        ry + 8.0 + (44.0 - grid_ico_sz) * 0.5,
+                        ico_y,
                         grid_ico_sz,
                         grid_ico_sz,
                         cached.width,
@@ -1349,21 +1423,23 @@ impl MenuState {
                         &mut view,
                         UiIcon::AppFallback,
                         tx + cell_w * 0.5,
-                        ry + 30.0,
+                        fallback_y,
                         24.0,
                         if highlighted { theme.fg_main } else { theme.fg_icon },
                     );
                 }
 
-                view.draw_text_center(
-                    text,
-                    &name,
-                    tx + cell_w * 0.5,
-                    ry + 63.0,
-                    11.0,
-                    txt_col,
-                    Some(cell_w - 8.0),
-                );
+                if grid_labels {
+                    view.draw_text_center(
+                        text,
+                        &name,
+                        tx + cell_w * 0.5,
+                        ry + 63.0,
+                        11.0,
+                        txt_col,
+                        Some(cell_w - 8.0),
+                    );
+                }
                 if is_pinned {
                     draw_icon(
                         &mut view,
@@ -5903,12 +5979,14 @@ impl MenuState {
         let (top, bottom) = match kind {
             MenuKind::Apps => {
                 if self.shell_config.apps_grid_view {
+                    let cell_h = if self.shell_config.apps_grid_labels { 78.0f32 } else { 62.0f32 };
+                    let grid_step = cell_h + 6.0;
                     let calc_off = usize::from(eval_math_expr(&self.query).is_some());
                     let calc_h = if calc_off > 0 { 48.0f32 } else { 0.0 };
                     let app_cnt = self.filtered_apps().len();
                     let app_rows = (app_cnt + 3) / 4;
                     let apps_h = if app_rows > 0 {
-                        (app_rows as f32) * 84.0 - 6.0
+                        (app_rows as f32) * grid_step - 6.0
                     } else {
                         0.0
                     };
@@ -5916,8 +5994,8 @@ impl MenuState {
                         (0.0, 40.0)
                     } else if self.selected_idx < calc_off + app_cnt {
                         let row = (self.selected_idx - calc_off) / 4;
-                        let t = calc_h + (row as f32) * 84.0;
-                        (t, t + 78.0)
+                        let t = calc_h + (row as f32) * grid_step;
+                        (t, t + cell_h)
                     } else {
                         let fi = self.selected_idx - calc_off - app_cnt;
                         let gap = if app_rows > 0 { 8.0 } else { 0.0 };
@@ -6754,6 +6832,13 @@ impl MenuState {
                 self.shell_config.apps_grid_view = !self.shell_config.apps_grid_view;
                 save_shell_config(&self.shell_config);
                 self.scroll_y = 0.0;
+                self.hover_hit = None;
+                self.ensure_selected_visible();
+                MenuEventResult::Redraw
+            }
+            MenuHitAction::ToggleAppsGridLabels => {
+                self.shell_config.apps_grid_labels = !self.shell_config.apps_grid_labels;
+                save_shell_config(&self.shell_config);
                 self.hover_hit = None;
                 self.ensure_selected_visible();
                 MenuEventResult::Redraw

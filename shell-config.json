@@ -58,6 +58,7 @@
   "workspace_show_layout": false,
   "workspace_show_dividers": true,
   "apps_grid_view": true,
+  "apps_grid_labels": true,
   "auto_restore_session": false,
   "bar_widgets": {
     "show_power": true,

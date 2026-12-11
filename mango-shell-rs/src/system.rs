@@ -1933,6 +1933,8 @@ pub struct ShellConfig {
     pub workspace_show_dividers: bool,
     #[serde(default = "default_true")]
     pub apps_grid_view: bool,
+    #[serde(default = "default_true")]
+    pub apps_grid_labels: bool,
     #[serde(default)]
     pub auto_restore_session: bool,
     #[serde(default)]
@@ -2016,6 +2018,7 @@ impl Default for ShellConfig {
             workspace_show_layout: false,
             workspace_show_dividers: true,
             apps_grid_view: true,
+            apps_grid_labels: true,
             auto_restore_session: false,
             bar_widgets: BarWidgetsConfig::default(),
         }
@@ -2170,6 +2173,7 @@ impl ShellConfig {
             && self.workspace_show_layout == d.workspace_show_layout
             && self.workspace_show_dividers == d.workspace_show_dividers
             && self.apps_grid_view == d.apps_grid_view
+            && self.apps_grid_labels == d.apps_grid_labels
             && self.bar_widgets == d.bar_widgets
     }
 }
@@ -2225,14 +2229,20 @@ pub fn apply_mango_window_style(
     };
     let b_val = if blur_enabled { "1" } else { "0" };
     let border_px = if border_on { "1" } else { "0" };
-    let border_hex = format!(
-        "0x{:02x}{:02x}{:02x}{:02x}",
-        border_rgba[0], border_rgba[1], border_rgba[2], border_rgba[3]
-    );
-    let focus_hex = format!(
-        "0x{:02x}{:02x}{:02x}{:02x}",
-        focus_rgba[0], focus_rgba[1], focus_rgba[2], focus_rgba[3]
-    );
+    let (border_hex, focus_hex) = if border_on {
+        (
+            format!(
+                "0x{:02x}{:02x}{:02x}{:02x}",
+                border_rgba[0], border_rgba[1], border_rgba[2], border_rgba[3]
+            ),
+            format!(
+                "0x{:02x}{:02x}{:02x}{:02x}",
+                focus_rgba[0], focus_rgba[1], focus_rgba[2], focus_rgba[3]
+            ),
+        )
+    } else {
+        ("0x00000000".to_string(), "0x00000000".to_string())
+    };
 
     let mut out = String::with_capacity(raw.len() + 32);
     for line in raw.lines() {
@@ -2529,17 +2539,22 @@ pub fn sync_mango_minimize_direction(edge: BarEdge) {
     let Ok(raw) = fs::read_to_string(&cfg_path) else {
         return;
     };
+    let has_existing = raw
+        .lines()
+        .any(|l| l.trim().starts_with("minimize_direction="));
     let mut out = String::with_capacity(raw.len() + 32);
     let mut found = false;
     for line in raw.lines() {
         let t = line.trim();
         if t.starts_with("minimize_direction=") {
-            out.push_str(&format!("minimize_direction={dir}\n"));
-            found = true;
+            if !found {
+                out.push_str(&format!("minimize_direction={dir}\n"));
+                found = true;
+            }
         } else {
             out.push_str(line);
             out.push('\n');
-            if !found && t.starts_with("tag_animation_direction=") {
+            if !has_existing && !found && t.starts_with("tag_animation_direction=") {
                 out.push_str(&format!("minimize_direction={dir}\n"));
                 found = true;
             }
@@ -4135,6 +4150,7 @@ mod tests {
         assert!(!cfg.workspace_show_layout);
         assert!(cfg.workspace_show_dividers);
         assert!(cfg.apps_grid_view);
+        assert!(cfg.apps_grid_labels);
         assert!(!cfg.folder_accent_from_wallpaper);
         assert_eq!(cfg.dock_icon_style, DockIconStyle::Icon);
         assert_eq!(cfg.dock_icon_radius, 0);
@@ -4144,6 +4160,7 @@ mod tests {
         cfg.workspace_show_layout = true;
         cfg.workspace_show_dividers = false;
         cfg.apps_grid_view = false;
+        cfg.apps_grid_labels = false;
         cfg.folder_accent_from_wallpaper = true;
         cfg.dock_icon_style = DockIconStyle::Pill;
         cfg.dock_icon_radius = 8;
@@ -4156,6 +4173,7 @@ mod tests {
         assert!(parsed.workspace_show_layout);
         assert!(!parsed.workspace_show_dividers);
         assert!(!parsed.apps_grid_view);
+        assert!(!parsed.apps_grid_labels);
         assert!(parsed.folder_accent_from_wallpaper);
         assert_eq!(parsed.dock_icon_style, DockIconStyle::Pill);
         assert_eq!(parsed.dock_icon_radius, 8);
