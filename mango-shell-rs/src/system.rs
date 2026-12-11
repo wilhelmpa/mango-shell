@@ -159,7 +159,7 @@ pub struct TagState {
     pub client_count: i32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct MonitorState {
     pub name: String,
     #[serde(default)]
@@ -172,6 +172,8 @@ pub struct MonitorState {
     pub width: i32,
     #[serde(default)]
     pub height: i32,
+    #[serde(default = "default_monitor_scale")]
+    pub scale: f32,
     #[serde(default)]
     pub layout_symbol: String,
     #[serde(default)]
@@ -584,46 +586,203 @@ pub fn list_audio_sinks() -> Vec<AudioSink> {
     out
 }
 
-pub fn get_power_profile() -> String {
-    if let Some(raw) = run_capture(
-        "busctl",
-        &[
-            "get-property",
-            "org.freedesktop.UPower.PowerProfiles",
-            "/org/freedesktop/UPower/PowerProfiles",
-            "org.freedesktop.UPower.PowerProfiles",
-            "ActiveProfile",
-        ],
-    ) {
-        if let Some((_, right)) = raw.split_once('"') {
-            if let Some((val, _)) = right.split_once('"') {
-                return val.to_string();
+fn default_monitor_scale() -> f32 {
+    1.0
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HardwareCapabilities {
+    pub has_brightness: bool,
+    pub has_power_profiles: bool,
+    pub has_fan_control: bool,
+    pub has_hwmon_fan: bool,
+}
+
+impl Default for HardwareCapabilities {
+    fn default() -> Self {
+        Self {
+            has_brightness: true,
+            has_power_profiles: true,
+            has_fan_control: true,
+            has_hwmon_fan: false,
+        }
+    }
+}
+
+impl HardwareCapabilities {
+    pub fn has_fan(self) -> bool {
+        self.has_fan_control || self.has_hwmon_fan
+    }
+}
+
+pub fn has_internal_backlight() -> bool {
+    let Ok(entries) = fs::read_dir("/sys/class/backlight") else {
+        return false;
+    };
+    entries.flatten().any(|ent| {
+        let p = ent.path();
+        p.join("brightness").is_file() && p.join("max_brightness").is_file()
+    })
+}
+
+fn command_exists(bin: &str) -> bool {
+    let Some(paths) = std::env::var_os("PATH") else {
+        return false;
+    };
+    std::env::split_paths(&paths).any(|dir| dir.join(bin).is_file())
+}
+
+fn first_hwmon_cpu_temp() -> Option<i32> {
+    let entries = fs::read_dir("/sys/class/hwmon").ok()?;
+    let mut best: Option<(u8, i32)> = None;
+    for ent in entries.flatten() {
+        let dir = ent.path();
+        let name = fs::read_to_string(dir.join("name"))
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        let prio = match name.as_str() {
+            "coretemp" | "k10temp" | "zenpower" => 0u8,
+            "acpitz" => 1,
+            _ => continue,
+        };
+        if let Ok(files) = fs::read_dir(&dir) {
+            for f in files.flatten() {
+                let fname = f.file_name().to_string_lossy().to_string();
+                if fname.starts_with("temp") && fname.ends_with("_input") {
+                    if let Ok(raw) = fs::read_to_string(f.path()) {
+                        if let Ok(milli) = raw.trim().parse::<i32>() {
+                            let c = milli / 1000;
+                            if (10..120).contains(&c) {
+                                if best.map_or(true, |(bp, _)| prio < bp) {
+                                    best = Some((prio, c));
+                                }
+                                break;
+                            }
+                        }
+                    }
+                }
             }
         }
     }
-    "balanced".to_string()
+    best.map(|(_, c)| c)
 }
 
-pub fn set_power_profile(profile: &str) {
-    let _ = Command::new("busctl")
-        .args([
-            "set-property",
+fn collect_hwmon_fan_rpms() -> Vec<String> {
+    let Ok(entries) = fs::read_dir("/sys/class/hwmon") else {
+        return Vec::new();
+    };
+    let mut paths = Vec::new();
+    for ent in entries.flatten() {
+        let dir = ent.path();
+        if let Ok(files) = fs::read_dir(&dir) {
+            for f in files.flatten() {
+                let fname = f.file_name().to_string_lossy().to_string();
+                if fname.starts_with("fan") && fname.ends_with("_input") {
+                    paths.push(f.path());
+                }
+            }
+        }
+    }
+    paths.sort();
+    paths
+        .into_iter()
+        .take(2)
+        .filter_map(|p| fs::read_to_string(p).ok())
+        .map(|s| format_rpm(Some(s.trim())))
+        .filter(|s| s != "—")
+        .collect()
+}
+
+pub fn detect_hardware_capabilities() -> HardwareCapabilities {
+    let has_brightness = has_internal_backlight() || command_exists("ddcutil");
+    let has_power_profiles = get_power_profile_opt().is_some();
+    let has_fan_control = Path::new(K12_DEV).is_dir();
+    let has_hwmon_fan = !collect_hwmon_fan_rpms().is_empty();
+    HardwareCapabilities {
+        has_brightness,
+        has_power_profiles,
+        has_fan_control,
+        has_hwmon_fan,
+    }
+}
+
+const ACPI_PLATFORM_PROFILE: &str = "/sys/firmware/acpi/platform_profile";
+
+pub fn get_power_profile_opt() -> Option<String> {
+    for (dest, path, iface) in [
+        (
             "org.freedesktop.UPower.PowerProfiles",
             "/org/freedesktop/UPower/PowerProfiles",
             "org.freedesktop.UPower.PowerProfiles",
-            "ActiveProfile",
-            "s",
-            profile,
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+        ),
+        (
+            "net.hadess.PowerProfiles",
+            "/net/hadess/PowerProfiles",
+            "net.hadess.PowerProfiles",
+        ),
+    ] {
+        if let Some(raw) = run_capture("busctl", &["get-property", dest, path, iface, "ActiveProfile"]) {
+            if let Some((_, right)) = raw.split_once('"') {
+                if let Some((val, _)) = right.split_once('"') {
+                    if !val.is_empty() {
+                        return Some(val.to_string());
+                    }
+                }
+            }
+        }
+    }
+    if let Ok(raw) = fs::read_to_string(ACPI_PLATFORM_PROFILE) {
+        return match raw.trim() {
+            "low-power" => Some("power-saver".to_string()),
+            "balanced" | "balanced-performance" => Some("balanced".to_string()),
+            "performance" => Some("performance".to_string()),
+            _ => None,
+        };
+    }
+    None
+}
+
+pub fn get_power_profile() -> String {
+    get_power_profile_opt().unwrap_or_else(|| "balanced".to_string())
+}
+
+pub fn set_power_profile(profile: &str) {
+    for (dest, path, iface) in [
+        (
+            "org.freedesktop.UPower.PowerProfiles",
+            "/org/freedesktop/UPower/PowerProfiles",
+            "org.freedesktop.UPower.PowerProfiles",
+        ),
+        (
+            "net.hadess.PowerProfiles",
+            "/net/hadess/PowerProfiles",
+            "net.hadess.PowerProfiles",
+        ),
+    ] {
+        if let Ok(st) = Command::new("busctl")
+            .args(["set-property", dest, path, iface, "ActiveProfile", "s", profile])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+        {
+            if st.success() {
+                return;
+            }
+        }
+    }
+    let acpi_val = match profile {
+        "power-saver" => "low-power",
+        other => other,
+    };
+    let _ = fs::write(ACPI_PLATFORM_PROFILE, acpi_val);
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct K12FanState {
     pub present: bool,
+    pub writable: bool,
+    pub source_label: String,
     pub temp: String,
     pub mode: String,
     pub level: String,
@@ -658,7 +817,25 @@ pub fn format_rpm(raw: Option<&str>) -> String {
 
 pub fn read_fan_state() -> K12FanState {
     if !Path::new(K12_DEV).is_dir() {
-        return K12FanState::default();
+        let rpms = collect_hwmon_fan_rpms();
+        if rpms.is_empty() {
+            return K12FanState::default();
+        }
+        let temp = first_hwmon_cpu_temp()
+            .map(|c| format!("{c}°C"))
+            .unwrap_or_else(|| "—".to_string());
+        return K12FanState {
+            present: true,
+            writable: false,
+            source_label: "Linux hwmon".to_string(),
+            temp,
+            mode: "hwmon".to_string(),
+            level: "—".to_string(),
+            rpm1: rpms.first().cloned().unwrap_or_else(|| "—".to_string()),
+            rpm2: rpms.get(1).cloned().unwrap_or_else(|| "—".to_string()),
+            duty1: None,
+            duty2: None,
+        };
     }
     let temp = read_sysfs("temp1/temp")
         .or_else(|| read_sysfs("temp"))
@@ -678,6 +855,8 @@ pub fn read_fan_state() -> K12FanState {
     let duty2 = read_sysfs("fan2/duty").and_then(|d| d.parse::<u8>().ok());
     K12FanState {
         present: true,
+        writable: true,
+        source_label: "K12 EC".to_string(),
         temp,
         mode,
         level,
@@ -2563,6 +2742,263 @@ pub fn sync_mango_minimize_direction(edge: BarEdge) {
     if !found {
         out.push_str(&format!("minimize_direction={dir}\n"));
     }
+    let norm_raw = if raw.ends_with('\n') {
+        raw
+    } else {
+        format!("{raw}\n")
+    };
+    if out == norm_raw {
+        return;
+    }
+    let tmp = cfg_path.with_extension("conf.tmp");
+    if fs::write(&tmp, out).is_ok() {
+        let _ = fs::rename(&tmp, &cfg_path);
+        mmsg_dispatch_sync(&["reload_config"]);
+    }
+}
+
+pub fn list_drm_modes(connector: &str) -> Vec<(i32, i32)> {
+    let mut modes = Vec::new();
+    let Ok(entries) = fs::read_dir("/sys/class/drm") else {
+        return modes;
+    };
+    let suffix = format!("-{connector}");
+    for ent in entries.flatten() {
+        let name = ent.file_name().to_string_lossy().to_string();
+        if !name.ends_with(&suffix) {
+            continue;
+        }
+        let Ok(raw) = fs::read_to_string(ent.path().join("modes")) else {
+            continue;
+        };
+        for line in raw.lines() {
+            if let Some((ws, hs)) = line.trim().split_once('x') {
+                if let (Ok(w), Ok(h)) = (ws.parse::<i32>(), hs.parse::<i32>()) {
+                    if w > 0 && h > 0 && !modes.contains(&(w, h)) {
+                        modes.push((w, h));
+                    }
+                }
+            }
+        }
+    }
+    modes.sort_by(|a, b| (b.0 * b.1).cmp(&(a.0 * a.1)).then(b.0.cmp(&a.0)));
+    modes.truncate(6);
+    modes
+}
+
+fn extract_monitor_rule_name(rule_body: &str) -> Option<String> {
+    for part in rule_body.split(',') {
+        let p = part.trim();
+        if let Some(val) = p.strip_prefix("name:") {
+            let clean = val.trim().trim_start_matches('^').trim_end_matches('$');
+            if !clean.is_empty() {
+                return Some(clean.to_string());
+            }
+        }
+    }
+    None
+}
+
+pub fn parse_primary_monitor_from_conf(raw: &str) -> Option<String> {
+    for line in raw.lines() {
+        let t = line.trim();
+        if t.starts_with('#') {
+            continue;
+        }
+        let Some(body) = t.strip_prefix("monitor_rule=") else {
+            continue;
+        };
+        let is_primary = body.split(',').any(|p| p.trim() == "primary:1");
+        if is_primary {
+            if let Some(name) = extract_monitor_rule_name(body) {
+                return Some(name);
+            }
+        }
+    }
+    None
+}
+
+pub fn preferred_primary_monitor_from_config() -> Option<String> {
+    let raw = fs::read_to_string(home_dir().join(".config/mango/config.conf")).ok()?;
+    parse_primary_monitor_from_conf(&raw)
+}
+
+pub fn read_monitor_rule_from_conf(connector: &str) -> Option<(i32, i32, f32, bool)> {
+    let raw = fs::read_to_string(home_dir().join(".config/mango/config.conf")).ok()?;
+    for line in raw.lines() {
+        let t = line.trim();
+        if t.starts_with('#') {
+            continue;
+        }
+        let Some(body) = t.strip_prefix("monitor_rule=") else {
+            continue;
+        };
+        if extract_monitor_rule_name(body).as_deref() != Some(connector) {
+            continue;
+        }
+        let mut w = 0i32;
+        let mut h = 0i32;
+        let mut scale = 1.0f32;
+        let mut primary = false;
+        for part in body.split(',') {
+            let p = part.trim();
+            if let Some(v) = p.strip_prefix("width:") {
+                w = v.parse().unwrap_or(w);
+            } else if let Some(v) = p.strip_prefix("height:") {
+                h = v.parse().unwrap_or(h);
+            } else if let Some(v) = p.strip_prefix("scale:") {
+                scale = v.parse().unwrap_or(scale);
+            } else if p == "primary:1" {
+                primary = true;
+            }
+        }
+        return Some((w, h, scale, primary));
+    }
+    None
+}
+
+fn format_monitor_scale(scale: f32) -> String {
+    let pct = (scale * 100.0).round() as i32;
+    if pct % 100 == 0 {
+        format!("{}", pct / 100)
+    } else if pct % 10 == 0 {
+        format!("{:.1}", pct as f32 / 100.0)
+    } else {
+        format!("{:.2}", pct as f32 / 100.0)
+    }
+}
+
+pub fn update_monitor_rule_in_conf(
+    raw: &str,
+    connector: &str,
+    width: i32,
+    height: i32,
+    scale: f32,
+    set_primary: bool,
+) -> String {
+    let scale_str = format_monitor_scale(scale.clamp(0.5, 4.0));
+    let mut found = false;
+    let mut out = String::with_capacity(raw.len() + 96);
+
+    let rewrite_other = |body: &str| -> String {
+        if !set_primary {
+            return format!("monitor_rule={body}");
+        }
+        let parts: Vec<&str> = body
+            .split(',')
+            .map(str::trim)
+            .filter(|p| !p.starts_with("primary:"))
+            .collect();
+        format!("monitor_rule={}", parts.join(","))
+    };
+
+    let build_target = |existing_body: Option<&str>| -> String {
+        let mut parts: Vec<String> = Vec::new();
+        let mut had_name = false;
+        let mut had_w = false;
+        let mut had_h = false;
+        let mut had_scale = false;
+        let mut had_primary = false;
+        if let Some(body) = existing_body {
+            for p in body.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                if p.starts_with("name:") {
+                    had_name = true;
+                    parts.push(p.to_string());
+                } else if p.starts_with("width:") {
+                    had_w = true;
+                    parts.push(format!("width:{width}"));
+                } else if p.starts_with("height:") {
+                    had_h = true;
+                    parts.push(format!("height:{height}"));
+                } else if p.starts_with("scale:") {
+                    had_scale = true;
+                    parts.push(format!("scale:{scale_str}"));
+                } else if p.starts_with("primary:") {
+                    had_primary = true;
+                    parts.push(if set_primary {
+                        "primary:1".to_string()
+                    } else {
+                        p.to_string()
+                    });
+                } else {
+                    parts.push(p.to_string());
+                }
+            }
+        }
+        if !had_name {
+            parts.insert(0, format!("name:^{connector}$"));
+        }
+        if !had_w {
+            parts.push(format!("width:{width}"));
+        }
+        if !had_h {
+            parts.push(format!("height:{height}"));
+        }
+        if !had_scale {
+            parts.push(format!("scale:{scale_str}"));
+        }
+        if set_primary && !had_primary {
+            parts.push("primary:1".to_string());
+        }
+        format!("monitor_rule={}", parts.join(","))
+    };
+
+    let mut inserted_after_hdr = false;
+    let has_any_rule = raw.lines().any(|l| {
+        let t = l.trim();
+        !t.starts_with('#')
+            && t.strip_prefix("monitor_rule=")
+                .and_then(extract_monitor_rule_name)
+                .as_deref()
+                == Some(connector)
+    });
+
+    for line in raw.lines() {
+        let t = line.trim();
+        if !t.starts_with('#') {
+            if let Some(body) = t.strip_prefix("monitor_rule=") {
+                if extract_monitor_rule_name(body).as_deref() == Some(connector) {
+                    if !found {
+                        out.push_str(&build_target(Some(body)));
+                        out.push('\n');
+                        found = true;
+                    }
+                    continue;
+                }
+                out.push_str(&rewrite_other(body));
+                out.push('\n');
+                continue;
+            }
+        }
+        out.push_str(line);
+        out.push('\n');
+        if !has_any_rule && !inserted_after_hdr && t.starts_with("# Monitors") {
+            out.push_str(&build_target(None));
+            out.push('\n');
+            found = true;
+            inserted_after_hdr = true;
+        }
+    }
+    if !found {
+        out.push_str(&build_target(None));
+        out.push('\n');
+    }
+    out
+}
+
+pub fn apply_mango_monitor_rule(
+    connector: &str,
+    width: i32,
+    height: i32,
+    scale: f32,
+    set_primary: bool,
+) {
+    let _guard = MANGO_CONF_LOCK.get_or_init(|| Mutex::new(())).lock();
+    let cfg_path = home_dir().join(".config/mango/config.conf");
+    let Ok(raw) = fs::read_to_string(&cfg_path) else {
+        return;
+    };
+    let out = update_monitor_rule_in_conf(&raw, connector, width, height, scale, set_primary);
     let norm_raw = if raw.ends_with('\n') {
         raw
     } else {
@@ -4491,5 +4927,21 @@ mod tests {
         // Changing custom_hue while tonal_from_wallpaper is enabled keeps design recognized as default.
         cfg.custom_hue = 210;
         assert!(cfg.is_default_design());
+    }
+
+    #[test]
+    fn test_monitor_rule_parse_and_update() {
+        use super::{parse_primary_monitor_from_conf, update_monitor_rule_in_conf};
+        let sample = "# Monitors\n# monitor_rule=name:^HDMI-A-1$,width:1920,height:1080\nmonitor_rule=name:^DP-2$,width:3840,height:2560,refresh:60,scale:2,x:0,y:0\nmonitor_rule=name:^DP-3$,width:3840,height:2560,refresh:60,scale:2,x:1920,y:0,primary:1\n";
+        assert_eq!(parse_primary_monitor_from_conf(sample).as_deref(), Some("DP-3"));
+
+        let updated = update_monitor_rule_in_conf(sample, "DP-2", 3600, 2400, 1.5, true);
+        assert!(updated.contains("monitor_rule=name:^DP-2$,width:3600,height:2400,refresh:60,scale:1.5,x:0,y:0,primary:1"));
+        assert!(updated.contains("monitor_rule=name:^DP-3$,width:3840,height:2560,refresh:60,scale:2,x:1920,y:0\n"));
+        assert_eq!(parse_primary_monitor_from_conf(&updated).as_deref(), Some("DP-2"));
+
+        let single_cfg = "# Monitors\n# example\nblur=1\n";
+        let added = update_monitor_rule_in_conf(single_cfg, "eDP-1", 2560, 1600, 1.25, true);
+        assert!(added.contains("# Monitors\nmonitor_rule=name:^eDP-1$,width:2560,height:1600,scale:1.25,primary:1\n"));
     }
 }

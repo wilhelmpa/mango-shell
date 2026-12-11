@@ -1,6 +1,11 @@
 # mango-shell
 
-A lightweight, GPU-conscious **standalone Wayland Desktop Shell** for [MangoWM](https://github.com/mangowm/mango), written in **Rust** around a single `calloop` + `smithay-client-toolkit` event-loop daemon (`mango-shell-rs`) paired with bundled compositor patches, custom 4K wallpapers, GTK3/GTK4/Ghostty/Mako theme synchronization, and frameless GPU WebApps.
+![Rust](https://img.shields.io/badge/Rust-calloop%20%2B%20SCTK-orange?style=flat-square&logo=rust)
+![Wayland](https://img.shields.io/badge/Wayland-wlr--layer--shell-blue?style=flat-square&logo=wayland)
+![Compositor](https://img.shields.io/badge/MangoWM-0.19.13-7aa2f7?style=flat-square)
+![Linux](https://img.shields.io/badge/Linux-Arch%20%7C%20Fedora%20%7C%20Debian%20%7C%20openSUSE-informational?style=flat-square&logo=linux)
+
+A lightweight, GPU-conscious **standalone Wayland Desktop Shell, Panel & Dock** for [MangoWM](https://github.com/mangowm/mango), written in **Rust** around a single `calloop` + `smithay-client-toolkit` event-loop daemon (`mango-shell-rs`). Combines a configurable layer-shell bar & workspace switcher, app launcher, multi-monitor Display/Scale/Night Light controls, PipeWire audio mixer, NetworkManager UI, desktop icons, compositor blur/theme sync, custom 4K wallpapers, and bundled MangoWM patches.
 
 ---
 
@@ -13,18 +18,18 @@ A lightweight, GPU-conscious **standalone Wayland Desktop Shell** for [MangoWM](
   - Integrated media pill (MPRIS Play/Pause, Next, Previous), **Show Desktop** button, cursor-preserving window minimize/restore (`mango-shell minimize` / `restore-minimized`), notification dot on the clock pill, and minimized window indicator.
 - **Design & Glass Panel (`menu.rs`, `theme.rs`)**
   - 4-tab control center (*Wallpapers*, *Colors & Glass*, *Layout & Font*, *Widgets*) with live previews and persistence in `shell-config.json` & `theme.json`.
-  - Per-widget bar configuration (*Widgets* tab) with independent **Show/Hide** and **Label On/Icon Only** toggles (icon-only by default).
+  - Per-widget bar configuration (*Widgets* tab, grouped into *System & Hardware*, *Shell & Utilities*, and *Quick Actions*) with independent **Show/Hide** and **Label On/Icon Only** toggles plus automatic hardware detection (unavailable Brightness, Power Profile, or Fan pills auto-hide from the bar without errors).
   - Dynamic symbolic status icons across Power Mode, Brightness (low/half/full sun), Audio (mute/low/mid/high speaker), Fan (off/normal/mid/high), and Network (Ethernet, Wi-Fi signal bars, Offline).
   - Real-time glass tuning (Bar Opacity, Surface Opacity, Bar Scrim, plus compositor blur noise/brightness/saturation synced with MangoWM).
   - **Adaptive**, **Dark**, and **Light** modes with 12 accent presets synced automatically across `mango-shell-rs`, **GTK4**, **GTK3**, **Ghostty**, and **Mako**.
   - Built-in **Colloid folder icon accent tinting** (original, adaptive wallpaper color, or custom hue/presets) and live `gtk-4.0` CSS color tokens.
-  - Toggleable **Hot Corners** (top-left Overview, top-right Capture) and window border radius / gap synchronization.
+  - Outer **Hot Corners** (top-left/top-right 3×3 Workspace Overview, bottom-left/bottom-right Show Desktop) and window border radius / gap synchronization.
 - **Bundled 4K Wallpapers & Live Animations (`wp_anim.rs`)**
   - **32 curated 4K wallpapers** bundled in `wallpapers/` (cozy lofi scenes, alpine mist, Nordic grain, obsidian architecture) plus **12 tintable SVG sources** in `wallpapers/svg/` rendered via `scripts/render-svg-dither.py` with Floyd-Steinberg dithering to prevent gradient banding.
   - Optional hardware-friendly procedural animated overlays for lofi scenes (flickering fireplace, steam, ambient rain/glow) and adaptive accent extraction via `scripts/wallpaper-theme.py`.
 - **Launcher, Search & System Popups (`menu.rs`, `system.rs`)**
   - Application launcher (`Super + Space`) with frecency sorting, inline math evaluator, and fast user file search (`Desktop`, `Documents`, `Downloads` — including German XDG folder fallbacks).
-  - Native **NetworkManager (`nmcli`)** popover (Wi-Fi toggle, scan, active IP/VPN badge, inline password prompt, wired Ethernet connect, and `nm-connection-editor` shortcut), **PipeWire / WirePlumber** audio sink & app stream mixer, Display & Night Light popover with **Brightness slider** (`10–100%`) + native `wlr-gamma-control` **Night Light** (`gamma.rs`), K12 / ACPI fan control (`Auto (BIOS)`, `Custom Curve`, Fixed `0–5`), `power-profiles-daemon` switcher, and power menu.
+  - Native **NetworkManager (`nmcli`)** popover (Wi-Fi toggle, scan, active IP/VPN badge, inline password prompt, wired Ethernet connect, and `nm-connection-editor` shortcut), **PipeWire / WirePlumber** audio sink & app stream mixer, **Display & Monitors** popover (internal `/sys/class/backlight/*` & DDC/CI **Brightness slider**, native `wlr-gamma-control` **Night Light**, per-monitor **Scale presets**, **DRM resolution switcher**, and **Set Primary** persisted to `config.conf`), K12 EC / generic `hwmon` thermal & fan status/control, multi-standard power profile switcher (`UPower`, `power-profiles-daemon`, ACPI `platform_profile`), and unified rounded context & power menus.
 - **Calendar, Agenda & Email Notifications (`system.rs`, `scripts/mail-check.py`)**
   - Interactive monthly calendar & upcoming agenda popup powered by private `.ics` feeds (`calendar-urls.local.json`, gitignored).
   - Desktop notifications (`mako`) before events (*"Event in 10 min"* / *"Event starting now"*) and unread counter alerts across multiple IMAP accounts (`mail.local.json`, gitignored).
@@ -51,9 +56,16 @@ A lightweight, GPU-conscious **standalone Wayland Desktop Shell** for [MangoWM](
 
 ---
 
-## Installation
+## Quick Start & Installation
 
-`install.sh` auto-detects **Arch / CachyOS / EndeavourOS / Manjaro**, **Fedora / Nobara**, **Debian / Ubuntu / Mint**, and **openSUSE**:
+### Prerequisites
+
+- A **Wayland** session running **[MangoWM](https://github.com/mangowm/mango)** (`mango`, `mmsg`; optionally built with the bundled workspace/minimize patches via `--with-mango-patches`)
+- **Rust** toolchain (`cargo` / `rustc`) and standard Wayland desktop utilities (`install.sh` installs these automatically on supported distributions)
+
+### Step 1 — Clone & Run the Automated Installer
+
+[`install.sh`](install.sh) auto-detects **Arch / CachyOS / EndeavourOS / Manjaro**, **Fedora / Nobara**, **Debian / Ubuntu / Pop!_OS / Linux Mint**, and **openSUSE (Tumbleweed / Leap)**, installs required packages, fetches the base **Colloid-Nord** icon theme (if missing), deploys GTK3/GTK4/Ghostty/Mako theme dotfiles, and compiles `mango-shell-rs --release`:
 
 ```bash
 git clone https://github.com/wilhelmpa/mango-shell.git ~/.config/mango
@@ -61,15 +73,17 @@ cd ~/.config/mango
 ./install.sh
 ```
 
-Useful installer flags:
+> **Note:** On Arch-based distros, install `mango` / `mangowm` first if not already present (for example via AUR: `paru -S mangowm-git`), or pass `--with-mango-patches` to compile patched MangoWM `0.19.13` directly into `/usr/local/bin`.
+
+### Installer Options
 
 | Flag | Description |
 | :--- | :--- |
-| `--no-pkgs` | Skip distro package installation |
+| `--no-pkgs` | Skip system package installation (use existing system tools) |
 | `--no-build` | Skip `cargo build --release` |
-| `--no-icons` | Skip downloading Colloid-Nord base icons if missing |
-| `--with-webapps` | Also install GPU frameless WebApps (`brave-origin`, `brave-browser`, `chromium`, or `google-chrome`) |
-| `--with-mango-patches` | Also clone, patch, build, and install patched MangoWM `0.19.13` into `/usr/local/bin` via `scripts/build-patched-mango.sh` |
+| `--no-icons` | Skip downloading the base `Colloid-Nord` icon theme if missing |
+| `--with-webapps` | Also install frameless Wayland GPU WebApps (`brave-origin`, `brave-browser`, `chromium`, or `google-chrome`) |
+| `--with-mango-patches` | Also clone, patch, build, and install patched MangoWM `0.19.13` into `/usr/local/bin` via [`scripts/build-patched-mango.sh`](scripts/build-patched-mango.sh) |
 
 To build and install only the patched MangoWM compositor binary (automatically cleaning up temporary build dependencies on Fedora):
 
@@ -77,14 +91,28 @@ To build and install only the patched MangoWM compositor binary (automatically c
 ~/.config/mango/scripts/build-patched-mango.sh
 ```
 
-After installation:
+### Step 2 — Displays & Single-/Multi-Monitor Setup (Optional)
 
-1. Check your monitor output names and resolutions (`wlr-randr` or `mmsg get all-monitors`) and adjust `monitor_rule` in [`config.conf`](config.conf).
-2. Reload MangoWM and restart the shell daemon:
+- `mango-shell` works **plug-and-play** on both single-monitor and multi-monitor setups without manual configuration — desktop icons automatically attach to your configured primary monitor or the first connected display.
+- To change resolution, fractional scaling (`1x`, `1.25x`, `1.5x`, `2x`), or **Primary** display from the UI, open the **Display & Monitors** popup (via the Display pill or *Widgets → Quick Actions → Displays*). Changes are applied live via `mmsg` and saved to [`config.conf`](config.conf).
+- You can also inspect outputs (`wlr-randr` or `mmsg get all-monitors`) and uncomment/adapt the example `monitor_rule` lines in [`config.conf`](config.conf).
+
+### Step 3 — Reload & Start the Shell
 
 ```bash
 mmsg dispatch reload_config
 ~/.config/mango/scripts/mango-shell restart
+```
+
+> **Automatic Hardware Detection:** On laptops, desktops without DDC/CI (`ddcutil`), or systems without EC fan control / `power-profiles-daemon`, `mango-shell` detects available backends automatically (`/sys/class/backlight/*`, DDC/CI, `UPower` / `net.hadess.PowerProfiles` / ACPI `platform_profile`, K12 EC / generic Linux `hwmon`) and hides unsupported status pills cleanly from the bar instead of showing errors.
+
+### Updating
+
+```bash
+cd ~/.config/mango
+git pull
+(cd mango-shell-rs && cargo build --release)
+./scripts/mango-shell restart
 ```
 
 ---
@@ -143,6 +171,22 @@ Trackpad gestures (`3-finger` workspace swipe/overview, `4-finger` directional f
 
 ---
 
+## Hot Corners
+
+`mango-shell` places invisible `4×4 px` `Layer::Overlay` corner sensors (`sync_hot_corners` in [`main.rs`](mango-shell-rs/src/main.rs)) at the **outer corners** of your display layout with a `550 ms` debounce cooldown:
+
+| Corner | Monitor Placement | Action |
+| :--- | :--- | :--- |
+| **Top-Left** | Leftmost monitor (or single display) | Toggle **3×3 Workspace Overview** (`mmsg dispatch toggleworkspaceoverview,all`) |
+| **Top-Right** | Rightmost monitor (or single display) | Toggle **3×3 Workspace Overview** (`mmsg dispatch toggleworkspaceoverview,all`) |
+| **Bottom-Left** | Leftmost monitor (or single display) | Toggle **Show Desktop** on that monitor |
+| **Bottom-Right** | Rightmost monitor (or single display) | Toggle **Show Desktop** on that monitor |
+
+- On multi-monitor setups, sensors only attach to the **outermost** left and right monitor edges (`min_x` / `max_x`) so moving your pointer across inner screen boundaries never accidentally triggers a hot corner.
+- Triggering **Show Desktop** moves windows cleanly out of view without moving/warping the mouse cursor (`show_desktop_tags` / `MinimizePositionTracker`).
+
+---
+
 ## Shell Daemon CLI (`scripts/mango-shell`)
 
 ```bash
@@ -181,7 +225,7 @@ Trackpad gestures (`3-finger` workspace swipe/overview, `4-finger` directional f
 │       ├── icons.rs             # Icon theme lookup, SVG/PNG decoding & accent folder recoloring
 │       ├── render.rs            # Software tiny-skia & cosmic-text rendering primitives
 │       ├── session.rs           # Layout/window/terminal capture & reboot-safe session restore
-│       ├── system.rs            # Audio, brightness, fans, file search, ICS calendar & IMAP alerts
+│       ├── system.rs            # Hardware capability detection, monitors, audio, brightness, fans, file search, ICS calendar & IMAP alerts
 │       ├── theme.rs             # Palette engine & live GTK3/GTK4/Ghostty/Mako synchronization
 │       ├── tracker.rs           # Persistent window event listener (mmsg -w) & state cache
 │       └── wp_anim.rs           # Hardware-conscious procedural lofi wallpaper animations
@@ -195,13 +239,17 @@ Trackpad gestures (`3-finger` workspace swipe/overview, `4-finger` directional f
 │   ├── render-svg-dither.py     # Banding-free 4K SVG rasterizer with Floyd-Steinberg dithering
 │   ├── mail-check.py            # Async-friendly IMAP unread checker for bar notifications
 │   ├── audio-menu.sh            # Standalone PipeWire output fuzzel menu fallback
-│   ├── brightness.sh            # DDC/CI + internal backlight brightness controller
-│   ├── fan-status.sh            # ACPI / laptop fan RPM & mode reader
+│   ├── brightness.sh            # Internal backlight (/sys/class/backlight) + DDC/CI brightness controller
+│   ├── fan-status.sh            # K12 EC & generic Linux hwmon fan/temperature reader
 │   ├── idle.sh                  # DPMS & idle timeout manager (swayidle)
 │   ├── power-menu.sh            # Standalone fuzzel power menu fallback
-│   └── power-profile.sh         # power-profiles-daemon CLI & fuzzel wrapper
+│   └── power-profile.sh         # Multi-standard power profile CLI (UPower / hadess / ACPI platform_profile)
 ├── dotfiles/                    # Tracked GTK3, GTK4, Colloid-Grey-Dark-Nord, Colloid-Nord-Yaru-Blue icons, Ghostty & Mako configs
 ├── wallpapers/                  # 32 bundled 4K raster wallpapers + 12 tintable SVGs (wallpapers/svg/)
 └── webapps/
     └── install-webapps.sh       # Frameless Wayland GPU WebApp installer
 ```
+
+---
+
+**Keywords:** `wayland` · `wayland-desktop-shell` · `mangowm` · `mango` · `rust` · `smithay-client-toolkit` · `calloop` · `layer-shell` · `wayland-bar` · `wayland-panel` · `desktop-environment` · `night-light` · `pipewire` · `networkmanager` · `multi-monitor` · `hot-corners` · `gtk4-theming` · `lofi-wallpapers` · `linux-desktop` · `dotfiles`

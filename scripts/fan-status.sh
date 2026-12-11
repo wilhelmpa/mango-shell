@@ -4,7 +4,46 @@ set -euo pipefail
 DEV="/sys/class/ec_gmktec_k12"
 
 if [ ! -r "$DEV/fan1/mode" ] || [ ! -r "$DEV/fan2/mode" ]; then
-    echo "❂ —"
+    # Fallback: read generic Linux hwmon fan + CPU thermal sensors
+    temp=""
+    rpm=""
+    for hw in /sys/class/hwmon/hwmon*; do
+        [ -d "$hw" ] || continue
+        name=$(cat "$hw/name" 2>/dev/null || true)
+        if [ -z "$temp" ]; then
+            case "$name" in
+                coretemp|k10temp|zenpower|acpitz)
+                    for tf in "$hw"/temp*_input; do
+                        [ -r "$tf" ] || continue
+                        traw=$(cat "$tf" 2>/dev/null || echo "")
+                        if [[ "$traw" =~ ^[0-9]+$ ]] && (( traw >= 10000 && traw < 120000 )); then
+                            temp="$(( traw / 1000 ))°C"
+                            break
+                        fi
+                    done
+                    ;;
+            esac
+        fi
+        if [ -z "$rpm" ]; then
+            for ff in "$hw"/fan*_input; do
+                [ -r "$ff" ] || continue
+                rraw=$(cat "$ff" 2>/dev/null || echo "")
+                if [[ "$rraw" =~ ^[0-9]+$ ]]; then
+                    rpm="$rraw"
+                    break
+                fi
+            done
+        fi
+    done
+    if [ -n "$rpm" ]; then
+        if [ -n "$temp" ]; then
+            echo "❂ ${temp} · ${rpm} RPM"
+        else
+            echo "❂ ${rpm} RPM"
+        fi
+    else
+        echo "❂ —"
+    fi
     exit 0
 fi
 

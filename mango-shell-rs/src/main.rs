@@ -2071,6 +2071,7 @@ impl AppState {
                     y: 0,
                     width: 0,
                     height: 0,
+                    scale: 1.0,
                     layout_symbol: "T".to_string(),
                     hide_clients: 0,
                     tags: Vec::new(),
@@ -2954,6 +2955,10 @@ impl AppState {
                 }
                 self.redraw_menu();
             }
+            MenuEventResult::OpenMenu(next_kind) => {
+                let conn = self.menu.target_connector.clone();
+                self.open_menu(next_kind, (!conn.is_empty()).then_some(conn.as_str()));
+            }
             MenuEventResult::PreviewBrightness(pct) => {
                 self.status.brightness = format!("☀ {pct}%");
                 self.mark_all_bars_dirty();
@@ -3534,9 +3539,16 @@ impl OutputHandler for AppState {
         }
         self.create_wallpaper_dim_for_output(&output);
 
-        let want_desktop = connector == "DP-3"
-            || (!self.monitors_data.contains_key("DP-3") && self.desktop.is_none());
-        if want_desktop && self.desktop.as_ref().map(|d| d.connector.as_str()) != Some("DP-3") {
+        let preferred_mon = crate::system::preferred_primary_monitor_from_config();
+        let cur_desktop_conn = self.desktop.as_ref().map(|d| d.connector.clone());
+        let want_desktop = match preferred_mon.as_deref() {
+            Some(pref) => {
+                connector == pref
+                    || (!self.monitors_data.contains_key(pref) && self.desktop.is_none())
+            }
+            None => self.desktop.is_none(),
+        };
+        if want_desktop && cur_desktop_conn.as_deref() != Some(connector.as_str()) {
             if let Ok(dpool) = SlotPool::new(1024 * 1024, &self.shm_state) {
                 let dsurf = self.compositor_state.create_surface(qh);
                 let dlayer = self.layer_shell.create_layer_surface(
@@ -5699,6 +5711,12 @@ fn handle_bg_message(msg: BgMessage, state: &mut AppState) {
                 }
             }
             if any_changed || state.show_desktop_tags.len() != prev_sd_len {
+                if any_changed && state.menu.kind == Some(MenuKind::Display) {
+                    let mut mons_vec: Vec<_> = state.monitors_data.values().cloned().collect();
+                    mons_vec.sort_by(|a, b| a.x.cmp(&b.x).then_with(|| a.name.cmp(&b.name)));
+                    state.menu.monitors_list = mons_vec;
+                    state.redraw_menu();
+                }
                 state.rebuild_all_docks();
                 state.sync_fullscreen_triggers();
                 state.sync_hot_corners();
@@ -5868,33 +5886,72 @@ fn handle_bg_message(msg: BgMessage, state: &mut AppState) {
             state.request_desktop_redraw();
         }
         BgMessage::BarStatus(key, val) => {
-            let changed = match key.as_str() {
-                "fan" if state.status.fan != val => {
-                    state.status.fan = val;
-                    true
+            let mut changed = false;
+            let mut caps_changed = false;
+            match key.as_str() {
+                "fan" => {
+                    let k12 = std::path::Path::new(crate::system::K12_DEV).is_dir();
+                    let avail = k12 || (!val.contains('—') && !val.trim().is_empty());
+                    if state.status.has_fan != avail {
+                        state.status.has_fan = avail;
+                        if !k12 {
+                            state.menu.hw_caps.has_hwmon_fan = avail;
+                        }
+                        changed = true;
+                        caps_changed = true;
+                    }
+                    if state.status.fan != val {
+                        state.status.fan = val;
+                        changed = true;
+                    }
                 }
                 "powerprofile" => {
                     let norm = val.replace('⚡', "◆");
+                    let avail = !norm.contains('—') && !norm.contains('?');
+                    if state.status.has_power_profiles != avail {
+                        state.status.has_power_profiles = avail;
+                        state.menu.hw_caps.has_power_profiles = avail;
+                        changed = true;
+                        caps_changed = true;
+                    }
                     if state.status.powerprofile != norm {
                         state.status.powerprofile = norm;
-                        true
-                    } else {
-                        false
+                        changed = true;
                     }
                 }
-                "brightness" if state.status.brightness != val => {
-                    state.status.brightness = val;
-                    true
+                "brightness" => {
+                    let avail = val.contains('%') || crate::system::has_internal_backlight();
+                    if state.status.has_brightness != avail {
+                        state.status.has_brightness = avail;
+                        state.menu.hw_caps.has_brightness = avail;
+                        changed = true;
+                        caps_changed = true;
+                    }
+                    if let Some(pct) = val
+                        .split_whitespace()
+                        .find_map(|tok| tok.strip_suffix('%').and_then(|s| s.parse::<u8>().ok()))
+                    {
+                        state.menu.brightness_pct = pct.clamp(10, 100);
+                    }
+                    if state.status.brightness != val {
+                        state.status.brightness = val;
+                        changed = true;
+                    }
                 }
-                "audio" if state.status.audio != val => {
-                    state.status.audio = val;
-                    true
+                "audio" => {
+                    if state.status.audio != val {
+                        state.status.audio = val;
+                        changed = true;
+                    }
                 }
-                _ => false,
-            };
+                _ => {}
+            }
             if changed {
                 state.mark_all_bars_dirty();
                 state.redraw_dirty_bars();
+                if caps_changed && state.menu.kind.is_some() {
+                    state.redraw_menu();
+                }
             }
         }
         BgMessage::NetworkBarStatus(net) => {
@@ -6054,7 +6111,9 @@ fn main() {
     }
     let initial_clients = get_all_clients();
 
+    let hw_caps = crate::system::detect_hardware_capabilities();
     let mut menu_state = MenuState::new();
+    menu_state.hw_caps = hw_caps;
     menu_state.current_wp = crate::system::get_current_wallpaper();
     menu_state.apps_cache = load_desktop_apps();
     let night_en = menu_state.shell_config.night_light_enabled;
@@ -6080,6 +6139,9 @@ fn main() {
     init_status.dnd_enabled = is_dnd_enabled();
     init_status.notif_count = crate::system::list_mako_history().len();
     init_status.night_light_enabled = night_en;
+    init_status.has_brightness = hw_caps.has_brightness;
+    init_status.has_power_profiles = hw_caps.has_power_profiles;
+    init_status.has_fan = hw_caps.has_fan();
 
     let init_today = chrono::Local::now().date_naive();
     let init_cal_keys = crate::system::load_cal_notified_keys(init_today);

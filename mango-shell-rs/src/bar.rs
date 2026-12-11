@@ -71,6 +71,9 @@ pub struct BarSharedStatus {
     pub notif_count: usize,
     pub has_calendar_soon: bool,
     pub night_light_enabled: bool,
+    pub has_brightness: bool,
+    pub has_power_profiles: bool,
+    pub has_fan: bool,
     pub recording_secs: Option<u64>,
 }
 
@@ -87,6 +90,9 @@ impl Default for BarSharedStatus {
             notif_count: 0,
             has_calendar_soon: false,
             night_light_enabled: false,
+            has_brightness: true,
+            has_power_profiles: true,
+            has_fan: true,
             recording_secs: None,
         }
     }
@@ -287,7 +293,7 @@ fn build_status_pills<'a>(
             PillAction::Network,
         ));
     }
-    if widgets.show_brightness {
+    if widgets.show_brightness && (status.has_brightness || status.night_light_enabled) {
         let (bri_ico, bri_lbl) = parse_brightness_pill(&status.brightness);
         let bri_bg = if status.night_light_enabled {
             theme.popover
@@ -304,7 +310,7 @@ fn build_status_pills<'a>(
             PillAction::Brightness,
         ));
     }
-    if widgets.show_powerprofile {
+    if widgets.show_powerprofile && status.has_power_profiles {
         let (pp_ico, pp_lbl) = parse_powerprofile_pill(&status.powerprofile);
         let pp_show = widgets.label_powerprofile && vertical_tall_h.is_none();
         specs.push(make_spec(
@@ -317,7 +323,7 @@ fn build_status_pills<'a>(
             PillAction::PowerProfile,
         ));
     }
-    if widgets.show_fan {
+    if widgets.show_fan && status.has_fan {
         let (fan_ico, fan_lbl) = parse_fan_pill(&status.fan, vertical_tall_h.is_some());
         specs.push(make_spec(
             text,
@@ -2182,6 +2188,27 @@ mod tests {
         assert_eq!(specs2.len(), 6);
         let aud = specs2.iter().find(|s| s.action == PillAction::Audio).unwrap();
         assert_eq!(aud.label, "60%");
+    }
+
+    #[test]
+    fn build_status_pills_auto_hides_unavailable_hardware() {
+        let mut status = BarSharedStatus::default();
+        status.has_brightness = false;
+        status.has_power_profiles = false;
+        status.has_fan = false;
+        status.night_light_enabled = false;
+        let theme = Theme::default();
+        let mut text = TextEngine::new();
+
+        let specs = build_status_pills(&status, &BarWidgetsConfig::default(), &theme, &mut text, 28.0, 7.0, 29.0, None);
+        assert!(!specs.iter().any(|s| s.action == PillAction::Brightness));
+        assert!(!specs.iter().any(|s| s.action == PillAction::PowerProfile));
+        assert!(!specs.iter().any(|s| s.action == PillAction::Menu("fan".into())));
+
+        // Even without hardware brightness control, enabling Night Light keeps Display accessible.
+        status.night_light_enabled = true;
+        let specs_nl = build_status_pills(&status, &BarWidgetsConfig::default(), &theme, &mut text, 28.0, 7.0, 29.0, None);
+        assert!(specs_nl.iter().any(|s| s.action == PillAction::Brightness));
     }
 
     #[test]

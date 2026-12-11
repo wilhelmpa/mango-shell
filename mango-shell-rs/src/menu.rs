@@ -2,19 +2,21 @@ use crate::bar::DockItem;
 use crate::icons::{draw_icon, IconResolver, UiIcon};
 use crate::render::{Canvas, TextEngine};
 use crate::system::{
-    active_wallpaper_dir_display, apply_fan_mode, build_tinted_svg, connect_network_device,
-    connect_wifi, copy_to_clipboard, disconnect_network_device, dismiss_all_mako, eval_math_expr,
-    fetch_and_parse_calendars, find_svg_source_for_wallpaper, fuzzy_subsequence,
-    get_current_wallpaper, get_default_sink_info, get_power_profile, is_dnd_enabled, launch_app,
-    list_audio_sinks, list_audio_streams, list_mako_history, list_mango_layouts,
+    active_wallpaper_dir_display, apply_fan_mode, apply_mango_monitor_rule, build_tinted_svg,
+    connect_network_device, connect_wifi, copy_to_clipboard, detect_hardware_capabilities,
+    disconnect_network_device, dismiss_all_mako, eval_math_expr, fetch_and_parse_calendars,
+    find_svg_source_for_wallpaper, fuzzy_subsequence, get_all_monitors, get_current_wallpaper,
+    get_default_sink_info, get_power_profile, is_dnd_enabled, launch_app, list_audio_sinks,
+    list_audio_streams, list_drm_modes, list_mako_history, list_mango_layouts,
     list_minimized_clients, list_wallpapers, load_desktop_apps, load_shell_config,
-    load_svg_tint_state, mmsg_dispatch, read_clipboard_text, read_fan_state, read_network_state,
+    load_svg_tint_state, mmsg_dispatch, preferred_primary_monitor_from_config,
+    read_clipboard_text, read_fan_state, read_monitor_rule_from_conf, read_network_state,
     save_calendar_urls, save_shell_config, save_svg_tint_state, script_path, search_user_files,
     set_custom_wallpaper_dir, set_power_profile, set_stream_volume, set_wallpaper_theme_enabled,
     set_wifi_enabled, spawn_detached, toggle_dnd, toggle_stream_mute, AppEntry, AudioSink,
     AudioStream, BarEdge, BarNetworkStatus, BarStyle, CalendarEvent, ClientInfo, DockIconStyle,
-    FileHit, K12FanState, LayoutOption, MediaStatus, NetworkKind, NetworkState, NotifItem,
-    ShellConfig, SvgTintState, ThumbRgba, WallpaperItem,
+    FileHit, HardwareCapabilities, K12FanState, LayoutOption, MediaStatus, MonitorState,
+    NetworkKind, NetworkState, NotifItem, ShellConfig, SvgTintState, ThumbRgba, WallpaperItem,
 };
 use crate::theme::{hls_to_rgba, MenuBlurBackdrop, Rgba, Theme};
 use calloop::channel::Sender;
@@ -107,13 +109,13 @@ impl MenuKind {
             Self::Fan => 296,
             Self::Audio => 364,
             Self::Network => 348,
-            Self::PowerProfile => 272,
+            Self::PowerProfile => 300,
             Self::Wallpaper => 560,
             Self::Minimized => 360,
             Self::Power => 248,
             Self::Calendar => 364,
             Self::DockContext => 256,
-            Self::Display => 304,
+            Self::Display => 348,
             Self::DesktopContext => 236,
         }
     }
@@ -189,6 +191,11 @@ pub enum MenuHitAction {
     DismissAllNotifs,
     ToggleNightLight,
     SetNightTempPreset(u32),
+    SelectDisplayMonitor(String),
+    ApplyDisplayScale(String, u16),
+    ApplyDisplayResolution(String, i32, i32),
+    SetDisplayPrimary(String),
+    OpenDisplayMenu,
     ToggleTonalWallpaper,
     ResetDesignDefaults,
     ToggleBlur,
@@ -261,6 +268,7 @@ pub enum MenuEventResult {
     RedrawBarsAndMenu,
     Close,
     RefreshBar(&'static str),
+    OpenMenu(MenuKind),
     RefreshDock,
     RefreshDockAndClose,
     PreviewBrightness(u8),
@@ -307,6 +315,17 @@ pub enum BgMessage {
     FanChanged,
     RedrawMenu,
     RestoreCursorPos(f64, f64),
+}
+
+enum ContextRow {
+    Item {
+        icon: UiIcon,
+        label: String,
+        active: bool,
+        danger: bool,
+        action: MenuHitAction,
+    },
+    Separator,
 }
 
 pub struct MenuState {
@@ -419,6 +438,11 @@ pub struct MenuState {
     pub fg_muted_hue_dragging: bool,
     pub desktop_target_path: Option<PathBuf>,
     pub blur_backdrop: Option<MenuBlurBackdrop>,
+
+    pub hw_caps: HardwareCapabilities,
+    pub monitors_list: Vec<MonitorState>,
+    pub selected_display_mon: String,
+    pub display_modes: Vec<(i32, i32)>,
 
     pub power_profile: String,
 
@@ -549,6 +573,10 @@ impl MenuState {
             fg_muted_hue_dragging: false,
             desktop_target_path: None,
             blur_backdrop: None,
+            hw_caps: detect_hardware_capabilities(),
+            monitors_list: Vec::new(),
+            selected_display_mon: String::new(),
+            display_modes: Vec::new(),
             power_profile: "balanced".to_string(),
             cal_year: now.year(),
             cal_month: now.month(),
@@ -631,7 +659,29 @@ impl MenuState {
                     .unwrap_or("")
                     .to_string();
             }
-            MenuKind::Power | MenuKind::DockContext | MenuKind::Display | MenuKind::DesktopContext => {}
+            MenuKind::Power | MenuKind::DockContext | MenuKind::DesktopContext => {}
+            MenuKind::Display => {
+                self.hw_caps = detect_hardware_capabilities();
+                self.monitors_list = get_all_monitors();
+                let picked = if !self.target_connector.is_empty()
+                    && self.monitors_list.iter().any(|m| m.name == self.target_connector)
+                {
+                    self.target_connector.clone()
+                } else {
+                    self.monitors_list
+                        .iter()
+                        .find(|m| m.active)
+                        .or_else(|| self.monitors_list.first())
+                        .map(|m| m.name.clone())
+                        .unwrap_or_default()
+                };
+                self.display_modes = if picked.is_empty() {
+                    Vec::new()
+                } else {
+                    list_drm_modes(&picked)
+                };
+                self.selected_display_mon = picked;
+            }
             MenuKind::Calendar => {
                 let now = Local::now();
                 self.cal_year = now.year();
@@ -656,6 +706,8 @@ impl MenuState {
                 }
             }
             MenuKind::PowerProfile => {
+                self.hw_caps.has_power_profiles =
+                    crate::system::get_power_profile_opt().is_some();
                 self.power_profile = get_power_profile();
                 self.selected_idx = match self.power_profile.as_str() {
                     "performance" => 0,
@@ -685,6 +737,10 @@ impl MenuState {
             }
             MenuKind::Fan => {
                 self.fan_state = read_fan_state();
+                self.hw_caps.has_fan_control =
+                    self.fan_state.present && self.fan_state.writable;
+                self.hw_caps.has_hwmon_fan =
+                    self.fan_state.present && !self.fan_state.writable;
                 self.fan_busy = false;
                 self.selected_idx = match self.fan_state.mode.as_str() {
                     "curve" => 1,
@@ -695,6 +751,7 @@ impl MenuState {
                 self.minimized = list_minimized_clients();
             }
             MenuKind::Wallpaper => {
+                self.hw_caps = detect_hardware_capabilities();
                 let (lbl, cust) = active_wallpaper_dir_display();
                 self.wp_dir_label = lbl;
                 self.wp_dir_custom = cust;
@@ -1580,11 +1637,12 @@ impl MenuState {
         if !self.target_connector.is_empty() {
             return self.target_connector.clone();
         }
-        crate::system::get_all_monitors()
-            .into_iter()
+        let mons = get_all_monitors();
+        mons.iter()
             .find(|m| m.active)
-            .map(|m| m.name)
-            .unwrap_or_else(|| "DP-3".to_string())
+            .or_else(|| mons.first())
+            .map(|m| m.name.clone())
+            .unwrap_or_default()
     }
 
     fn render_layout(
@@ -2278,19 +2336,38 @@ impl MenuState {
         theme: &Theme,
         text: &mut TextEngine,
         header: &str,
-        rows: Vec<(UiIcon, String, bool, MenuHitAction)>,
+        hint: Option<&str>,
+        rows: Vec<ContextRow>,
     ) -> Option<Canvas> {
         let pad_x = 10.0f32;
         let pad_y = 12.0f32;
         let hdr_h = if header.is_empty() { 0.0f32 } else { 24.0f32 };
         let row_h = 32.0f32;
         let row_gap = 2.0f32;
-        let total_h = (pad_y + hdr_h + (rows.len() as f32) * (row_h + row_gap) - row_gap + pad_y).ceil() as u32;
+        let sep_h = 9.0f32;
+        let mut body_h = 0.0f32;
+        let mut item_count = 0usize;
+        for (idx, r) in rows.iter().enumerate() {
+            match r {
+                ContextRow::Separator => body_h += sep_h,
+                ContextRow::Item { .. } => {
+                    item_count += 1;
+                    body_h += row_h;
+                    if idx + 1 < rows.len() && !matches!(rows[idx + 1], ContextRow::Separator) {
+                        body_h += row_gap;
+                    }
+                }
+            }
+        }
+        let hint_h = if hint.is_some() { 24.0f32 } else { 0.0f32 };
+        let total_h = (pad_y + hdr_h + body_h + hint_h + pad_y).ceil() as u32;
 
         self.card_height = total_h;
         self.max_scroll = 0.0;
-        if !rows.is_empty() {
-            self.selected_idx = self.selected_idx.min(rows.len() - 1);
+        if item_count > 0 {
+            self.selected_idx = self.selected_idx.min(item_count - 1);
+        } else {
+            self.selected_idx = 0;
         }
 
         let mut canvas = Canvas::new(w as u32, total_h, scale)?;
@@ -2301,41 +2378,114 @@ impl MenuState {
 
         let item_w = w - 2.0 * pad_x;
         let mut y = pad_y + hdr_h;
-        for (i, (ico, title, active, act)) in rows.into_iter().enumerate() {
-            let hit_idx = self.hits.len();
-            let highlighted = active || self.selected_idx == i || self.hover_hit == Some(hit_idx);
-            let col = if highlighted { theme.fg_main } else { theme.fg_soft };
-            let ico_col = if highlighted { theme.fg_main } else { theme.fg_icon };
-            draw_icon(&mut canvas, ico, pad_x + 17.0, y + row_h * 0.5, 14.0, ico_col);
-            canvas.draw_text_left(text, &title, pad_x + 36.0, y + row_h * 0.5, 13.0, col, Some(item_w - 56.0));
-            if active {
-                canvas.draw_text_right(text, "●", pad_x + item_w - 8.0, y + row_h * 0.5, 9.0, theme.fg_main);
+        let mut list_i = 0usize;
+        let mut iter = rows.into_iter().peekable();
+        while let Some(r) = iter.next() {
+            match r {
+                ContextRow::Separator => {
+                    let sy = y + (sep_h - 1.0) * 0.5;
+                    canvas.fill_rect(pad_x + 6.0, sy, item_w - 12.0, 1.0, theme.sep);
+                    y += sep_h;
+                }
+                ContextRow::Item { icon, label, active, danger, action } => {
+                    let hit_idx = self.hits.len();
+                    let hovered = self.hover_hit == Some(hit_idx);
+                    let highlighted = active || self.selected_idx == list_i || hovered;
+                    if highlighted {
+                        let bg = if danger && hovered {
+                            theme.alert_bg
+                        } else if hovered || self.selected_idx == list_i {
+                            theme.elevated
+                        } else {
+                            theme.popover
+                        };
+                        canvas.fill_rounded_rect(pad_x, y, item_w, row_h, 8.0, bg);
+                        if self.shell_config.inner_border {
+                            canvas.stroke_rounded_rect(
+                                pad_x,
+                                y,
+                                item_w,
+                                row_h,
+                                8.0,
+                                1.0,
+                                if active { theme.border_focus } else { theme.border },
+                            );
+                        }
+                    }
+                    let col = if danger && hovered {
+                        theme.alert_fg
+                    } else if highlighted {
+                        theme.fg_main
+                    } else {
+                        theme.fg_soft
+                    };
+                    let ico_col = if danger && hovered {
+                        theme.alert_fg
+                    } else if active {
+                        theme.active_bg
+                    } else if highlighted {
+                        theme.fg_main
+                    } else {
+                        theme.fg_icon
+                    };
+                    draw_icon(&mut canvas, icon, pad_x + 17.0, y + row_h * 0.5, 14.0, ico_col);
+                    canvas.draw_text_left(
+                        text,
+                        &label,
+                        pad_x + 36.0,
+                        y + row_h * 0.5,
+                        13.0,
+                        col,
+                        Some(item_w - 56.0),
+                    );
+                    if active {
+                        canvas.draw_text_right(text, "●", pad_x + item_w - 10.0, y + row_h * 0.5, 9.0, theme.active_bg);
+                    }
+                    self.hits.push(MenuHit {
+                        x: pad_x,
+                        y,
+                        w: item_w,
+                        h: row_h,
+                        list_idx: Some(list_i),
+                        action,
+                    });
+                    list_i += 1;
+                    y += row_h;
+                    if matches!(iter.peek(), Some(ContextRow::Item { .. })) {
+                        y += row_gap;
+                    }
+                }
             }
-            self.hits.push(MenuHit {
-                x: pad_x,
-                y,
-                w: item_w,
-                h: row_h,
-                list_idx: Some(i),
-                action: act,
-            });
-            y += row_h + row_gap;
+        }
+        if let Some(msg) = hint {
+            canvas.draw_text_left(
+                text,
+                msg,
+                pad_x + 8.0,
+                (total_h as f32) - pad_y - 10.0,
+                11.0,
+                theme.fg_muted,
+                Some(item_w - 16.0),
+            );
         }
         Some(canvas)
     }
 
     fn render_power(&mut self, w: f32, scale: i32, theme: &Theme, text: &mut TextEngine) -> Option<Canvas> {
+        use ContextRow::{Item, Separator};
         let rows = vec![
-            (UiIcon::Power, "Shut Down".into(), false, MenuHitAction::PowerAction(PowerOp::Poweroff)),
-            (UiIcon::Refresh, "Restart".into(), false, MenuHitAction::PowerAction(PowerOp::Reboot)),
-            (UiIcon::Moon, "Suspend".into(), false, MenuHitAction::PowerAction(PowerOp::Suspend)),
-            (UiIcon::LogOut, "Log Out (Mango)".into(), false, MenuHitAction::PowerAction(PowerOp::QuitMango)),
+            Item { icon: UiIcon::Moon, label: "Suspend".into(), active: false, danger: false, action: MenuHitAction::PowerAction(PowerOp::Suspend) },
+            Item { icon: UiIcon::LogOut, label: "Log Out (Mango)".into(), active: false, danger: false, action: MenuHitAction::PowerAction(PowerOp::QuitMango) },
+            Separator,
+            Item { icon: UiIcon::Refresh, label: "Restart".into(), active: false, danger: false, action: MenuHitAction::PowerAction(PowerOp::Reboot) },
+            Item { icon: UiIcon::Power, label: "Shut Down".into(), active: false, danger: true, action: MenuHitAction::PowerAction(PowerOp::Poweroff) },
         ];
-        self.render_simple_rows(w, scale, theme, text, "", rows)
+        self.render_simple_rows(w, scale, theme, text, "Session & Power", None, rows)
     }
 
     fn render_dock_context(&mut self, w: f32, scale: i32, theme: &Theme, text: &mut TextEngine) -> Option<Canvas> {
-        let mut rows: Vec<(UiIcon, String, bool, MenuHitAction)> = Vec::new();
+        use ContextRow::{Item, Separator};
+        let mut rows: Vec<ContextRow> = Vec::new();
         if let Some(ref item) = self.dock_target {
             if let Some(ref did) = item.desktop_id {
                 let pin_lbl = if self.target_connector.is_empty() {
@@ -2349,25 +2499,31 @@ impl MenuState {
                 } else {
                     format!("Pin to {}", self.target_connector)
                 };
-                rows.push((UiIcon::Pin, pin_lbl, item.is_pinned, MenuHitAction::TogglePinApp(did.clone())));
-                rows.push((UiIcon::Apps, "New Window".into(), false, MenuHitAction::LaunchDesktopId(did.clone())));
+                rows.push(Item { icon: UiIcon::Pin, label: pin_lbl, active: item.is_pinned, danger: false, action: MenuHitAction::TogglePinApp(did.clone()) });
+                rows.push(Item { icon: UiIcon::Apps, label: "New Window".into(), active: false, danger: false, action: MenuHitAction::LaunchDesktopId(did.clone()) });
             }
             if let Some(cid) = item.client_id {
+                if !rows.is_empty() {
+                    rows.push(Separator);
+                }
                 match item.state {
                     crate::bar::DockState::Minimized => {
-                        rows.push((UiIcon::Refresh, "Restore".into(), false, MenuHitAction::RestoreMinimized(cid)));
+                        rows.push(Item { icon: UiIcon::Refresh, label: "Restore".into(), active: false, danger: false, action: MenuHitAction::RestoreMinimized(cid) });
                     }
                     crate::bar::DockState::Running => {
-                        rows.push((UiIcon::Minimized, "Focus Window".into(), false, MenuHitAction::FocusClient(cid, item.tag)));
-                        rows.push((UiIcon::Minimized, "Minimize".into(), false, MenuHitAction::MinimizeClient(cid)));
+                        rows.push(Item { icon: UiIcon::Minimized, label: "Focus Window".into(), active: false, danger: false, action: MenuHitAction::FocusClient(cid, item.tag) });
+                        rows.push(Item { icon: UiIcon::Minimized, label: "Minimize".into(), active: false, danger: false, action: MenuHitAction::MinimizeClient(cid) });
                     }
                     crate::bar::DockState::Focused => {
-                        rows.push((UiIcon::Minimized, "Minimize".into(), false, MenuHitAction::MinimizeClient(cid)));
+                        rows.push(Item { icon: UiIcon::Minimized, label: "Minimize".into(), active: false, danger: false, action: MenuHitAction::MinimizeClient(cid) });
                     }
                     crate::bar::DockState::Pinned => {}
                 }
-                rows.push((UiIcon::Close, "Close".into(), false, MenuHitAction::CloseClient(cid)));
+                rows.push(Item { icon: UiIcon::Close, label: "Close".into(), active: false, danger: true, action: MenuHitAction::CloseClient(cid) });
             }
+        }
+        if !rows.is_empty() {
+            rows.push(Separator);
         }
         let iso = self.shell_config.dock_workspace_isolated;
         let iso_lbl = if iso {
@@ -2375,88 +2531,139 @@ impl MenuState {
         } else {
             "Filter: All Monitors".into()
         };
-        rows.push((UiIcon::Filter, iso_lbl, iso, MenuHitAction::ToggleDockWorkspaceIsolation));
-        self.render_simple_rows(w, scale, theme, text, "", rows)
+        rows.push(Item { icon: UiIcon::Filter, label: iso_lbl, active: iso, danger: false, action: MenuHitAction::ToggleDockWorkspaceIsolation });
+        self.render_simple_rows(w, scale, theme, text, "", None, rows)
     }
 
     fn render_desktop_context(&mut self, w: f32, scale: i32, theme: &Theme, text: &mut TextEngine) -> Option<Canvas> {
-        let mut rows: Vec<(UiIcon, String, bool, MenuHitAction)> = Vec::new();
+        use ContextRow::{Item, Separator};
+        let mut rows: Vec<ContextRow> = Vec::new();
         let can_paste = crate::desktop::has_clipboard_files();
         if let Some(ref p) = self.desktop_target_path {
             if p == Path::new("trash:///") {
-                rows.push((UiIcon::File, "Open Trash".into(), false, MenuHitAction::DesktopOpen));
-                rows.push((UiIcon::Trash, "Empty Trash".into(), false, MenuHitAction::DesktopEmptyTrash));
+                rows.push(Item { icon: UiIcon::File, label: "Open Trash".into(), active: false, danger: false, action: MenuHitAction::DesktopOpen });
+                rows.push(Item { icon: UiIcon::Trash, label: "Empty Trash".into(), active: false, danger: true, action: MenuHitAction::DesktopEmptyTrash });
             } else if p == &crate::system::home_dir() {
-                rows.push((UiIcon::Folder, "Open".into(), false, MenuHitAction::DesktopOpen));
+                rows.push(Item { icon: UiIcon::Folder, label: "Open".into(), active: false, danger: false, action: MenuHitAction::DesktopOpen });
                 if can_paste {
-                    rows.push((UiIcon::File, "Paste".into(), false, MenuHitAction::DesktopPaste));
+                    rows.push(Item { icon: UiIcon::File, label: "Paste".into(), active: false, danger: false, action: MenuHitAction::DesktopPaste });
                 }
             } else {
-                rows.push((UiIcon::File, "Open".into(), false, MenuHitAction::DesktopOpen));
-                rows.push((UiIcon::File, "Copy".into(), false, MenuHitAction::DesktopCopy));
-                rows.push((UiIcon::Filter, "Cut".into(), false, MenuHitAction::DesktopCut));
+                rows.push(Item { icon: UiIcon::File, label: "Open".into(), active: false, danger: false, action: MenuHitAction::DesktopOpen });
+                rows.push(Item { icon: UiIcon::File, label: "Copy".into(), active: false, danger: false, action: MenuHitAction::DesktopCopy });
+                rows.push(Item { icon: UiIcon::Filter, label: "Cut".into(), active: false, danger: false, action: MenuHitAction::DesktopCut });
                 if p.is_dir() && can_paste {
-                    rows.push((UiIcon::Folder, "Paste".into(), false, MenuHitAction::DesktopPaste));
+                    rows.push(Item { icon: UiIcon::Folder, label: "Paste".into(), active: false, danger: false, action: MenuHitAction::DesktopPaste });
                 }
-                rows.push((UiIcon::Trash, "Move to Trash".into(), false, MenuHitAction::DesktopTrash));
+                rows.push(Item { icon: UiIcon::Trash, label: "Move to Trash".into(), active: false, danger: true, action: MenuHitAction::DesktopTrash });
             }
         } else if can_paste {
-            rows.push((UiIcon::File, "Paste".into(), false, MenuHitAction::DesktopPaste));
+            rows.push(Item { icon: UiIcon::File, label: "Paste".into(), active: false, danger: false, action: MenuHitAction::DesktopPaste });
         }
-        rows.push((UiIcon::Folder, "New Folder".into(), false, MenuHitAction::DesktopNewFolder));
-        rows.push((UiIcon::Terminal, "Open Terminal".into(), false, MenuHitAction::DesktopOpenTerminal));
-        rows.push((UiIcon::Filter, "Sort by Name".into(), false, MenuHitAction::DesktopSortName));
-        rows.push((UiIcon::Refresh, "Refresh".into(), false, MenuHitAction::DesktopRefresh));
-        self.render_simple_rows(w, scale, theme, text, "", rows)
+        if !rows.is_empty() {
+            rows.push(Separator);
+        }
+        rows.push(Item { icon: UiIcon::Folder, label: "New Folder".into(), active: false, danger: false, action: MenuHitAction::DesktopNewFolder });
+        rows.push(Item { icon: UiIcon::Terminal, label: "Open Terminal".into(), active: false, danger: false, action: MenuHitAction::DesktopOpenTerminal });
+        rows.push(Separator);
+        rows.push(Item { icon: UiIcon::Filter, label: "Sort by Name".into(), active: false, danger: false, action: MenuHitAction::DesktopSortName });
+        rows.push(Item { icon: UiIcon::Refresh, label: "Refresh".into(), active: false, danger: false, action: MenuHitAction::DesktopRefresh });
+        self.render_simple_rows(w, scale, theme, text, "", None, rows)
     }
 
     fn render_display(&mut self, w: f32, scale: i32, theme: &Theme, text: &mut TextEngine) -> Option<Canvas> {
         let pad_x = 12.0f32;
         let pad_y = 12.0f32;
-        let total_h: u32 = 228;
+        let item_w = w - 2.0 * pad_x;
+        let sl_x = pad_x + 6.0;
+        let sl_w = item_w - 12.0;
+        let sl_h = 22.0f32;
+
+        if self.monitors_list.is_empty() {
+            self.monitors_list = get_all_monitors();
+        }
+        if self.selected_display_mon.is_empty()
+            || !self.monitors_list.iter().any(|m| m.name == self.selected_display_mon)
+        {
+            self.selected_display_mon = self
+                .monitors_list
+                .iter()
+                .find(|m| m.active)
+                .or_else(|| self.monitors_list.first())
+                .map(|m| m.name.clone())
+                .unwrap_or_default();
+            self.display_modes = if self.selected_display_mon.is_empty() {
+                Vec::new()
+            } else {
+                list_drm_modes(&self.selected_display_mon)
+            };
+        }
+        let multi = self.monitors_list.len() > 1;
+        let modes_count = self.display_modes.len().min(4);
+        let bri_h = if self.hw_caps.has_brightness { 44.0 } else { 28.0 };
+        let mon_sel_h = if multi { 34.0 } else { 0.0 };
+        let mon_info_h = if !self.selected_display_mon.is_empty() { 26.0 } else { 0.0 };
+        let mon_scale_h = if !self.selected_display_mon.is_empty() { 34.0 } else { 0.0 };
+        let mon_res_h = if modes_count > 0 { 46.0 } else { 0.0 };
+        let disp_block_h = if self.selected_display_mon.is_empty() {
+            0.0
+        } else {
+            19.0 + 20.0 + mon_sel_h + mon_info_h + mon_scale_h + mon_res_h
+        };
+        let total_h = (pad_y + bri_h + 7.0 + 9.0 + 144.0 + disp_block_h + pad_y).ceil() as u32;
         self.card_height = total_h;
         self.max_scroll = 0.0;
 
         let mut canvas = Canvas::new(w as u32, total_h, scale)?;
         self.draw_card_frame(&mut canvas, w, total_h as f32, theme);
 
-        let item_w = w - 2.0 * pad_x;
-        let bri_pct = self.brightness_pct.clamp(10, 100);
-        let bri_ico = if bri_pct <= 35 {
-            UiIcon::BrightnessLow
-        } else if bri_pct <= 70 {
-            UiIcon::BrightnessMid
+        if self.hw_caps.has_brightness {
+            let bri_pct = self.brightness_pct.clamp(10, 100);
+            let bri_ico = if bri_pct <= 35 {
+                UiIcon::BrightnessLow
+            } else if bri_pct <= 70 {
+                UiIcon::BrightnessMid
+            } else {
+                UiIcon::Brightness
+            };
+            draw_icon(&mut canvas, bri_ico, pad_x + 12.0, pad_y + 10.0, 13.5, theme.fg_main);
+            canvas.draw_text_left(text, "Brightness", pad_x + 26.0, pad_y + 10.0, 11.5, theme.fg_soft, None);
+            canvas.draw_text_right(text, &format!("{bri_pct}%"), w - pad_x - 4.0, pad_y + 10.0, 11.5, theme.fg_main);
+
+            let bsl_y = pad_y + 22.0;
+            let bsl_cy = bsl_y + sl_h * 0.5;
+            canvas.fill_rounded_rect(sl_x, bsl_cy - 2.5, sl_w, 5.0, 2.5, theme.trough);
+            let b_frac = ((bri_pct - 10) as f32 / 90.0).clamp(0.0, 1.0);
+            let b_fill = (sl_w * b_frac).max(5.0);
+            canvas.fill_rounded_rect(sl_x, bsl_cy - 2.5, b_fill, 5.0, 2.5, theme.scale_highlight);
+            canvas.fill_circle(sl_x + sl_w * b_frac, bsl_cy, 6.5, theme.fg_main);
+            self.brightness_slider = Some(SliderRect {
+                x: sl_x - 6.0,
+                y: bsl_y,
+                w: sl_w + 12.0,
+                h: sl_h,
+            });
         } else {
-            UiIcon::Brightness
-        };
-        draw_icon(&mut canvas, bri_ico, pad_x + 12.0, pad_y + 10.0, 13.5, theme.fg_main);
-        canvas.draw_text_left(text, "Brightness", pad_x + 26.0, pad_y + 10.0, 11.5, theme.fg_soft, None);
-        canvas.draw_text_right(text, &format!("{bri_pct}%"), w - pad_x - 4.0, pad_y + 10.0, 11.5, theme.fg_main);
+            self.brightness_slider = None;
+            canvas.fill_rounded_rect(pad_x, pad_y, item_w, 28.0, 7.0, theme.popover);
+            draw_icon(&mut canvas, UiIcon::BrightnessMid, pad_x + 14.0, pad_y + 14.0, 13.0, theme.fg_muted);
+            canvas.draw_text_left(
+                text,
+                "Brightness unavailable (ddcutil / backlight)",
+                pad_x + 28.0,
+                pad_y + 14.0,
+                11.0,
+                theme.fg_muted,
+                Some(item_w - 36.0),
+            );
+        }
 
-        let sl_x = pad_x + 6.0;
-        let sl_w = item_w - 12.0;
-        let bsl_y = pad_y + 22.0;
-        let sl_h = 22.0;
-        let bsl_cy = bsl_y + sl_h * 0.5;
-        canvas.fill_rounded_rect(sl_x, bsl_cy - 2.5, sl_w, 5.0, 2.5, theme.trough);
-        let b_frac = ((bri_pct - 10) as f32 / 90.0).clamp(0.0, 1.0);
-        let b_fill = (sl_w * b_frac).max(5.0);
-        canvas.fill_rounded_rect(sl_x, bsl_cy - 2.5, b_fill, 5.0, 2.5, theme.scale_highlight);
-        canvas.fill_circle(sl_x + sl_w * b_frac, bsl_cy, 6.5, theme.fg_main);
-        self.brightness_slider = Some(SliderRect {
-            x: sl_x - 6.0,
-            y: bsl_y,
-            w: sl_w + 12.0,
-            h: sl_h,
-        });
-
-        let sep_y = bsl_y + sl_h + 7.0;
+        let sep_y = pad_y + bri_h + 7.0;
         canvas.fill_rect(pad_x + 4.0, sep_y, item_w - 8.0, 1.0, theme.sep);
 
         let nl_hdr_y = sep_y + 9.0;
-        canvas.draw_text_left(text, "Display & Night Light", pad_x + 4.0, nl_hdr_y + 8.0, 11.0, theme.fg_muted, None);
+        canvas.draw_text_left(text, "Night Light", pad_x + 4.0, nl_hdr_y + 8.0, 11.0, theme.fg_muted, None);
 
-        // Toggle row
         let enabled = self.shell_config.night_light_enabled;
         let tog_y = nl_hdr_y + 22.0;
         let tog_h = 34.0f32;
@@ -2499,7 +2706,6 @@ impl MenuState {
             action: MenuHitAction::ToggleNightLight,
         });
 
-        // Color temperature label + slider
         let temp_y = tog_y + tog_h + 10.0;
         let temp_k = self.shell_config.night_light_temp.clamp(3000, 6500);
         canvas.draw_text_left(text, "Color Temperature", pad_x + 4.0, temp_y + 8.0, 11.5, theme.fg_soft, None);
@@ -2519,7 +2725,6 @@ impl MenuState {
             h: sl_h,
         });
 
-        // Preset chips
         let chip_y = sl_y + sl_h + 8.0;
         let chip_gap = 6.0f32;
         let chip_w = ((item_w - 2.0 * chip_gap) / 3.0).floor();
@@ -2550,6 +2755,203 @@ impl MenuState {
                 list_idx: Some(i + 1),
                 action: MenuHitAction::SetNightTempPreset(*k_val),
             });
+        }
+
+        if let Some(mon) = self
+            .monitors_list
+            .iter()
+            .find(|m| m.name == self.selected_display_mon)
+            .cloned()
+        {
+            let sep2_y = chip_y + chip_h + 10.0;
+            canvas.fill_rect(pad_x + 4.0, sep2_y, item_w - 8.0, 1.0, theme.sep);
+            let mut my = sep2_y + 9.0;
+            canvas.draw_text_left(text, "Displays", pad_x + 4.0, my + 8.0, 11.0, theme.fg_muted, None);
+            my += 20.0;
+
+            let primary_cfg = preferred_primary_monitor_from_config();
+            if multi {
+                let m_cnt = self.monitors_list.len().min(4);
+                let m_gap = 6.0f32;
+                let m_w = ((item_w - ((m_cnt - 1) as f32) * m_gap) / (m_cnt as f32)).floor();
+                for (mi, m_item) in self.monitors_list.iter().take(4).enumerate() {
+                    let bx = pad_x + (mi as f32) * (m_w + m_gap);
+                    let hidx = self.hits.len();
+                    let mhov = self.hover_hit == Some(hidx);
+                    let mact = m_item.name == mon.name;
+                    let is_p = primary_cfg.as_deref() == Some(m_item.name.as_str());
+                    let lbl = if is_p {
+                        format!("{} ★", m_item.name)
+                    } else {
+                        m_item.name.clone()
+                    };
+                    canvas.fill_rounded_rect(
+                        bx,
+                        my,
+                        m_w,
+                        26.0,
+                        7.0,
+                        if mact { theme.active_bg } else if mhov { theme.hover_btn } else { theme.popover },
+                    );
+                    canvas.draw_text_center(
+                        text,
+                        &lbl,
+                        bx + m_w * 0.5,
+                        my + 13.0,
+                        11.0,
+                        if mact { theme.fg_dark } else { theme.fg_soft },
+                        Some(m_w - 8.0),
+                    );
+                    self.hits.push(MenuHit {
+                        x: bx,
+                        y: my,
+                        w: m_w,
+                        h: 26.0,
+                        list_idx: None,
+                        action: MenuHitAction::SelectDisplayMonitor(m_item.name.clone()),
+                    });
+                }
+                my += 34.0;
+            }
+
+            let rule_info = read_monitor_rule_from_conf(&mon.name);
+            let cur_scale = rule_info.map(|r| r.2).unwrap_or_else(|| mon.scale.max(1.0));
+            let (cur_w, cur_h) = match rule_info {
+                Some((rw, rh, _, _)) if rw > 0 && rh > 0 => (rw, rh),
+                _ => self
+                    .display_modes
+                    .first()
+                    .copied()
+                    .unwrap_or_else(|| {
+                        (
+                            ((mon.width as f32) * cur_scale).round() as i32,
+                            ((mon.height as f32) * cur_scale).round() as i32,
+                        )
+                    }),
+            };
+            let cur_is_primary = rule_info.map(|r| r.3).unwrap_or(false)
+                || primary_cfg.as_deref() == Some(mon.name.as_str());
+            let scale_lbl = if ((cur_scale * 100.0).round() as i32) % 100 == 0 {
+                format!("{}x", (cur_scale.round() as i32))
+            } else {
+                format!("{cur_scale:.2}x").trim_end_matches('0').to_string()
+            };
+            let info_txt = format!("{} · {cur_w}×{cur_h} · {scale_lbl}", mon.name);
+            canvas.draw_text_left(text, &info_txt, pad_x + 4.0, my + 10.0, 11.5, theme.fg_soft, Some(item_w - 86.0));
+            if multi && !cur_is_primary {
+                let pw = 76.0f32;
+                let px = pad_x + item_w - pw;
+                let ph_idx = self.hits.len();
+                let phov = self.hover_hit == Some(ph_idx);
+                canvas.fill_rounded_rect(
+                    px,
+                    my,
+                    pw,
+                    22.0,
+                    6.0,
+                    if phov { theme.hover_btn } else { theme.popover },
+                );
+                canvas.draw_text_center(
+                    text,
+                    "Set Primary",
+                    px + pw * 0.5,
+                    my + 11.0,
+                    10.5,
+                    if phov { theme.fg_main } else { theme.fg_soft },
+                    None,
+                );
+                self.hits.push(MenuHit {
+                    x: px,
+                    y: my,
+                    w: pw,
+                    h: 22.0,
+                    list_idx: None,
+                    action: MenuHitAction::SetDisplayPrimary(mon.name.clone()),
+                });
+            } else if cur_is_primary {
+                canvas.draw_text_right(text, "Primary", pad_x + item_w - 4.0, my + 10.0, 10.5, theme.fg_muted);
+            }
+            my += 26.0;
+
+            canvas.draw_text_left(text, "Scale", pad_x + 4.0, my + 13.0, 11.5, theme.fg_soft, None);
+            let sx_start = pad_x + 48.0;
+            let s_gap = 6.0f32;
+            let s_w = ((pad_x + item_w - sx_start - 3.0 * s_gap) / 4.0).floor();
+            let cur_pct = (cur_scale * 100.0).round() as i32;
+            for (si, (pct, slbl)) in [(100u16, "1x"), (125, "1.25x"), (150, "1.5x"), (200, "2x")]
+                .into_iter()
+                .enumerate()
+            {
+                let bx = sx_start + (si as f32) * (s_w + s_gap);
+                let hidx = self.hits.len();
+                let shov = self.hover_hit == Some(hidx);
+                let sact = (cur_pct - (pct as i32)).abs() <= 3;
+                canvas.fill_rounded_rect(
+                    bx,
+                    my,
+                    s_w,
+                    26.0,
+                    7.0,
+                    if sact { theme.active_bg } else if shov { theme.hover_btn } else { theme.popover },
+                );
+                canvas.draw_text_center(
+                    text,
+                    slbl,
+                    bx + s_w * 0.5,
+                    my + 13.0,
+                    11.0,
+                    if sact { theme.fg_dark } else { theme.fg_soft },
+                    None,
+                );
+                self.hits.push(MenuHit {
+                    x: bx,
+                    y: my,
+                    w: s_w,
+                    h: 26.0,
+                    list_idx: None,
+                    action: MenuHitAction::ApplyDisplayScale(mon.name.clone(), pct),
+                });
+            }
+            my += 34.0;
+
+            if modes_count > 0 {
+                canvas.draw_text_left(text, "Resolution", pad_x + 4.0, my + 8.0, 11.5, theme.fg_soft, None);
+                my += 18.0;
+                let r_gap = 5.0f32;
+                let r_w = ((item_w - ((modes_count - 1) as f32) * r_gap) / (modes_count as f32)).floor();
+                for (ri, &(mw, mh)) in self.display_modes.iter().take(4).enumerate() {
+                    let bx = pad_x + (ri as f32) * (r_w + r_gap);
+                    let hidx = self.hits.len();
+                    let rhov = self.hover_hit == Some(hidx);
+                    let ract = mw == cur_w && mh == cur_h;
+                    let rlbl = format!("{mw}×{mh}");
+                    canvas.fill_rounded_rect(
+                        bx,
+                        my,
+                        r_w,
+                        26.0,
+                        7.0,
+                        if ract { theme.active_bg } else if rhov { theme.hover_btn } else { theme.popover },
+                    );
+                    canvas.draw_text_center(
+                        text,
+                        &rlbl,
+                        bx + r_w * 0.5,
+                        my + 13.0,
+                        10.5,
+                        if ract { theme.fg_dark } else { theme.fg_soft },
+                        Some(r_w - 6.0),
+                    );
+                    self.hits.push(MenuHit {
+                        x: bx,
+                        y: my,
+                        w: r_w,
+                        h: 26.0,
+                        list_idx: None,
+                        action: MenuHitAction::ApplyDisplayResolution(mon.name.clone(), mw, mh),
+                    });
+                }
+            }
         }
 
         Some(canvas)
@@ -3104,13 +3506,16 @@ impl MenuState {
     }
 
     fn render_powerprofile(&mut self, w: f32, scale: i32, theme: &Theme, text: &mut TextEngine) -> Option<Canvas> {
+        use ContextRow::Item;
         let cur = self.power_profile.as_str();
+        let avail = self.hw_caps.has_power_profiles;
         let rows = vec![
-            (UiIcon::Perf, "Performance".into(), cur == "performance", MenuHitAction::SetPowerProfile("performance".into())),
-            (UiIcon::Balanced, "Balanced".into(), cur == "balanced", MenuHitAction::SetPowerProfile("balanced".into())),
-            (UiIcon::Eco, "Power Saver (Eco)".into(), cur == "power-saver", MenuHitAction::SetPowerProfile("power-saver".into())),
+            Item { icon: UiIcon::Perf, label: "Performance".into(), active: avail && cur == "performance", danger: false, action: MenuHitAction::SetPowerProfile("performance".into()) },
+            Item { icon: UiIcon::Balanced, label: "Balanced".into(), active: avail && cur == "balanced", danger: false, action: MenuHitAction::SetPowerProfile("balanced".into()) },
+            Item { icon: UiIcon::Eco, label: "Power Saver (Eco)".into(), active: avail && cur == "power-saver", danger: false, action: MenuHitAction::SetPowerProfile("power-saver".into()) },
         ];
-        self.render_simple_rows(w, scale, theme, text, "Power Profile", rows)
+        let hint = (!avail).then_some("Service unavailable (install power-profiles-daemon)");
+        self.render_simple_rows(w, scale, theme, text, "Power Profile", hint, rows)
     }
 
     fn find_icon_name_for_appid(&self, appid: &str) -> String {
@@ -3195,6 +3600,12 @@ impl MenuState {
             }
             let hit_idx = self.hits.len();
             let highlighted = self.selected_idx == i || self.hover_hit == Some(hit_idx);
+            if highlighted {
+                view.fill_rounded_rect(pad_x, ry, item_w, row_h, 8.0, theme.elevated);
+                if self.shell_config.inner_border {
+                    view.stroke_rounded_rect(pad_x, ry, item_w, row_h, 8.0, 1.0, theme.border);
+                }
+            }
             let fg = if highlighted { theme.fg_main } else { theme.fg_soft };
             let tag = c.tags.first().copied().unwrap_or(1);
             let badge = format!("{} · {}", c.monitor, tag);
@@ -3249,6 +3660,9 @@ impl MenuState {
             let all_i = self.minimized.len();
             let hit_idx = self.hits.len();
             let highlighted = self.selected_idx == all_i || self.hover_hit == Some(hit_idx);
+            if highlighted {
+                canvas.fill_rounded_rect(pad_x, all_y, item_w, row_h, 8.0, theme.elevated);
+            }
             let fg = if highlighted { theme.fg_main } else { theme.fg_soft };
             draw_icon(&mut canvas, UiIcon::Refresh, pad_x + 16.0, all_y + row_h * 0.5, 13.5, if highlighted { theme.fg_main } else { theme.fg_icon });
             canvas.draw_text_left(text, "Restore all", pad_x + 34.0, all_y + row_h * 0.5, 13.0, fg, None);
@@ -3450,7 +3864,13 @@ impl MenuState {
     fn render_fan(&mut self, w: f32, scale: i32, theme: &Theme, text: &mut TextEngine) -> Option<Canvas> {
         let pad_x = 10.0f32;
         let pad_y = 12.0f32;
-        let total_h: u32 = if !self.fan_state.present { 96 } else { 256 };
+        let total_h: u32 = if !self.fan_state.present {
+            98
+        } else if !self.fan_state.writable {
+            if self.fan_state.rpm2 != "—" { 142 } else { 120 }
+        } else {
+            256
+        };
         self.card_height = total_h;
         self.max_scroll = 0.0;
 
@@ -3466,7 +3886,15 @@ impl MenuState {
         canvas.draw_text_center(text, &self.fan_state.temp, tx + tw * 0.5, pad_y + 12.0, 12.0, theme.fg_main, None);
 
         if !self.fan_state.present {
-            canvas.draw_text_left(text, "K12 EC sysfs unavailable", pad_x + 8.0, pad_y + 46.0, 12.0, theme.fg_muted, None);
+            canvas.draw_text_left(
+                text,
+                "No fan control or hwmon sensors detected",
+                pad_x + 8.0,
+                pad_y + 48.0,
+                11.5,
+                theme.fg_muted,
+                Some(w - 2.0 * pad_x - 16.0),
+            );
             return Some(canvas);
         }
 
@@ -3483,10 +3911,29 @@ impl MenuState {
         canvas.draw_text_left(text, "CPU Fan", pad_x + 8.0, y + 10.0, 12.0, theme.fg_muted, None);
         canvas.draw_text_right(text, &stat1, w - pad_x - 8.0, y + 10.0, 12.0, theme.fg_soft);
         y += 22.0;
-        canvas.draw_text_left(text, "System Fan", pad_x + 8.0, y + 10.0, 12.0, theme.fg_muted, None);
-        canvas.draw_text_right(text, &stat2, w - pad_x - 8.0, y + 10.0, 12.0, theme.fg_soft);
+        if self.fan_state.writable || self.fan_state.rpm2 != "—" {
+            canvas.draw_text_left(text, "System Fan", pad_x + 8.0, y + 10.0, 12.0, theme.fg_muted, None);
+            canvas.draw_text_right(text, &stat2, w - pad_x - 8.0, y + 10.0, 12.0, theme.fg_soft);
+            y += 22.0;
+        }
 
-        y += 28.0;
+        if !self.fan_state.writable {
+            y += 6.0;
+            canvas.fill_rect(pad_x + 4.0, y, w - 2.0 * pad_x - 8.0, 1.0, theme.sep);
+            y += 12.0;
+            canvas.draw_text_left(
+                text,
+                "Read-only Linux hwmon sensors",
+                pad_x + 8.0,
+                y + 6.0,
+                11.0,
+                theme.fg_muted,
+                None,
+            );
+            return Some(canvas);
+        }
+
+        y += 6.0;
         canvas.fill_rect(pad_x + 4.0, y, w - 2.0 * pad_x - 8.0, 1.0, theme.sep);
         y += 8.0;
 
@@ -3501,12 +3948,30 @@ impl MenuState {
         {
             let is_act = self.fan_state.mode == *mode_key;
             let hit_idx = self.hits.len();
-            let highlighted = is_act || self.selected_idx == i || self.hover_hit == Some(hit_idx);
+            let hov = self.hover_hit == Some(hit_idx);
+            let highlighted = is_act || self.selected_idx == i || hov;
+            if highlighted {
+                canvas.fill_rounded_rect(
+                    pad_x,
+                    y,
+                    item_w,
+                    row_h,
+                    8.0,
+                    if hov || self.selected_idx == i { theme.elevated } else { theme.popover },
+                );
+            }
             let fg = if highlighted { theme.fg_main } else { theme.fg_soft };
-            draw_icon(&mut canvas, *ico, pad_x + 17.0, y + row_h * 0.5, 14.0, if highlighted { theme.fg_main } else { theme.fg_icon });
+            draw_icon(
+                &mut canvas,
+                *ico,
+                pad_x + 17.0,
+                y + row_h * 0.5,
+                14.0,
+                if is_act { theme.active_bg } else if highlighted { theme.fg_main } else { theme.fg_icon },
+            );
             canvas.draw_text_left(text, label, pad_x + 36.0, y + row_h * 0.5, 13.0, fg, None);
             if is_act {
-                canvas.draw_text_right(text, "●", pad_x + item_w - 8.0, y + row_h * 0.5, 9.0, theme.fg_main);
+                canvas.draw_text_right(text, "●", pad_x + item_w - 10.0, y + row_h * 0.5, 9.0, theme.active_bg);
             }
             self.hits.push(MenuHit {
                 x: pad_x,
@@ -4030,7 +4495,7 @@ impl MenuState {
         } else if self.wp_tab == WallpaperTab::Layout {
             682
         } else if self.wp_tab == WallpaperTab::Widgets {
-            564
+            590
         } else if has_svg_tint {
             596
         } else {
@@ -5818,36 +6283,76 @@ impl MenuState {
             WallpaperTab::Widgets => {
                 let in_x = pad_x + 12.0;
                 let in_w = inner_w - 24.0;
-                let c1_y = body_y;
-                let c1_h = 384.0f32;
-                Self::draw_section_card(&mut canvas, text, pad_x, c1_y, inner_w, c1_h, "STATUS BAR WIDGETS", theme, card_bd);
+                let row_h = 32.0f32;
+                let row_gap = 6.0f32;
+                let show_w = 70.0f32;
+                let lbl_w = 84.0f32;
+                let chip_h = 24.0f32;
 
                 let bw = &self.shell_config.bar_widgets;
-                let rows: [(UiIcon, &str, bool, Option<bool>, &'static str); 8] = [
-                    (UiIcon::Power, "Power Menu", bw.show_power, None, "power"),
-                    (UiIcon::Volume, "Audio", bw.show_audio, Some(bw.label_audio), "audio"),
-                    (UiIcon::WifiHigh, "Network", bw.show_network, Some(bw.label_network), "network"),
-                    (UiIcon::BrightnessMid, "Brightness", bw.show_brightness, Some(bw.label_brightness), "brightness"),
-                    (UiIcon::Balanced, "Power Mode", bw.show_powerprofile, Some(bw.label_powerprofile), "powerprofile"),
-                    (UiIcon::Fan, "Fan Control", bw.show_fan, Some(bw.label_fan), "fan"),
-                    (UiIcon::Camera, "Screen Capture", bw.show_capture, None, "capture"),
-                    (UiIcon::Wallpaper, "Design & Wallpaper", bw.show_wallpaper, None, "wallpaper"),
+                let fan_badge = if !self.hw_caps.has_fan() {
+                    Some("Unavailable")
+                } else if !self.hw_caps.has_fan_control {
+                    Some("Read-only")
+                } else {
+                    None
+                };
+                let sys_rows: [(UiIcon, &str, bool, Option<bool>, &'static str, Option<&str>); 5] = [
+                    (UiIcon::Volume, "Audio", bw.show_audio, Some(bw.label_audio), "audio", None),
+                    (UiIcon::WifiHigh, "Network", bw.show_network, Some(bw.label_network), "network", None),
+                    (
+                        UiIcon::BrightnessMid,
+                        "Brightness",
+                        bw.show_brightness,
+                        Some(bw.label_brightness),
+                        "brightness",
+                        (!self.hw_caps.has_brightness).then_some("Unavailable"),
+                    ),
+                    (
+                        UiIcon::Balanced,
+                        "Power Mode",
+                        bw.show_powerprofile,
+                        Some(bw.label_powerprofile),
+                        "powerprofile",
+                        (!self.hw_caps.has_power_profiles).then_some("Unavailable"),
+                    ),
+                    (UiIcon::Fan, "Fan Control", bw.show_fan, Some(bw.label_fan), "fan", fan_badge),
                 ];
-                let row_h = 34.0f32;
-                let row_gap = 9.0f32;
-                let show_w = 72.0f32;
-                let lbl_w = 88.0f32;
-                let chip_h = 26.0f32;
-                let mut ry = c1_y + 28.0;
-                for (ico, title, shown, lbl_opt, key) in rows {
+
+                let util_rows: [(UiIcon, &str, bool, Option<bool>, &'static str, Option<&str>); 3] = [
+                    (UiIcon::Power, "Power Menu", bw.show_power, None, "power", None),
+                    (UiIcon::Camera, "Screen Capture", bw.show_capture, None, "capture", None),
+                    (UiIcon::Wallpaper, "Design & Wallpaper", bw.show_wallpaper, None, "wallpaper", None),
+                ];
+
+                let c1_y = body_y;
+                let c1_h = 222.0f32;
+                Self::draw_section_card(&mut canvas, text, pad_x, c1_y, inner_w, c1_h, "SYSTEM & HARDWARE", theme, card_bd);
+
+                let c2_y = c1_y + c1_h + 8.0;
+                let c2_h = 146.0f32;
+                Self::draw_section_card(&mut canvas, text, pad_x, c2_y, inner_w, c2_h, "SHELL & UTILITIES", theme, card_bd);
+
+                let draw_widget_row = |canvas: &mut Canvas,
+                                       text: &mut TextEngine,
+                                       hits: &mut Vec<MenuHit>,
+                                       hover_hit: Option<usize>,
+                                       ry: f32,
+                                       ico: UiIcon,
+                                       title: &str,
+                                       shown: bool,
+                                       lbl_opt: Option<bool>,
+                                       key: &'static str,
+                                       badge: Option<&str>| {
                     canvas.fill_rounded_rect(in_x, ry, in_w, row_h, 8.0, theme.popover);
+                    let muted_hw = badge == Some("Unavailable");
                     draw_icon(
-                        &mut canvas,
+                        canvas,
                         ico,
                         in_x + 16.0,
                         ry + row_h * 0.5,
                         13.5,
-                        if shown { theme.fg_main } else { theme.fg_muted },
+                        if shown && !muted_hw { theme.fg_main } else { theme.fg_muted },
                     );
                     canvas.draw_text_left(
                         text,
@@ -5855,14 +6360,22 @@ impl MenuState {
                         in_x + 34.0,
                         ry + row_h * 0.5,
                         12.5,
-                        if shown { theme.fg_main } else { theme.fg_muted },
-                        Some(in_w - show_w - lbl_w - 56.0),
+                        if shown && !muted_hw { theme.fg_main } else { theme.fg_muted },
+                        Some(in_w - show_w - lbl_w - 130.0),
                     );
+                    if let Some(b_txt) = badge {
+                        let tw = text.measure_width(title, 12.5);
+                        let bx = in_x + 34.0 + tw + 10.0;
+                        let bw_tag = text.measure_width(b_txt, 9.5) + 12.0;
+                        let by = ry + (row_h - 18.0) * 0.5;
+                        canvas.fill_rounded_rect(bx, by, bw_tag, 18.0, 5.0, theme.dialog);
+                        canvas.draw_text_center(text, b_txt, bx + bw_tag * 0.5, ry + row_h * 0.5, 9.5, theme.fg_dim, None);
+                    }
 
                     let sx = in_x + in_w - 6.0 - show_w;
                     let sy = ry + (row_h - chip_h) * 0.5;
-                    let s_idx = self.hits.len();
-                    let s_hov = self.hover_hit == Some(s_idx);
+                    let s_idx = hits.len();
+                    let s_hov = hover_hit == Some(s_idx);
                     canvas.fill_rounded_rect(
                         sx,
                         sy,
@@ -5880,7 +6393,7 @@ impl MenuState {
                         if shown { theme.fg_dark } else { theme.fg_soft },
                         None,
                     );
-                    self.hits.push(MenuHit {
+                    hits.push(MenuHit {
                         x: sx,
                         y: sy,
                         w: show_w,
@@ -5891,8 +6404,8 @@ impl MenuState {
 
                     if let Some(lbl_on) = lbl_opt {
                         let lx = sx - 6.0 - lbl_w;
-                        let l_idx = self.hits.len();
-                        let l_hov = self.hover_hit == Some(l_idx);
+                        let l_idx = hits.len();
+                        let l_hov = hover_hit == Some(l_idx);
                         canvas.fill_rounded_rect(
                             lx,
                             sy,
@@ -5910,7 +6423,7 @@ impl MenuState {
                             if lbl_on { theme.fg_dark } else { theme.fg_soft },
                             None,
                         );
-                        self.hits.push(MenuHit {
+                        hits.push(MenuHit {
                             x: lx,
                             y: sy,
                             w: lbl_w,
@@ -5919,20 +6432,56 @@ impl MenuState {
                             action: MenuHitAction::ToggleWidgetLabel(key),
                         });
                     }
+                };
+
+                let mut ry = c1_y + 28.0;
+                for (ico, title, shown, lbl_opt, key, badge) in sys_rows {
+                    draw_widget_row(
+                        &mut canvas,
+                        text,
+                        &mut self.hits,
+                        self.hover_hit,
+                        ry,
+                        ico,
+                        title,
+                        shown,
+                        lbl_opt,
+                        key,
+                        badge,
+                    );
                     ry += row_h + row_gap;
                 }
 
-                let c2_y = c1_y + c1_h + 8.0;
-                let c2_h = (total_h as f32) - pad_y - c2_y;
-                Self::draw_section_card(&mut canvas, text, pad_x, c2_y, inner_w, c2_h, "QUICK ACTIONS", theme, card_bd);
-                let qa_y = c2_y + 28.0;
+                let mut ry2 = c2_y + 28.0;
+                for (ico, title, shown, lbl_opt, key, badge) in util_rows {
+                    draw_widget_row(
+                        &mut canvas,
+                        text,
+                        &mut self.hits,
+                        self.hover_hit,
+                        ry2,
+                        ico,
+                        title,
+                        shown,
+                        lbl_opt,
+                        key,
+                        badge,
+                    );
+                    ry2 += row_h + row_gap;
+                }
+
+                let c3_y = c2_y + c2_h + 8.0;
+                let c3_h = (total_h as f32) - pad_y - c3_y;
+                Self::draw_section_card(&mut canvas, text, pad_x, c3_y, inner_w, c3_h, "QUICK ACTIONS", theme, card_bd);
+                let qa_y = c3_y + 28.0;
                 let qa_h = 32.0f32;
                 let qa_gap = 8.0f32;
-                let qa_w = ((in_w - 2.0 * qa_gap) / 3.0).floor();
+                let qa_w = ((in_w - 3.0 * qa_gap) / 4.0).floor();
                 for (qi, (q_lbl, q_act)) in [
                     ("Show All", MenuHitAction::SetAllWidgetsVisible),
                     ("Icons Only", MenuHitAction::SetAllWidgetLabels(false)),
                     ("All Labels", MenuHitAction::SetAllWidgetLabels(true)),
+                    ("Displays", MenuHitAction::OpenDisplayMenu),
                 ]
                 .into_iter()
                 .enumerate()
@@ -5966,6 +6515,15 @@ impl MenuState {
                         action: q_act,
                     });
                 }
+                canvas.draw_text_left(
+                    text,
+                    "Unavailable hardware widgets hide automatically from the bar.",
+                    in_x + 2.0,
+                    qa_y + qa_h + 18.0,
+                    11.0,
+                    theme.fg_muted,
+                    Some(in_w - 4.0),
+                );
             }
         }
         Some(canvas)
@@ -6818,6 +7376,44 @@ impl MenuState {
             return MenuEventResult::RefreshBar("audio");
         }
         MenuEventResult::None
+    }
+
+    fn spawn_monitor_rule_update(
+        &self,
+        conn: String,
+        res_opt: Option<(i32, i32)>,
+        scale_opt: Option<f32>,
+        force_primary: bool,
+        bg_tx: &Sender<BgMessage>,
+    ) {
+        let rule_info = read_monitor_rule_from_conf(&conn);
+        let mon_opt = self.monitors_list.iter().find(|m| m.name == conn);
+        let scale = scale_opt.unwrap_or_else(|| {
+            rule_info
+                .map(|r| r.2)
+                .unwrap_or_else(|| mon_opt.map_or(1.0, |m| m.scale.max(1.0)))
+        });
+        let (w, h) = match res_opt {
+            Some((rw, rh)) => (rw, rh),
+            None => match rule_info {
+                Some((rw, rh, _, _)) if rw > 0 && rh > 0 => (rw, rh),
+                _ => list_drm_modes(&conn).first().copied().unwrap_or_else(|| {
+                    mon_opt.map_or((1920, 1080), |m| {
+                        let s = m.scale.max(1.0);
+                        (((m.width as f32) * s).round() as i32, ((m.height as f32) * s).round() as i32)
+                    })
+                }),
+            },
+        };
+        let is_p = force_primary
+            || rule_info.map(|r| r.3).unwrap_or(false)
+            || preferred_primary_monitor_from_config().as_deref() == Some(conn.as_str());
+        let tx = bg_tx.clone();
+        thread::spawn(move || {
+            apply_mango_monitor_rule(&conn, w, h, scale, is_p);
+            let _ = tx.send(BgMessage::MonitorUpdate(get_all_monitors()));
+            let _ = tx.send(BgMessage::RedrawMenu);
+        });
     }
 
     pub fn execute_action(&mut self, action: MenuHitAction, bg_tx: &Sender<BgMessage>) -> MenuEventResult {
@@ -7682,6 +8278,24 @@ impl MenuState {
                 save_shell_config(&self.shell_config);
                 MenuEventResult::ApplyNightLight
             }
+            MenuHitAction::SelectDisplayMonitor(conn) => {
+                self.display_modes = list_drm_modes(&conn);
+                self.selected_display_mon = conn;
+                MenuEventResult::Redraw
+            }
+            MenuHitAction::ApplyDisplayScale(conn, pct) => {
+                self.spawn_monitor_rule_update(conn, None, Some((pct as f32) / 100.0), false, bg_tx);
+                MenuEventResult::Redraw
+            }
+            MenuHitAction::ApplyDisplayResolution(conn, w, h) => {
+                self.spawn_monitor_rule_update(conn, Some((w, h)), None, false, bg_tx);
+                MenuEventResult::Redraw
+            }
+            MenuHitAction::SetDisplayPrimary(conn) => {
+                self.spawn_monitor_rule_update(conn, None, None, true, bg_tx);
+                MenuEventResult::Redraw
+            }
+            MenuHitAction::OpenDisplayMenu => MenuEventResult::OpenMenu(MenuKind::Display),
             MenuHitAction::DesktopOpen => {
                 MenuEventResult::DesktopOpen(self.desktop_target_path.take())
             }
