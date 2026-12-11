@@ -697,6 +697,9 @@ impl AppState {
             });
             if has_fs && !self.bars[i].fullscreen_active {
                 self.bars[i].fullscreen_active = true;
+                self.bars[i].fullscreen_revealed = false;
+                self.bars[i].layer.set_layer(Layer::Top);
+                self.bars[i].layer.commit();
                 if self.bars[i].trigger.is_none() {
                     if let Ok(tpool) = SlotPool::new(3840 * 4 * 4, &self.shm_state) {
                         let tsurf = self.compositor_state.create_surface(&self.qh);
@@ -732,11 +735,9 @@ impl AppState {
                 self.bars[i].fullscreen_active = false;
                 self.bars[i].trigger = None;
                 self.bars[i].reveal_hide_at = None;
-                if self.bars[i].fullscreen_revealed {
-                    self.bars[i].fullscreen_revealed = false;
-                    self.bars[i].layer.set_layer(Layer::Top);
-                    self.bars[i].layer.commit();
-                }
+                self.bars[i].fullscreen_revealed = false;
+                self.bars[i].layer.set_layer(Layer::Overlay);
+                self.bars[i].layer.commit();
             }
         }
     }
@@ -3159,7 +3160,7 @@ impl OutputHandler for AppState {
         let layer = self.layer_shell.create_layer_surface(
             qh,
             surf,
-            Layer::Top,
+            Layer::Overlay,
             Some("mango-bar"),
             Some(&output),
         );
@@ -5771,7 +5772,7 @@ fn main() {
                 if let Some(deadline) = bar.reveal_hide_at {
                     if now >= deadline {
                         bar.reveal_hide_at = None;
-                        if bar.fullscreen_revealed {
+                        if bar.fullscreen_revealed && bar.fullscreen_active {
                             bar.fullscreen_revealed = false;
                             bar.layer.set_layer(Layer::Top);
                             bar.layer.commit();
