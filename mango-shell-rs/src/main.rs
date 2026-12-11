@@ -350,6 +350,7 @@ struct AppState {
     hot_corners: Vec<HotCornerSurface>,
     last_hot_corner: Instant,
     show_desktop_tags: HashMap<String, (Vec<i32>, i32, bool, Instant)>,
+    show_desktop_minimized: HashMap<String, Vec<i64>>,
     gamma: GammaManager,
 
     desktop: Option<DesktopOverlay>,
@@ -995,7 +996,7 @@ impl AppState {
         }
         match action {
             HotCornerAction::WorkspaceOverview => {
-                mmsg_dispatch(&["toggleworkspaceoverview,all"]);
+                mmsg_dispatch(&["toggleworkspaceoverview,scroll_all"]);
             }
             HotCornerAction::ShowDesktop => {
                 self.toggle_show_desktop(connector);
@@ -1098,6 +1099,34 @@ impl AppState {
             }
         }
 
+        if let Some(saved_ids) = self.show_desktop_minimized.remove(connector) {
+            let to_restore: Vec<i64> = saved_ids
+                .into_iter()
+                .filter(|id| {
+                    self.clients
+                        .iter()
+                        .any(|c| c.id == *id && c.is_minimized)
+                })
+                .collect();
+            if !to_restore.is_empty() {
+                let conn = connector.to_string();
+                let prev_mon = prev_active_mon;
+                thread::spawn(move || {
+                    for cid in to_restore {
+                        mmsg_dispatch_sync(&["restore_minimized", &format!("client,{cid}")]);
+                    }
+                    if let Some(pm) = prev_mon {
+                        if pm != conn {
+                            mmsg_dispatch_sync(&[&format!("focusmon,{pm}")]);
+                        }
+                    }
+                });
+                self.mark_all_bars_dirty();
+                self.redraw_dirty_bars();
+                return;
+            }
+        }
+
         // Only switch to an empty workspace if the current workspace(s) on this monitor have windows
         let has_windows = mon.tags.iter().any(|t| t.is_active && t.client_count > 0);
         if !has_windows {
@@ -1141,6 +1170,30 @@ impl AppState {
                 .map(|t| (t.index, false))
         };
         let Some((empty_tag, use_carousel_wrap)) = target_opt else {
+            let vis_ids: Vec<i64> = self
+                .clients
+                .iter()
+                .filter(|c| c.monitor == connector && c.is_visible && !c.is_minimized)
+                .map(|c| c.id)
+                .collect();
+            if !vis_ids.is_empty() {
+                self.show_desktop_minimized
+                    .insert(connector.to_string(), vis_ids.clone());
+                let conn = connector.to_string();
+                let prev_mon = prev_active_mon;
+                thread::spawn(move || {
+                    for cid in vis_ids {
+                        mmsg_dispatch_sync(&["minimized", &format!("client,{cid}")]);
+                    }
+                    if let Some(pm) = prev_mon {
+                        if pm != conn {
+                            mmsg_dispatch_sync(&[&format!("focusmon,{pm}")]);
+                        }
+                    }
+                });
+                self.mark_all_bars_dirty();
+                self.redraw_dirty_bars();
+            }
             return;
         };
 
@@ -1171,6 +1224,7 @@ impl AppState {
         let Some(conn) = self.desktop.as_ref().map(|d| d.connector.clone()) else {
             return;
         };
+        self.show_desktop_minimized.remove(&conn);
         if let Some((saved_tags, _dt, used_carousel_wrap, _)) =
             self.show_desktop_tags.remove(&conn)
         {
@@ -5642,6 +5696,7 @@ fn main() {
         hot_corners: Vec::new(),
         last_hot_corner: Instant::now() - Duration::from_secs(10),
         show_desktop_tags: HashMap::new(),
+        show_desktop_minimized: HashMap::new(),
         gamma,
         desktop: None,
         drag_ghost: None,
