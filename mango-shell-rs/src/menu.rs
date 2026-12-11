@@ -238,7 +238,6 @@ pub enum MenuEventResult {
     ApplyWallpaperAnim,
     ApplyFolderAccent,
     ApplyAllDesign,
-    MinimizeClient(Option<i64>),
     RestoreMinimizedClients(Vec<i64>),
     MediaAction(&'static str),
     ActivateNotif(String, String, String),
@@ -5373,7 +5372,10 @@ impl MenuState {
                 });
                 MenuEventResult::Close
             }
-            MenuHitAction::MinimizeClient(cid) => MenuEventResult::MinimizeClient(Some(cid)),
+            MenuHitAction::MinimizeClient(cid) => {
+                mmsg_dispatch(&["minimized", &format!("client,{cid}")]);
+                MenuEventResult::Close
+            }
             MenuHitAction::CloseClient(cid) => {
                 mmsg_dispatch(&["killclient", &format!("client,{cid}")]);
                 MenuEventResult::Close
@@ -5796,7 +5798,10 @@ impl MenuState {
                     MenuEventResult::Redraw
                 }
             }
-            MenuHitAction::MinimizeFocused => MenuEventResult::MinimizeClient(None),
+            MenuHitAction::MinimizeFocused => {
+                mmsg_dispatch(&["minimized"]);
+                MenuEventResult::Close
+            }
             MenuHitAction::RestoreMinimized(cid) => MenuEventResult::RestoreMinimizedClients(vec![cid]),
             MenuHitAction::RestoreAllMinimized(ids) => MenuEventResult::RestoreMinimizedClients(ids),
             MenuHitAction::CalPrevMonth => {

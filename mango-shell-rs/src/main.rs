@@ -31,7 +31,8 @@ use crate::system::{
     control_media, format_clock, get_all_clients, get_all_monitors, is_dnd_enabled, launch_app,
     load_desktop_apps, match_app_for_client, match_media_player_client, mmsg_dispatch,
     mmsg_dispatch_sync, read_all_media_statuses, read_audio_label, read_fan_state, run_capture,
-    save_shell_config, script_path, select_media_for_key, select_media_for_monitor, BarEdge,
+    running_mango_supports_minimize_direction, save_shell_config, script_path,
+    select_media_for_key, select_media_for_monitor, sync_mango_minimize_direction, BarEdge,
     BarStyle, ClientInfo, MediaStatus, MonitorState,
 };
 use chrono::Timelike;
@@ -166,16 +167,6 @@ struct BarSurface {
     trigger: Option<BarTriggerSurface>,
     frame_pending: bool,
     frame_sent_at: Option<Instant>,
-}
-
-#[derive(Clone, Debug)]
-struct SlidClientState {
-    id: i64,
-    monitor: String,
-    was_floating: bool,
-    was_maximized: bool,
-    dx: i32,
-    dy: i32,
 }
 
 struct MenuOverlay {
@@ -361,8 +352,7 @@ struct AppState {
     hot_corners: Vec<HotCornerSurface>,
     last_hot_corner: Instant,
     show_desktop_tags: HashMap<String, (Vec<i32>, i32, bool, Instant)>,
-    show_desktop_slid: HashMap<String, (Vec<SlidClientState>, Arc<AtomicBool>)>,
-    minimized_slide_restore: HashMap<i64, (SlidClientState, Arc<AtomicBool>)>,
+    show_desktop_minimized: HashMap<String, Vec<i64>>,
     seen_brave_ids: HashSet<i64>,
     gamma: GammaManager,
 
@@ -903,6 +893,7 @@ impl AppState {
             }
         }
         self.redraw_dirty_bars();
+        thread::spawn(move || sync_mango_minimize_direction(edge));
     }
 
     fn redraw_trigger(tr: &mut BarTriggerSurface) {
@@ -1087,94 +1078,14 @@ impl AppState {
         vp.frame();
     }
 
-    fn slide_clients_offscreen(
-        clients: Vec<SlidClientState>,
-        cancel: Arc<AtomicBool>,
-        prev_mon: Option<String>,
-        conn: String,
-    ) {
+    fn restore_minimized_ids(&self, cids: Vec<i64>) {
+        let saved_pos = crate::system::get_cursor_pos();
+        let tx = self.bg_tx.clone();
         thread::spawn(move || {
-            mmsg_dispatch_sync(&[&format!("focusmon,{conn}")]);
-            for sc in &clients {
-                let sx = if sc.dx >= 0 {
-                    format!("+{}", sc.dx)
-                } else {
-                    format!("{}", sc.dx)
-                };
-                let sy = if sc.dy >= 0 {
-                    format!("+{}", sc.dy)
-                } else {
-                    format!("{}", sc.dy)
-                };
-                mmsg_dispatch_sync(&[&format!("movewin,{sx},{sy},client,{}", sc.id)]);
+            for cid in cids {
+                mmsg_dispatch_sync(&["restore_minimized", &format!("client,{cid}")]);
             }
-            for _ in 0..19 {
-                if cancel.load(Ordering::Acquire) {
-                    return;
-                }
-                thread::sleep(Duration::from_millis(10));
-            }
-            if cancel.load(Ordering::Acquire) {
-                return;
-            }
-            for sc in &clients {
-                mmsg_dispatch_sync(&[&format!("minimized,client,{}", sc.id)]);
-            }
-            if let Some(pm) = prev_mon {
-                if pm != conn {
-                    mmsg_dispatch_sync(&[&format!("focusmon,{pm}")]);
-                }
-            }
-        });
-    }
-
-    fn restore_slid_clients(
-        clients: Vec<SlidClientState>,
-        cancel: Arc<AtomicBool>,
-        prev_mon: Option<String>,
-        conn: String,
-        cursor_restore: Option<(CalloopSender<BgMessage>, (f64, f64))>,
-    ) {
-        cancel.store(true, Ordering::Release);
-        thread::spawn(move || {
-            if !conn.is_empty() {
-                mmsg_dispatch_sync(&[&format!("focusmon,{conn}")]);
-            }
-            let live_before = get_all_clients();
-            for sc in &clients {
-                let is_min = live_before
-                    .iter()
-                    .find(|c| c.id == sc.id)
-                    .map_or(true, |c| c.is_minimized);
-                if is_min {
-                    mmsg_dispatch_sync(&[&format!("restore_minimized,client,{}", sc.id)]);
-                }
-            }
-            let live_after = get_all_clients();
-            for sc in &clients {
-                if let Some(lc) = live_after.iter().find(|c| c.id == sc.id) {
-                    if !sc.was_floating {
-                        if lc.is_floating {
-                            mmsg_dispatch_sync(&[&format!("togglefloating,client,{}", sc.id)]);
-                        }
-                        if sc.was_maximized && !lc.is_maximized {
-                            mmsg_dispatch_sync(&[&format!("togglemaximizescreen,client,{}", sc.id)]);
-                        }
-                    } else if lc.is_floating {
-                        let rx = -sc.dx;
-                        let ry = -sc.dy;
-                        let sx = if rx >= 0 { format!("+{rx}") } else { format!("{rx}") };
-                        let sy = if ry >= 0 { format!("+{ry}") } else { format!("{ry}") };
-                        mmsg_dispatch_sync(&[&format!("movewin,{sx},{sy},client,{}", sc.id)]);
-                    }
-                }
-            }
-            if let Some(pm) = prev_mon {
-                if !conn.is_empty() && pm != conn {
-                    mmsg_dispatch_sync(&[&format!("focusmon,{pm}")]);
-                }
-            }
-            if let Some((tx, (cx, cy))) = cursor_restore {
+            if let Some((cx, cy)) = saved_pos {
                 thread::sleep(Duration::from_millis(12));
                 let _ = tx.send(BgMessage::RestoreCursorPos(cx, cy));
                 thread::sleep(Duration::from_millis(35));
@@ -1183,131 +1094,15 @@ impl AppState {
         });
     }
 
-    fn minimize_client_downward(&mut self, cid_opt: Option<i64>) {
-        let all_clients = get_all_clients();
-        let target = if let Some(cid) = cid_opt {
-            all_clients
-                .iter()
-                .find(|c| c.id == cid && !c.is_minimized && !c.is_fullscreen)
-        } else {
-            all_clients
-                .iter()
-                .find(|c| c.is_focused && !c.is_minimized && !c.is_fullscreen)
-                .or_else(|| {
-                    all_clients
-                        .iter()
-                        .find(|c| c.is_visible && !c.is_minimized && !c.is_fullscreen)
-                })
-        };
-        let Some(c) = target else {
-            return;
-        };
-        if self.minimized_slide_restore.contains_key(&c.id) {
-            return;
-        }
-        let mon_h = self
-            .monitors_data
-            .get(&c.monitor)
-            .map(|m| m.height)
-            .filter(|&h| h > 0)
-            .unwrap_or_else(|| {
-                get_all_monitors()
-                    .into_iter()
-                    .find(|m| m.name == c.monitor)
-                    .map(|m| m.height)
-                    .filter(|&h| h > 0)
-                    .unwrap_or(1280)
-            });
-        let prev_active_mon = self
-            .monitors_data
-            .values()
-            .find(|m| m.active)
-            .map(|m| m.name.clone());
-        let sc = SlidClientState {
-            id: c.id,
-            monitor: c.monitor.clone(),
-            was_floating: c.is_floating,
-            was_maximized: c.is_maximized,
-            dx: 0,
-            dy: mon_h.max(1280),
-        };
-        let cancel = Arc::new(AtomicBool::new(false));
-        self.minimized_slide_restore
-            .insert(c.id, (sc.clone(), Arc::clone(&cancel)));
-        let conn = c.monitor.clone();
-        Self::slide_clients_offscreen(vec![sc], cancel, prev_active_mon, conn);
-    }
-
-    fn restore_minimized_ids(&mut self, cids: Vec<i64>) {
-        let saved_pos = crate::system::get_cursor_pos();
-        let tx = self.bg_tx.clone();
-        let mut slid_groups: HashMap<String, Vec<(SlidClientState, Arc<AtomicBool>)>> = HashMap::new();
-        let mut plain_ids = Vec::new();
-        for cid in cids {
-            if let Some((sc, cancel)) = self.minimized_slide_restore.remove(&cid) {
-                self.show_desktop_slid.retain(|_, (list, _)| {
-                    list.retain(|item| item.id != cid);
-                    !list.is_empty()
-                });
-                slid_groups
-                    .entry(sc.monitor.clone())
-                    .or_default()
-                    .push((sc, cancel));
-            } else {
-                plain_ids.push(cid);
-            }
-        }
-        let mut cursor_arg = saved_pos.map(|pos| (tx.clone(), pos));
-        for (conn, items) in slid_groups {
-            let cancel = items[0].1.clone();
-            for (_, c) in items.iter().skip(1) {
-                c.store(true, Ordering::Release);
-            }
-            let clients: Vec<SlidClientState> = items.into_iter().map(|(s, _)| s).collect();
-            Self::restore_slid_clients(clients, cancel, None, conn, cursor_arg.take());
-        }
-        if !plain_ids.is_empty() {
-            thread::spawn(move || {
-                for cid in plain_ids {
-                    mmsg_dispatch_sync(&["restore_minimized", &format!("client,{cid}")]);
-                }
-                if let Some((tx2, (cx, cy))) = cursor_arg {
-                    thread::sleep(Duration::from_millis(12));
-                    let _ = tx2.send(BgMessage::RestoreCursorPos(cx, cy));
-                    thread::sleep(Duration::from_millis(35));
-                    let _ = tx2.send(BgMessage::RestoreCursorPos(cx, cy));
-                }
-            });
-        }
-    }
-
-    fn restore_minimized_keep_cursor(&mut self, cid_opt: Option<i64>) {
-        if let Some(cid) = cid_opt {
-            self.restore_minimized_ids(vec![cid]);
-            return;
-        }
-        let active_mon = self
-            .monitors_data
-            .values()
-            .find(|m| m.active)
-            .map(|m| m.name.as_str())
-            .unwrap_or("");
-        if let Some(c) = self
-            .clients
-            .iter()
-            .find(|c| c.is_minimized && (active_mon.is_empty() || c.monitor == active_mon))
-            .or_else(|| self.clients.iter().find(|c| c.is_minimized))
-        {
-            let cid = c.id;
-            if self.minimized_slide_restore.contains_key(&cid) {
-                self.restore_minimized_ids(vec![cid]);
-                return;
-            }
-        }
+    fn restore_minimized_keep_cursor(&self, cid_opt: Option<i64>) {
         let saved_pos = crate::system::get_cursor_pos();
         let tx = self.bg_tx.clone();
         thread::spawn(move || {
-            mmsg_dispatch_sync(&["restore_minimized"]);
+            if let Some(cid) = cid_opt {
+                mmsg_dispatch_sync(&["restore_minimized", &format!("client,{cid}")]);
+            } else {
+                mmsg_dispatch_sync(&["restore_minimized"]);
+            }
             if let Some((cx, cy)) = saved_pos {
                 thread::sleep(Duration::from_millis(12));
                 let _ = tx.send(BgMessage::RestoreCursorPos(cx, cy));
@@ -1370,18 +1165,28 @@ impl AppState {
             }
         }
 
-        if let Some((slid_clients, cancel)) = self.show_desktop_slid.remove(connector) {
-            for sc in &slid_clients {
-                self.minimized_slide_restore.remove(&sc.id);
-            }
-            if !slid_clients.is_empty() {
-                Self::restore_slid_clients(
-                    slid_clients,
-                    cancel,
-                    prev_active_mon,
-                    connector.to_string(),
-                    None,
-                );
+        if let Some(saved_ids) = self.show_desktop_minimized.remove(connector) {
+            let to_restore: Vec<i64> = saved_ids
+                .into_iter()
+                .filter(|id| {
+                    self.clients
+                        .iter()
+                        .any(|c| c.id == *id && c.is_minimized)
+                })
+                .collect();
+            if !to_restore.is_empty() {
+                let conn = connector.to_string();
+                let prev_mon = prev_active_mon;
+                thread::spawn(move || {
+                    for cid in to_restore {
+                        mmsg_dispatch_sync(&["restore_minimized", &format!("client,{cid}")]);
+                    }
+                    if let Some(pm) = prev_mon {
+                        if pm != conn {
+                            mmsg_dispatch_sync(&[&format!("focusmon,{pm}")]);
+                        }
+                    }
+                });
                 self.mark_all_bars_dirty();
                 self.redraw_dirty_bars();
                 return;
@@ -1435,38 +1240,33 @@ impl AppState {
                 })
         };
         let Some((empty_tag, use_carousel_wrap)) = target_opt else {
-            let live_clients = get_all_clients();
-            let dx = if is_right_mon {
-                mon.width.max(1920)
-            } else {
-                -mon.width.max(1920)
-            };
-            let slid: Vec<SlidClientState> = live_clients
-                .into_iter()
-                .filter(|c| c.monitor == connector && c.is_visible && !c.is_minimized && !c.is_fullscreen)
-                .map(|c| SlidClientState {
-                    id: c.id,
-                    monitor: connector.to_string(),
-                    was_floating: c.is_floating,
-                    was_maximized: c.is_maximized,
-                    dx,
-                    dy: 0,
-                })
+            let vis_ids: Vec<i64> = self
+                .clients
+                .iter()
+                .filter(|c| c.monitor == connector && c.is_visible && !c.is_minimized)
+                .map(|c| c.id)
                 .collect();
-            if !slid.is_empty() {
-                let cancel = Arc::new(AtomicBool::new(false));
-                for sc in &slid {
-                    self.minimized_slide_restore
-                        .insert(sc.id, (sc.clone(), Arc::clone(&cancel)));
-                }
-                self.show_desktop_slid
-                    .insert(connector.to_string(), (slid.clone(), Arc::clone(&cancel)));
-                Self::slide_clients_offscreen(
-                    slid,
-                    cancel,
-                    prev_active_mon,
-                    connector.to_string(),
-                );
+            if !vis_ids.is_empty() {
+                self.show_desktop_minimized
+                    .insert(connector.to_string(), vis_ids.clone());
+                let conn = connector.to_string();
+                let prev_mon = prev_active_mon;
+                let slide_dir = if is_right_mon { "right" } else { "left" };
+                let supports_dir = running_mango_supports_minimize_direction();
+                thread::spawn(move || {
+                    for cid in vis_ids {
+                        if supports_dir {
+                            mmsg_dispatch_sync(&[&format!("minimized,{slide_dir},client,{cid}")]);
+                        } else {
+                            mmsg_dispatch_sync(&["minimized", &format!("client,{cid}")]);
+                        }
+                    }
+                    if let Some(pm) = prev_mon {
+                        if pm != conn {
+                            mmsg_dispatch_sync(&[&format!("focusmon,{pm}")]);
+                        }
+                    }
+                });
                 self.mark_all_bars_dirty();
                 self.redraw_dirty_bars();
             }
@@ -1504,7 +1304,7 @@ impl AppState {
         let Some(conn) = self.desktop.as_ref().map(|d| d.connector.clone()) else {
             return;
         };
-        self.show_desktop_slid.remove(&conn);
+        self.show_desktop_minimized.remove(&conn);
         if let Some((saved_tags, _dt, used_carousel_wrap, _)) =
             self.show_desktop_tags.remove(&conn)
         {
@@ -3162,10 +2962,6 @@ impl AppState {
                 let br = self.menu.shell_config.border_radius;
                 thread::spawn(move || apply_mango_geometry_config(gi, go, br));
             }
-            MenuEventResult::MinimizeClient(cid_opt) => {
-                self.close_menu();
-                self.minimize_client_downward(cid_opt);
-            }
             MenuEventResult::RestoreMinimizedClients(ids) => {
                 self.close_menu();
                 self.restore_minimized_ids(ids);
@@ -3270,10 +3066,6 @@ impl AppState {
             }
             "capture" => {
                 self.open_capture(None);
-            }
-            "minimize" => {
-                let cid = parts.get(1).and_then(|s| s.parse::<i64>().ok());
-                self.minimize_client_downward(cid);
             }
             "restore-minimized" => {
                 let cid = parts.get(1).and_then(|s| s.parse::<i64>().ok());
@@ -4308,7 +4100,7 @@ impl AppState {
             }
             DockState::Focused => {
                 if let Some(cid) = item.client_id {
-                    self.minimize_client_downward(Some(cid));
+                    mmsg_dispatch(&["minimized", &format!("client,{cid}")]);
                 }
             }
             DockState::Running => {
@@ -6092,8 +5884,7 @@ fn main() {
         hot_corners: Vec::new(),
         last_hot_corner: Instant::now() - Duration::from_secs(10),
         show_desktop_tags: HashMap::new(),
-        show_desktop_slid: HashMap::new(),
-        minimized_slide_restore: HashMap::new(),
+        show_desktop_minimized: HashMap::new(),
         seen_brave_ids: init_brave_ids,
         gamma,
         desktop: None,
@@ -6127,6 +5918,9 @@ fn main() {
         cal_notified_keys: init_cal_keys,
         last_gmail_title_unread: init_gmail_unread,
     };
+
+    let init_edge = state.menu.shell_config.bar_edge;
+    thread::spawn(move || sync_mango_minimize_direction(init_edge));
 
     state.request_status_refresh("all");
 

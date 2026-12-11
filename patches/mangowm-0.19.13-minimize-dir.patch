@@ -1,0 +1,293 @@
+diff --git a/include/mango/config/parse.h b/include/mango/config/parse.h
+index 648d4d1..6300902 100644
+--- a/include/mango/config/parse.h
++++ b/include/mango/config/parse.h
+@@ -368,6 +368,7 @@ typedef struct {
+ 	int32_t animation_fade_in;
+ 	int32_t animation_fade_out;
+ 	int32_t tag_animation_direction;
++	int32_t minimize_direction;
+ 	float zoom_initial_ratio;
+ 	float zoom_end_ratio;
+ 	float fadein_begin_opacity;
+diff --git a/include/mango/manage/client.h b/include/mango/manage/client.h
+index 5abfb38..2ce1ded 100644
+--- a/include/mango/manage/client.h
++++ b/include/mango/manage/client.h
+@@ -193,6 +193,8 @@ struct Client {
+ 	bool drag_to_tile;
+ 	bool scratchpad_switching_mon;
+ 	bool scratchpad_tagin;
++	bool restore_slide_in;
++	int32_t custom_hide_dir;
+ 	bool fake_no_border;
+ 	int32_t no_focus;
+ 	int32_t no_fade_in;
+diff --git a/src/animation/tag.c b/src/animation/tag.c
+index feb5dc7..a18733d 100644
+--- a/src/animation/tag.c
++++ b/src/animation/tag.c
+@@ -8,6 +8,24 @@
+ #include "mango/manage/tab.h"
+ #include "mango/workspace_overview/workspace_overview.h"
+ 
++static void set_minimize_offscreen_pos(const Client *c, struct wlr_box *box,
++									   int32_t dir) {
++	switch (dir) {
++	case 1: /* bottom */
++		box->y = c->mon->m.y + c->mon->m.height;
++		break;
++	case 2: /* left */
++		box->x = c->mon->m.x - c->geom.width;
++		break;
++	case 3: /* right */
++		box->x = c->mon->m.x + c->mon->m.width;
++		break;
++	default: /* top (0) */
++		box->y = c->mon->m.y - c->geom.height;
++		break;
++	}
++}
++
+ void set_tagin_animation(Monitor *m, Client *c) {
+ 	if (workspace_overview_is_active_on(m))
+ 		return;
+@@ -77,12 +95,16 @@ void set_arrange_visible(Monitor *m, Client *c, bool want_animation) {
+ 		client_update_visibility(c);
+ 	}
+ 
+-	/* Scratchpad clients slide in from above the monitor when shown */
++	/* Scratchpad clients slide in from configured edge when shown */
+ 	if (SCRATCHPAD_SHOWN(c) && c->scratchpad_tagin) {
++		int32_t dir = (c->custom_hide_dir >= 0 && c->custom_hide_dir <= 3)
++						  ? c->custom_hide_dir
++						  : config.minimize_direction;
+ 		c->scratchpad_tagin = false;
++		c->custom_hide_dir = -1;
+ 		c->animation.tag_from_rule = false;
+ 		c->animation.tagouted = false;
+-		/* Reverse an in-flight hide instead of restarting from the top. */
++		/* Reverse an in-flight hide instead of restarting from the edge. */
+ 		bool reversing =
+ 			c->animation.tagouting && c->animation.running &&
+ 			!wlr_box_equal(&c->animation.current, &c->animation.initial);
+@@ -94,7 +116,38 @@ void set_arrange_visible(Monitor *m, Client *c, bool want_animation) {
+ 				c->animainit_geom.x = c->animation.current.x;
+ 				c->animainit_geom.y = c->animation.current.y;
+ 			} else {
+-				c->animainit_geom.y = c->mon->m.y - c->geom.height;
++				set_minimize_offscreen_pos(c, &c->animainit_geom, dir);
++			}
++		} else {
++			c->animation.tagining = false;
++			c->animainit_geom.x = c->animation.current.x;
++			c->animainit_geom.y = c->animation.current.y;
++		}
++		resize(c, c->geom, (ResizeOpts){.skip_ov_enter_anim = true});
++		return;
++	}
++
++	/* Restored minimized clients slide back in from their minimized edge */
++	if (c->restore_slide_in) {
++		int32_t dir = (c->custom_hide_dir >= 0 && c->custom_hide_dir <= 3)
++						  ? c->custom_hide_dir
++						  : config.minimize_direction;
++		bool reversing =
++			c->animation.tagouting && c->animation.running &&
++			!wlr_box_equal(&c->animation.current, &c->animation.initial);
++		c->restore_slide_in = false;
++		c->custom_hide_dir = -1;
++		c->animation.tag_from_rule = false;
++		c->animation.tagouting = false;
++		c->animation.tagouted = false;
++		if (!wsov_active && client_animations_enabled(c)) {
++			c->animation.tagining = true;
++			c->animainit_geom = c->geom;
++			if (reversing) {
++				c->animainit_geom.x = c->animation.current.x;
++				c->animainit_geom.y = c->animation.current.y;
++			} else {
++				set_minimize_offscreen_pos(c, &c->animainit_geom, dir);
+ 			}
+ 		} else {
+ 			c->animation.tagining = false;
+@@ -205,13 +258,16 @@ void set_arrange_hidden(Monitor *m, Client *c, bool want_animation) {
+ 		return;
+ 	}
+ 
+-	/* Scratchpad windows slide up and out when hidden */
++	/* Scratchpad / minimized windows slide out in configured direction when hidden */
+ 	if (!(c->tags & TAG0_MASK) && c->is_in_scratchpad && c->isminimized) {
+ 		if (client_animations_enabled(c) && !c->animation.tagouted) {
++			int32_t dir = (c->custom_hide_dir >= 0 && c->custom_hide_dir <= 3)
++							  ? c->custom_hide_dir
++							  : config.minimize_direction;
+ 			c->animation.tagouting = true;
+ 			c->animation.tagining = false;
+ 			c->pending = c->geom;
+-			c->pending.y = c->mon->m.y - c->geom.height;
++			set_minimize_offscreen_pos(c, &c->pending, dir);
+ 			resize(c, c->geom, (ResizeOpts){.interact = 0});
+ 		} else {
+ 			c->animation.running = false;
+diff --git a/src/config/binding_parse.c b/src/config/binding_parse.c
+index 06732c4..873651c 100644
+--- a/src/config/binding_parse.c
++++ b/src/config/binding_parse.c
+@@ -724,6 +724,16 @@ FuncType parse_func_name(char *func_name, Arg *arg, char *arg_value,
+ 		func = toggle_overlay;
+ 	} else if (strcmp(func_name, "minimized") == 0) {
+ 		func = minimize_window;
++		if (arg_value && strcmp(arg_value, "top") == 0)
++			(*arg).i = 0;
++		else if (arg_value && strcmp(arg_value, "bottom") == 0)
++			(*arg).i = 1;
++		else if (arg_value && strcmp(arg_value, "left") == 0)
++			(*arg).i = 2;
++		else if (arg_value && strcmp(arg_value, "right") == 0)
++			(*arg).i = 3;
++		else
++			(*arg).i = -1;
+ 	} else if (strcmp(func_name, "restore_minimized") == 0) {
+ 		func = restore_minimized;
+ 	} else if (strcmp(func_name, "toggle_scratchpad") == 0) {
+diff --git a/src/config/option_defs.c b/src/config/option_defs.c
+index e493b46..f09057f 100644
+--- a/src/config/option_defs.c
++++ b/src/config/option_defs.c
+@@ -159,6 +159,17 @@ bool parse_option(Config *config, char *key, char *value, int line_number) {
+ 		config->animation_fade_out = atoi(value);
+ 	} else if (strcmp(key, "tag_animation_direction") == 0) {
+ 		config->tag_animation_direction = atoi(value);
++	} else if (strcmp(key, "minimize_direction") == 0) {
++		if (strcmp(value, "bottom") == 0)
++			config->minimize_direction = 1;
++		else if (strcmp(value, "left") == 0)
++			config->minimize_direction = 2;
++		else if (strcmp(value, "right") == 0)
++			config->minimize_direction = 3;
++		else if (strcmp(value, "top") == 0)
++			config->minimize_direction = 0;
++		else
++			config->minimize_direction = atoi(value);
+ 	} else if (strcmp(key, "zoom_initial_ratio") == 0) {
+ 		config->zoom_initial_ratio = atof(value);
+ 	} else if (strcmp(key, "zoom_end_ratio") == 0) {
+@@ -2542,6 +2553,7 @@ void set_value_default() {
+ 	config.animation_fade_in = 1;
+ 	config.animation_fade_out = 1;
+ 	config.tag_animation_direction = HORIZONTAL;
++	config.minimize_direction = 0;
+ 	config.zoom_initial_ratio = 0.4f;
+ 	config.zoom_end_ratio = 0.8f;
+ 	config.fadein_begin_opacity = 0.5f;
+@@ -2886,6 +2898,7 @@ void override_config(void) {
+ 	config.layer_animations = CLAMP_INT(config.layer_animations, 0, 1);
+ 	config.tag_animation_direction =
+ 		CLAMP_INT(config.tag_animation_direction, 0, 1);
++	config.minimize_direction = CLAMP_INT(config.minimize_direction, 0, 3);
+ 	config.animation_fade_in = CLAMP_INT(config.animation_fade_in, 0, 1);
+ 	config.animation_fade_out = CLAMP_INT(config.animation_fade_out, 0, 1);
+ 	config.zoom_initial_ratio =
+diff --git a/src/dispatch/bind.c b/src/dispatch/bind.c
+index f95a412..8d30bd5 100644
+--- a/src/dispatch/bind.c
++++ b/src/dispatch/bind.c
+@@ -903,10 +903,15 @@ int32_t restore_minimized(const Arg *arg) {
+ 	if (!focused && server.selected_monitor)
+ 		focused = client_focus_top(server.selected_monitor);
+ 
++	/* 0. Explicit target client via IPC (e.g. restore_minimized,client,<id>) */
++	if (arg && arg->tc && arg->tc->isminimized) {
++		c = arg->tc;
++	}
++
+ 	/* 1. If focused window or any shown scratchpad exists, evict it */
+-	if (focused && SCRATCHPAD_SHOWN(focused)) {
++	if (!c && focused && SCRATCHPAD_SHOWN(focused)) {
+ 		c = focused;
+-	} else {
++	} else if (!c) {
+ 		Client *tc = NULL;
+ 		wl_list_for_each(tc, &server.clients, link) {
+ 			if ((tc->mon == server.selected_monitor ||
+@@ -940,14 +945,19 @@ int32_t restore_minimized(const Arg *arg) {
+ 	client_pending_minimized_state(c, 0);
+ 	c->iscustomsize = 0;
+ 
+-	/* Restore to the tag where a window currently is focused */
+-	c->tags =
+-		(focused && focused != c && focused->tags)
+-			? focused->tags
+-			: server.selected_monitor->tagset[server.selected_monitor->seltags];
++	/* Restore to the tag where a window currently is focused (or its saved monitor/tags when targeted) */
++	if (arg && arg->tc && c->mon && (c->oldtags & TAGMASK)) {
++		c->tags = c->oldtags & TAGMASK;
++	} else {
++		c->tags =
++			(focused && focused != c && focused->tags)
++				? focused->tags
++				: server.selected_monitor->tagset[server.selected_monitor->seltags];
++		c->mon = server.selected_monitor;
++	}
+ 	c->oldtags = c->tags;
+-	c->mon = server.selected_monitor;
+ 
++	c->restore_slide_in = true;
+ 	c->is_pending_open_animation = true;
+ 	client_set_floating(c, isfloating_before_scratchpad, true);
+ 	client_update_border_color(c);
+@@ -2332,6 +2342,7 @@ int32_t minimize_window(const Arg *arg) {
+ 
+ 	Client *c = arg->tc ? arg->tc : server.selected_monitor->sel;
+ 	if (c && !c->isminimized) {
++		c->custom_hide_dir = (arg && arg->i >= 0 && arg->i <= 3) ? arg->i : -1;
+ 		set_minimized(c);
+ 	}
+ 	return 0;
+diff --git a/src/ipc/ipc.c b/src/ipc/ipc.c
+index 593f31e..766f350 100644
+--- a/src/ipc/ipc.c
++++ b/src/ipc/ipc.c
+@@ -957,7 +957,7 @@ void handle_command(int client_fd, const char *cmd_raw) {
+ 
+ 		if (client_id > 0) {
+ 			arg.tc = client_by_id((uint32_t)client_id);
+-			if (!arg.tc && func == focus_by_id)
++			if (!arg.tc && (func == focus_by_id || func == restore_minimized))
+ 				arg.tc = client_by_id_all((uint32_t)client_id);
+ 			if (arg.tc == NULL)
+ 				return send_static_json(client_fd,
+diff --git a/src/manage/client.c b/src/manage/client.c
+index e9085de..9b0f23a 100644
+--- a/src/manage/client.c
++++ b/src/manage/client.c
+@@ -2223,6 +2223,8 @@ void init_client_properties(Client *c) {
+ 	c->drag_to_tile = false;
+ 	c->scratchpad_switching_mon = false;
+ 	c->scratchpad_tagin = false;
++	c->restore_slide_in = false;
++	c->custom_hide_dir = -1;
+ 	c->fake_no_border = false;
+ 	c->focused_opacity = config.focused_opacity;
+ 	c->unfocused_opacity = config.unfocused_opacity;
+@@ -2884,8 +2886,10 @@ void handle_client_request_minimize(struct wl_listener *listener, void *data) {
+ 		return;
+ 
+ 	if (client_request_minimize(c, data) && !c->ignore_minimize) {
+-		if (!c->isminimized)
++		if (!c->isminimized) {
++			c->custom_hide_dir = -1;
+ 			set_minimized(c);
++		}
+ 		client_set_minimized(c, true);
+ 	} else {
+ 		if (c->isminimized)
+@@ -3783,6 +3787,7 @@ void unminimize(Client *c) {
+ 		client_pending_minimized_state(c, 0);
+ 		client_reparent_group(c);
+ 		client_update_border_color(c);
++		c->restore_slide_in = true;
+ 		arrange(c->mon, false, false);
+ 		client_focus(c, 1);
+ 		if (c->foreign_toplevel)

@@ -1955,6 +1955,71 @@ pub fn apply_mango_geometry_config(inner: u8, outer: u8, border_radius: u8) {
     }
 }
 
+pub fn running_mango_supports_minimize_direction() -> bool {
+    static SUPPORTS: OnceLock<bool> = OnceLock::new();
+    *SUPPORTS.get_or_init(|| {
+        let Some(pids) = run_capture("pgrep", &["-x", "mango"]) else {
+            return false;
+        };
+        let Some(pid) = pids.lines().next().map(str::trim).filter(|s| !s.is_empty()) else {
+            return false;
+        };
+        let Ok(bytes) = fs::read(format!("/proc/{pid}/exe")) else {
+            return false;
+        };
+        bytes.windows(18).any(|w| w == b"minimize_direction")
+    })
+}
+
+pub fn sync_mango_minimize_direction(edge: BarEdge) {
+    if !running_mango_supports_minimize_direction() {
+        return;
+    }
+    let dir = match edge {
+        BarEdge::Top => "top",
+        BarEdge::Bottom => "bottom",
+        BarEdge::Left => "left",
+        BarEdge::Right => "right",
+    };
+    let _guard = MANGO_CONF_LOCK.get_or_init(|| Mutex::new(())).lock();
+    let cfg_path = home_dir().join(".config/mango/config.conf");
+    let Ok(raw) = fs::read_to_string(&cfg_path) else {
+        return;
+    };
+    let mut out = String::with_capacity(raw.len() + 32);
+    let mut found = false;
+    for line in raw.lines() {
+        let t = line.trim();
+        if t.starts_with("minimize_direction=") {
+            out.push_str(&format!("minimize_direction={dir}\n"));
+            found = true;
+        } else {
+            out.push_str(line);
+            out.push('\n');
+            if !found && t.starts_with("tag_animation_direction=") {
+                out.push_str(&format!("minimize_direction={dir}\n"));
+                found = true;
+            }
+        }
+    }
+    if !found {
+        out.push_str(&format!("minimize_direction={dir}\n"));
+    }
+    let norm_raw = if raw.ends_with('\n') {
+        raw
+    } else {
+        format!("{raw}\n")
+    };
+    if out == norm_raw {
+        return;
+    }
+    let tmp = cfg_path.with_extension("conf.tmp");
+    if fs::write(&tmp, out).is_ok() {
+        let _ = fs::rename(&tmp, &cfg_path);
+        mmsg_dispatch_sync(&["reload_config"]);
+    }
+}
+
 fn shell_config_path() -> PathBuf {
     home_dir().join(".config/mango/shell-config.json")
 }
