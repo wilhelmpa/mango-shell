@@ -1139,10 +1139,10 @@ impl MenuState {
                     if highlighted { theme.fg_main } else { theme.fg_icon },
                 );
             }
-            let right_resv = if is_pinned { 24.0 } else { 8.0 };
+            let right_resv = if is_pinned { 28.0 } else { 8.0 };
             view.draw_text_left(text, &name, pad_x + 36.0, ry + row_h * 0.5, 13.0, col, Some(item_w - 36.0 - right_resv));
             if is_pinned {
-                draw_icon(&mut view, UiIcon::Pin, pad_x + item_w - 12.0, ry + row_h * 0.5, 11.0, theme.fg_muted);
+                draw_icon(&mut view, UiIcon::Pin, pad_x + item_w - 14.0, ry + row_h * 0.5, 14.0, theme.fg_muted);
             }
             self.hits.push(MenuHit {
                 x: pad_x,
