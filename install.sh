@@ -1,21 +1,23 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Distro-agnostic setup script for mango-shell (Arch, Fedora, Debian/Ubuntu, openSUSE).
+# Standalone distro-agnostic setup script for mango-shell (Arch, Fedora, Debian/Ubuntu, openSUSE).
 REPO_DIR="$(cd -- "$(dirname -- "$0")" && pwd)"
 INSTALL_PKGS=1
 BUILD_SHELL=1
 INSTALL_WEBAPPS=0
 INSTALL_ICONS=1
+BUILD_MANGO_PATCHES=0
 
 usage() {
   cat <<'EOF'
 Usage: ./install.sh [options]
-  --no-pkgs        Skip system package installation
-  --no-build       Skip building mango-shell-rs
-  --no-icons       Skip downloading Colloid-Nord base icon theme if missing
-  --with-webapps   Also install frameless GPU WebApps (YouTube, Gmail, Calendar, WhatsApp, Docs/Sheets/Slides)
-  -h, --help       Show this help
+  --no-pkgs              Skip system package installation
+  --no-build             Skip building mango-shell-rs
+  --no-icons             Skip downloading Colloid-Nord base icon theme if missing
+  --with-webapps         Also install frameless GPU WebApps (YouTube, Gmail, Calendar, WhatsApp, Docs/Sheets/Slides)
+  --with-mango-patches   Also clone, patch, build and install patched mangowm 0.19.13 into /usr/local/bin
+  -h, --help             Show this help
 EOF
 }
 
@@ -25,6 +27,7 @@ for arg in "$@"; do
     --no-build) BUILD_SHELL=0 ;;
     --no-icons) INSTALL_ICONS=0 ;;
     --with-webapps) INSTALL_WEBAPPS=1 ;;
+    --with-mango-patches) BUILD_MANGO_PATCHES=1 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $arg" >&2; usage >&2; exit 2 ;;
   esac
@@ -140,13 +143,20 @@ if [ "$INSTALL_WEBAPPS" -eq 1 ]; then
   "$REPO_DIR/webapps/install-webapps.sh" || true
 fi
 
+if [ "$BUILD_MANGO_PATCHES" -eq 1 ]; then
+  echo "==> Building & installing patched mangowm 0.19.13 ..."
+  "$REPO_DIR/scripts/build-patched-mango.sh"
+fi
+
 cat <<EOF
 
 Installation complete!
 Next steps:
   1. Check your monitors (wlr-randr or mmsg get all-monitors) and update monitor_rule in:
      $REPO_DIR/config.conf
-  2. Reload compositor & start shell:
+  2. Optionally build & install the bundled MangoWM compositor patches (if not run with --with-mango-patches):
+     "$REPO_DIR/scripts/build-patched-mango.sh"
+  3. Reload compositor & start shell:
      mmsg dispatch reload_config
      "$REPO_DIR/scripts/mango-shell" restart
 EOF

@@ -1,12 +1,387 @@
-diff --git a/src/workspace_overview/workspace_card.c b/src/workspace_overview/workspace_card.c
-index bf2a45e..f002e32 100644
---- a/src/workspace_overview/workspace_card.c
-+++ b/src/workspace_overview/workspace_card.c
-@@ -18,6 +18,25 @@ int wsov_border_width(void) {
- 			   : config.workspace_overview_border_width;
+diff --git a/include/mango/workspace_overview/workspace_overview_internal.h b/include/mango/workspace_overview/workspace_overview_internal.h
+index 2d3441a..20d0f34 100644
+--- a/include/mango/workspace_overview/workspace_overview_internal.h
++++ b/include/mango/workspace_overview/workspace_overview_internal.h
+@@ -344,6 +344,7 @@ struct wlr_box wsov_item_display_box(const struct wsov_cell *cell,
+ 									 const struct wsov_item *item);
+ struct wlr_box wsov_item_final_display_box(const struct wsov_cell *cell,
+ 										   const struct wsov_item *item);
++struct wlr_box wsov_work_area(void);
+ struct wlr_box wsov_monitor_clip(void);
+ bool wsov_intersect_monitor(int x, int y, int width, int height,
+ 							struct wlr_box *visible);
+diff --git a/src/workspace_overview/client.c b/src/workspace_overview/client.c
+index 6b0624c..674555a 100644
+--- a/src/workspace_overview/client.c
++++ b/src/workspace_overview/client.c
+@@ -963,12 +963,7 @@ void wsov_layout_live_projection_impl(void) {
+ 		wsov_sync_live_projection(&view);
+ 	int border = wsov_border_width();
+ 
+-	struct wlr_box monitor_clip = {
+-		.x = 0,
+-		.y = 0,
+-		.width = wsov.mon->m.width,
+-		.height = wsov.mon->m.height,
+-	};
++	struct wlr_box monitor_clip = wsov_work_area();
+ 	for (int cell_index = 0; cell_index < wsov.cell_count; cell_index++) {
+ 		struct wsov_cell *cell = &wsov.cells[cell_index];
+ 		if (!cell->live_lower_tree || !cell->live_upper_tree ||
+diff --git a/src/workspace_overview/drag_drop.c b/src/workspace_overview/drag_drop.c
+index ae28b8b..bc2f0c1 100644
+--- a/src/workspace_overview/drag_drop.c
++++ b/src/workspace_overview/drag_drop.c
+@@ -577,44 +577,24 @@ void wsov_place_floating(Client *c, struct wsov_cell *cell) {
+ 													  : c->geom.width);
+ 	int height = MANGO_MAX(64, c->float_geom.height > 0 ? c->float_geom.height
+ 														: c->geom.height);
++	struct wlr_box work = wsov_work_area();
+ 	struct wlr_box cell_box = wsov_cell_layout_box(cell);
+-	double scale_x = (double)wsov.mon->m.width /
++	double scale_x = (double)work.width /
+ 					 MANGO_MAX(1, cell_box.width - 2 * wsov_border_width());
+-	double scale_y = (double)wsov.mon->m.height /
++	double scale_y = (double)work.height /
+ 					 MANGO_MAX(1, cell_box.height - 2 * wsov_border_width());
+-	struct wsov_cell *camera_cell = wsov_cell_for_tag(wsov.camera_tag);
+-	if (!camera_cell)
+-		camera_cell = cell;
+-	struct wlr_box camera_box = wsov_cell_layout_box(camera_cell);
+-	double progress = fmax(0.0, fmin(1.0, wsov.progress));
+-	double final_viewport_x =
+-		wsov_scrolls_horizontally() ? wsov.scroll_offset : 0.0;
+-	double final_viewport_y =
+-		wsov_scrolls_vertically() ? wsov.scroll_offset : 0.0;
+-	double viewport_x =
+-		camera_box.x + wsov_border_width() +
+-		(final_viewport_x - camera_box.x - wsov_border_width()) * progress;
+-	double viewport_y =
+-		camera_box.y + wsov_border_width() +
+-		(final_viewport_y - camera_box.y - wsov_border_width()) * progress;
+-	double viewport_w =
+-		MANGO_MAX(1, camera_box.width - 2 * wsov_border_width());
+-	double viewport_h =
+-		MANGO_MAX(1, camera_box.height - 2 * wsov_border_width());
+-	viewport_w += (wsov.mon->m.width - viewport_w) * progress;
+-	viewport_h += (wsov.mon->m.height - viewport_h) * progress;
+-	double camera_scale_x =
+-		(double)wsov.mon->m.width / MANGO_MAX(1.0, viewport_w);
+-	double camera_scale_y =
+-		(double)wsov.mon->m.height / MANGO_MAX(1.0, viewport_h);
++	struct wsov_camera_view view;
++	if (!wsov_get_camera_view(wsov.progress, &view) || view.scale_x <= 0.0 ||
++		view.scale_y <= 0.0)
++		return;
+ 	double preview_strip_x =
+-		viewport_x + (double)wsov.drag_preview_x / camera_scale_x;
++		view.x + (double)wsov.drag_preview_x / view.scale_x;
+ 	double preview_strip_y =
+-		viewport_y + (double)wsov.drag_preview_y / camera_scale_y;
++		view.y + (double)wsov.drag_preview_y / view.scale_y;
+ 	double content_x = preview_strip_x - cell_box.x - wsov_border_width();
+ 	double content_y = preview_strip_y - cell_box.y - wsov_border_width();
+-	int nx = wsov.mon->m.x + (int)lround(content_x * scale_x);
+-	int ny = wsov.mon->m.y + (int)lround(content_y * scale_y);
++	int nx = wsov.mon->m.x + work.x + (int)lround(content_x * scale_x);
++	int ny = wsov.mon->m.y + work.y + (int)lround(content_y * scale_y);
+ 	c->float_geom = (struct wlr_box){nx, ny, width, height};
+ 	resize(c, c->float_geom,
+ 		   (ResizeOpts){.interact = 0, .skip_animation = true});
+@@ -636,17 +616,18 @@ static struct wlr_box wsov_drop_animation_origin(const struct wsov_cell *cell) {
+ 		return origin;
+ 
+ 	int border = wsov_border_width();
++	struct wlr_box work = wsov_work_area();
+ 	struct wlr_box cell_box = wsov_cell_layout_box(cell);
+ 	double content_w = MANGO_MAX(1, cell_box.width - 2 * border);
+ 	double content_h = MANGO_MAX(1, cell_box.height - 2 * border);
+-	double scale_x = (double)wsov.mon->m.width / content_w;
+-	double scale_y = (double)wsov.mon->m.height / content_h;
++	double scale_x = (double)work.width / content_w;
++	double scale_y = (double)work.height / content_h;
+ 	double preview_strip_x = view.x + wsov.drag_preview_x / view.scale_x;
+ 	double preview_strip_y = view.y + wsov.drag_preview_y / view.scale_y;
+ 	double content_x = preview_strip_x - cell_box.x - border;
+ 	double content_y = preview_strip_y - cell_box.y - border;
+-	origin.x = wsov.mon->m.x + (int)lround(content_x * scale_x);
+-	origin.y = wsov.mon->m.y + (int)lround(content_y * scale_y);
++	origin.x = wsov.mon->m.x + work.x + (int)lround(content_x * scale_x);
++	origin.y = wsov.mon->m.y + work.y + (int)lround(content_y * scale_y);
+ 	origin.width = MANGO_MAX(1, (int)lround(wsov.drag_width * scale_x));
+ 	origin.height = MANGO_MAX(1, (int)lround(wsov.drag_height * scale_y));
+ 	return origin;
+diff --git a/src/workspace_overview/layer.c b/src/workspace_overview/layer.c
+index 01301c2..6c0c288 100644
+--- a/src/workspace_overview/layer.c
++++ b/src/workspace_overview/layer.c
+@@ -94,9 +94,71 @@ void wsov_layer_preview_add(struct wsov_cell *cell,
+ 							struct wlr_scene_buffer *source,
+ 							LayerSurface *layer, int layer_index, int sx,
+ 							int sy) {
+-	if (!wsov_layer_has_preview(layer_index) || !source || !source->buffer)
++	if (!wsov_layer_has_preview(layer_index) || !source || !source->buffer ||
++		!wsov.mon)
+ 		return;
+ 
++	int raw_w =
++		source->dst_width > 0 ? source->dst_width : source->buffer->width;
++	int raw_h =
++		source->dst_height > 0 ? source->dst_height : source->buffer->height;
++	if (raw_w <= 0 || raw_h <= 0)
++		return;
++
++	struct wlr_box work = wsov_work_area();
++	struct wlr_box layer_box = {
++		.x = sx - wsov.mon->m.x,
++		.y = sy - wsov.mon->m.y,
++		.width = raw_w,
++		.height = raw_h,
++	};
++	struct wlr_box vis;
++	if (!wlr_box_intersection(&vis, &layer_box, &work) || wlr_box_empty(&vis))
++		return;
++
++	struct wlr_fbox src_box = source->src_box;
++	if (wlr_fbox_empty(&src_box))
++		src_box = (struct wlr_fbox){0, 0, source->buffer->width,
++								   source->buffer->height};
++	if (!client_source_box_clamp(&src_box, source->buffer->width,
++								 source->buffer->height))
++		return;
++
++	if (vis.x != layer_box.x || vis.y != layer_box.y ||
++		vis.width != layer_box.width || vis.height != layer_box.height) {
++		if (source->transform == WL_OUTPUT_TRANSFORM_NORMAL) {
++			src_box.x += src_box.width * (vis.x - layer_box.x) / layer_box.width;
++			src_box.y +=
++				src_box.height * (vis.y - layer_box.y) / layer_box.height;
++			src_box.width *= (double)vis.width / layer_box.width;
++			src_box.height *= (double)vis.height / layer_box.height;
++		} else {
++			int buffer_w = source->buffer->width;
++			int buffer_h = source->buffer->height;
++			struct wlr_fbox oriented;
++			wlr_fbox_transform(&oriented, &src_box, source->transform, buffer_w,
++							   buffer_h);
++			oriented.x +=
++				oriented.width * (vis.x - layer_box.x) / layer_box.width;
++			oriented.y +=
++				oriented.height * (vis.y - layer_box.y) / layer_box.height;
++			oriented.width *= (double)vis.width / layer_box.width;
++			oriented.height *= (double)vis.height / layer_box.height;
++			bool swapped = source->transform == WL_OUTPUT_TRANSFORM_90 ||
++						   source->transform == WL_OUTPUT_TRANSFORM_270 ||
++						   source->transform == WL_OUTPUT_TRANSFORM_FLIPPED_90 ||
++						   source->transform == WL_OUTPUT_TRANSFORM_FLIPPED_270;
++			int oriented_w = swapped ? buffer_h : buffer_w;
++			int oriented_h = swapped ? buffer_w : buffer_h;
++			wlr_fbox_transform(&src_box, &oriented,
++							   wlr_output_transform_invert(source->transform),
++							   oriented_w, oriented_h);
++		}
++		if (!client_source_box_clamp(&src_box, source->buffer->width,
++									 source->buffer->height))
++			return;
++	}
++
+ 	if (cell->layer_count == cell->layer_capacity) {
+ 		int capacity = cell->layer_capacity ? cell->layer_capacity * 2 : 8;
+ 		struct wsov_layer_preview *layers =
+@@ -111,15 +173,6 @@ void wsov_layer_preview_add(struct wsov_cell *cell,
+ 		wlr_scene_buffer_create(wsov.root, source->buffer);
+ 	if (!node)
+ 		return;
+-	struct wlr_fbox src_box = source->src_box;
+-	if (wlr_fbox_empty(&src_box))
+-		src_box = (struct wlr_fbox){0, 0, source->buffer->width,
+-								   source->buffer->height};
+-	if (!client_source_box_clamp(&src_box, source->buffer->width,
+-								 source->buffer->height)) {
+-		wlr_scene_node_destroy(&node->node);
+-		return;
+-	}
+ 	wlr_scene_buffer_set_source_box(node, &src_box);
+ 	wlr_scene_buffer_set_transform(node, source->transform);
+ 	wlr_scene_buffer_set_filter_mode(node, WLR_SCALE_FILTER_BILINEAR);
+@@ -138,25 +191,14 @@ void wsov_layer_preview_add(struct wsov_cell *cell,
+ 	}
+ 	wlr_scene_node_set_enabled(&shield->node, false);
+ 
+-	src_box = source->src_box;
+-	if (src_box.width <= 0 || src_box.height <= 0)
+-		src_box = (struct wlr_fbox){0, 0, source->buffer->width,
+-									source->buffer->height};
+-	if (!client_source_box_clamp(&src_box, source->buffer->width,
+-								 source->buffer->height)) {
+-		wlr_scene_node_destroy(&node->node);
+-		return;
+-	}
+ 	cell->layers[cell->layer_count++] = (struct wsov_layer_preview){
+ 		.node = node,
+ 		.shield = shield,
+ 		.layer = layer,
+-		.workspace_x = sx - wsov.mon->m.x,
+-		.workspace_y = sy - wsov.mon->m.y,
+-		.width =
+-			source->dst_width > 0 ? source->dst_width : source->buffer->width,
+-		.height = source->dst_height > 0 ? source->dst_height
+-										 : source->buffer->height,
++		.workspace_x = vis.x - work.x,
++		.workspace_y = vis.y - work.y,
++		.width = vis.width,
++		.height = vis.height,
+ 		.src_box = src_box,
+ 	};
+ }
+diff --git a/src/workspace_overview/offscreen_texture.c b/src/workspace_overview/offscreen_texture.c
+index 5c5f047..53eb009 100644
+--- a/src/workspace_overview/offscreen_texture.c
++++ b/src/workspace_overview/offscreen_texture.c
+@@ -377,14 +377,15 @@ void wsov_capture_cell_bars(struct wsov_cell *cell) {
  }
  
-+static struct wlr_box wsov_work_area(void) {
+ void wsov_position_cell_items(struct wsov_cell *cell) {
+-	double scale_x = (double)cell->buffer_w / MANGO_MAX(1, wsov.mon->m.width);
+-	double scale_y = (double)cell->buffer_h / MANGO_MAX(1, wsov.mon->m.height);
++	struct wlr_box work = wsov_work_area();
++	double scale_x = (double)cell->buffer_w / MANGO_MAX(1, work.width);
++	double scale_y = (double)cell->buffer_h / MANGO_MAX(1, work.height);
+ 	for (int i = 0; i < cell->item_count; i++) {
+ 		struct wlr_box geo = cell->items[i].workspace_geom;
+ 		int x = cell->box.x + wsov_border_width() +
+-				(int)lround((geo.x - wsov.mon->m.x) * scale_x);
++				(int)lround((geo.x - (wsov.mon->m.x + work.x)) * scale_x);
+ 		int y = cell->box.y + wsov_border_width() +
+-				(int)lround((geo.y - wsov.mon->m.y) * scale_y);
++				(int)lround((geo.y - (wsov.mon->m.y + work.y)) * scale_y);
+ 		int w = MANGO_MAX(1, (int)lround(geo.width * scale_x));
+ 		int h = MANGO_MAX(1, (int)lround(geo.height * scale_y));
+ 		cell->items[i].box = (struct wlr_box){x, y, w, h};
+@@ -606,8 +607,9 @@ void wsov_render_scene_buffer(struct wlr_scene_buffer *scene_buffer, int sx,
+ 	int dx;
+ 	int dy;
+ 	if (render->item->is_snapshot) {
+-		dx = (int)lround((sx - wsov.mon->m.x) * render->scale_x);
+-		dy = (int)lround((sy - wsov.mon->m.y) * render->scale_y);
++		struct wlr_box work = wsov_work_area();
++		dx = (int)lround((sx - (wsov.mon->m.x + work.x)) * render->scale_x);
++		dy = (int)lround((sy - (wsov.mon->m.y + work.y)) * render->scale_y);
+ 	} else {
+ 		dx = (int)lround((render->item->box.x - cell_x) * render->cell_scale +
+ 						 sx * render->scale_x);
+@@ -1060,10 +1062,11 @@ void wsov_render_cell_layer_range(struct wlr_render_pass *pass,
+ 								  struct wsov_render_resources *resources,
+ 								  uint32_t first_layer, uint32_t end_layer,
+ 								  double buffer_scale) {
++	struct wlr_box work = wsov_work_area();
+ 	double scale_x =
+-		(double)cell->buffer_w / MANGO_MAX(1, wsov.mon->m.width) * buffer_scale;
+-	double scale_y = (double)cell->buffer_h / MANGO_MAX(1, wsov.mon->m.height) *
+-					 buffer_scale;
++		(double)cell->buffer_w / MANGO_MAX(1, work.width) * buffer_scale;
++	double scale_y =
++		(double)cell->buffer_h / MANGO_MAX(1, work.height) * buffer_scale;
+ 	pixman_region32_t clip;
+ 	int clip_w = MANGO_MAX(1, (int)lround(cell->buffer_w * buffer_scale));
+ 	int clip_h = MANGO_MAX(1, (int)lround(cell->buffer_h * buffer_scale));
+@@ -1080,8 +1083,10 @@ void wsov_render_cell_layer_range(struct wlr_render_pass *pass,
+ 		for (int i = 0; i < cell->bar_item_count; i++) {
+ 			struct wsov_bar_item *item = &cell->bar_items[i];
+ 			if (item->layer == layer) {
+-				wsov_render_bar_item_at(pass, item, resources, wsov.mon->m.x,
+-										wsov.mon->m.y, scale_x, scale_y, &clip);
++				wsov_render_bar_item_at(pass, item, resources,
++										wsov.mon->m.x + work.x,
++										wsov.mon->m.y + work.y, scale_x,
++										scale_y, &clip);
+ 			}
+ 		}
+ 	}
+diff --git a/src/workspace_overview/viewport_camera.c b/src/workspace_overview/viewport_camera.c
+index 3ad747c..525eb24 100644
+--- a/src/workspace_overview/viewport_camera.c
++++ b/src/workspace_overview/viewport_camera.c
+@@ -79,13 +79,14 @@ struct wlr_box wsov_item_final_display_box(const struct wsov_cell *cell,
+ 	if (!cell || !item || item->is_snapshot || !item->client)
+ 		return (struct wlr_box){0};
+ 
++	struct wlr_box work = wsov_work_area();
+ 	struct wlr_box cell_box = cell->box;
+ 	int content_w = MANGO_MAX(1, cell_box.width - 2 * wsov_border_width());
+ 	int content_h = MANGO_MAX(1, cell_box.height - 2 * wsov_border_width());
+-	double scale_x = (double)content_w / MANGO_MAX(1, wsov.mon->m.width);
+-	double scale_y = (double)content_h / MANGO_MAX(1, wsov.mon->m.height);
+-	double local_x = item->client->geom.x - wsov.mon->m.x;
+-	double local_y = item->client->geom.y - wsov.mon->m.y;
++	double scale_x = (double)content_w / MANGO_MAX(1, work.width);
++	double scale_y = (double)content_h / MANGO_MAX(1, work.height);
++	double local_x = item->client->geom.x - (wsov.mon->m.x + work.x);
++	double local_y = item->client->geom.y - (wsov.mon->m.y + work.y);
+ 	int scroll_x =
+ 		wsov_scrolls_horizontally() ? (int)lround(wsov.scroll_offset) : 0;
+ 	int scroll_y =
+@@ -102,9 +103,7 @@ struct wlr_box wsov_item_final_display_box(const struct wsov_cell *cell,
+ }
+ 
+ struct wlr_box wsov_monitor_clip(void) {
+-	return wsov.mon
+-			   ? (struct wlr_box){0, 0, wsov.mon->m.width, wsov.mon->m.height}
+-			   : (struct wlr_box){0};
++	return wsov_work_area();
+ }
+ 
+ bool wsov_intersect_monitor(int x, int y, int width, int height,
+@@ -135,13 +134,18 @@ bool wsov_get_camera_view(double progress, struct wsov_camera_view *view) {
+ 		wsov_scrolls_horizontally() ? wsov.scroll_offset : 0.0;
+ 	double final_viewport_y =
+ 		wsov_scrolls_vertically() ? wsov.scroll_offset : 0.0;
++	struct wlr_box work = wsov_work_area();
+ 	progress = fmax(0.0, fmin(1.0, progress));
+-	double viewport_w = target_w + (wsov.mon->m.width - target_w) * progress;
+-	double viewport_h = target_h + (wsov.mon->m.height - target_h) * progress;
+-	view->x = target_x + (final_viewport_x - target_x) * progress;
+-	view->y = target_y + (final_viewport_y - target_y) * progress;
+-	view->scale_x = (double)wsov.mon->m.width / MANGO_MAX(1.0, viewport_w);
+-	view->scale_y = (double)wsov.mon->m.height / MANGO_MAX(1.0, viewport_h);
++	double viewport_w = target_w + (work.width - target_w) * progress;
++	double viewport_h = target_h + (work.height - target_h) * progress;
++	double start_x =
++		target_x - work.x * (target_w / MANGO_MAX(1.0, (double)work.width));
++	double start_y =
++		target_y - work.y * (target_h / MANGO_MAX(1.0, (double)work.height));
++	view->x = start_x + (final_viewport_x - start_x) * progress;
++	view->y = start_y + (final_viewport_y - start_y) * progress;
++	view->scale_x = (double)work.width / MANGO_MAX(1.0, viewport_w);
++	view->scale_y = (double)work.height / MANGO_MAX(1.0, viewport_h);
+ 	return true;
+ }
+ 
+@@ -485,12 +489,13 @@ void wsov_apply_camera(double progress) {
+ 		wsov_place_rect_clipped(cell->border[3], frame_x + frame_w - border_w,
+ 								frame_y, border_w, frame_h,
+ 								cell->borders_enabled);
++		struct wlr_box work = wsov_work_area();
+ 		for (int j = 0; j < cell->layer_count; j++) {
+ 			struct wsov_layer_preview *preview = &cell->layers[j];
+ 			double local_scale_x =
+-				(double)content_w / MANGO_MAX(1, wsov.mon->m.width);
++				(double)content_w / MANGO_MAX(1, work.width);
+ 			double local_scale_y =
+-				(double)content_h / MANGO_MAX(1, wsov.mon->m.height);
++				(double)content_h / MANGO_MAX(1, work.height);
+ 			int px =
+ 				(int)lround(content_x + preview->workspace_x * local_scale_x);
+ 			int py =
+diff --git a/src/workspace_overview/workspace_card.c b/src/workspace_overview/workspace_card.c
+index bf2a45e..bb8a568 100644
+--- a/src/workspace_overview/workspace_card.c
++++ b/src/workspace_overview/workspace_card.c
+@@ -12,6 +12,25 @@ bool wsov_scrolls_vertically(void) {
+ 			   WORKSPACE_OVERVIEW_SCROLL_VERTICAL;
+ }
+ 
++struct wlr_box wsov_work_area(void) {
 +	if (!wsov.mon)
 +		return (struct wlr_box){0};
 +	if (wsov.mon->w.width > 0 && wsov.mon->w.height > 0) {
@@ -25,9 +400,9 @@ index bf2a45e..f002e32 100644
 +	};
 +}
 +
- void wsov_update_scroll_bounds(void) {
- 	if (!wsov.mon || wsov.cell_count <= 0 ||
- 		wsov.layout != WORKSPACE_OVERVIEW_SCROLL) {
+ int wsov_border_width(void) {
+ 	return wsov.layout == WORKSPACE_OVERVIEW_SCROLL
+ 			   ? 0
 @@ -36,8 +55,9 @@ void wsov_update_scroll_bounds(void) {
  		content_extent = fmax(content_extent, extent);
  	}
@@ -84,19 +459,21 @@ index bf2a45e..f002e32 100644
  	if (wsov_animate_scroll_to(center - viewport_center))
  		wsov_apply_camera(wsov.progress);
  }
-@@ -367,8 +390,10 @@ void wsov_layout_grid_cells(void) {
+@@ -367,9 +390,11 @@ void wsov_layout_grid_cells(void) {
  	int cols = wsov_grid_cols(n);
  	int rows = (n + cols - 1) / cols;
  	int gap = config.workspace_overview_gap;
 -	int avail_w = MANGO_MAX(1, wsov.mon->m.width);
 -	int avail_h = MANGO_MAX(1, wsov.mon->m.height);
+-	double aspect = (double)wsov.mon->m.width / wsov.mon->m.height;
 +	struct wlr_box work = wsov_work_area();
 +	int pad = MANGO_MAX(0, gap);
 +	int avail_w = MANGO_MAX(1, work.width - 2 * pad);
 +	int avail_h = MANGO_MAX(1, work.height - 2 * pad);
- 	double aspect = (double)wsov.mon->m.width / wsov.mon->m.height;
++	double aspect = (double)work.width / MANGO_MAX(1, work.height);
  	int cell_w = MANGO_MAX(1, (avail_w - (cols - 1) * gap) / cols);
  	int cell_h = (int)lround(cell_w / aspect);
+ 	int max_cell_h = MANGO_MAX(1, (avail_h - (rows - 1) * gap) / rows);
 @@ -388,7 +413,7 @@ void wsov_layout_grid_cells(void) {
  	cell_w = MANGO_MAX(2 * wsov_border_width() + 1, cell_w);
  	cell_h = MANGO_MAX(2 * wsov_border_width() + 1, cell_h);
@@ -115,18 +492,20 @@ index bf2a45e..f002e32 100644
  		int sx = row_x + col * (cell_w + gap);
  		int sy = grid_y + row * (cell_h + gap);
  		wsov_set_cell_box(&wsov.cells[i], sx, sy, cell_w, cell_h);
-@@ -407,8 +432,9 @@ void wsov_layout_grid_cells(void) {
+@@ -407,9 +432,10 @@ void wsov_layout_grid_cells(void) {
  void wsov_layout_scroll_cells(void) {
  	int n = wsov.cell_count;
  	int gap = config.workspace_overview_gap;
 -	int avail_w = MANGO_MAX(1, wsov.mon->m.width);
 -	int avail_h = MANGO_MAX(1, wsov.mon->m.height);
+-	double aspect = (double)wsov.mon->m.width / wsov.mon->m.height;
 +	struct wlr_box work = wsov_work_area();
 +	int avail_w = MANGO_MAX(1, work.width);
 +	int avail_h = MANGO_MAX(1, work.height);
- 	double aspect = (double)wsov.mon->m.width / wsov.mon->m.height;
++	double aspect = (double)work.width / MANGO_MAX(1, work.height);
  	int fit_w = MANGO_MAX(
  		1, (int)lround(avail_w * config.workspace_overview_scroll_ratio));
+ 	int fit_h = MANGO_MAX(
 @@ -418,8 +444,8 @@ void wsov_layout_scroll_cells(void) {
  	int cell_h = MANGO_MAX(1, (int)lround(cell_w / aspect));
  	cell_w = MANGO_MAX(2 * wsov_border_width() + 1, cell_w);

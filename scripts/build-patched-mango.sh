@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build and install mangowm 0.19.13 into /usr/local/bin with all local patches
-# (leaves the distribution /usr/bin/mango RPM untouched).
+# Build and install mangowm 0.19.13 into /usr/local/bin with bundled mango-shell patches:
+#   - mangowm-0.19.13-minimize-dir.patch: bar-edge-aware minimize slide directions
+#   - mangowm-0.19.13-overview-workarea.patch: full work-area edge-to-edge 3x3 overview
+#     respecting bar position (Top/Bottom/Left/Right), style (Full/Floating/Dock), and Auto-Hide
+# (leaves the distribution /usr/bin/mango package untouched).
 #
 # Flags:
 #   --keep-deps     Keep any build dependencies installed during this run.
@@ -71,7 +74,7 @@ if command -v dnf >/dev/null 2>&1; then
         sudo dnf install -y "${MISSING[@]}"
     fi
 elif command -v pacman >/dev/null 2>&1; then
-    echo "Checking Arch build dependencies (ensure meson, ninja, scenefx, wlroots are installed)."
+    echo "Checking Arch build dependencies (ensure git, meson, ninja, scenefx, wlroots, wayland-protocols, libinput, pixman, libdrm, libxcb, xcb-util-wm, cjson, pango, cairo, libglvnd are installed)."
 fi
 
 WORKDIR="$(mktemp -d)"

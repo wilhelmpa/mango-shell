@@ -1,6 +1,6 @@
 # mango-shell
 
-A lightweight, GPU-conscious **Wayland desktop shell** for [MangoWM](https://github.com/DreamMaoMao/mango), written in **Rust** around a single `calloop` + `smithay-client-toolkit` event-loop daemon (`mango-shell-rs`) paired with custom 4K wallpapers, GTK3/GTK4/Ghostty/Mako theme synchronization, and frameless GPU WebApps.
+A lightweight, GPU-conscious **standalone Wayland Desktop Shell** for [MangoWM](https://github.com/mangowm/mango), written in **Rust** around a single `calloop` + `smithay-client-toolkit` event-loop daemon (`mango-shell-rs`) paired with bundled compositor patches, custom 4K wallpapers, GTK3/GTK4/Ghostty/Mako theme synchronization, and frameless GPU WebApps.
 
 ---
 
@@ -10,7 +10,7 @@ A lightweight, GPU-conscious **Wayland desktop shell** for [MangoWM](https://git
   - Configurable placement on **Top, Bottom, Left, or Right** monitor edges.
   - Three bar styles: **Full Width**, **Floating** (configurable margin and corner radius), and **Dock** (compact pill).
   - Workspace switcher with **drag-and-drop reordering** synchronized to MangoWM, custom workspace names, optional workspace numbers, optional per-workspace app icons, and layout indicator (`Tile`, `Monocle`, `Deck`, `Vertical`, `Right Tile`).
-  - Integrated media pill (MPRIS Play/Pause, Next, Previous), **Show Desktop** button, notification dot on the clock pill, and minimized window indicator.
+  - Integrated media pill (MPRIS Play/Pause, Next, Previous), **Show Desktop** button, cursor-preserving window minimize/restore (`mango-shell minimize` / `restore-minimized`), notification dot on the clock pill, and minimized window indicator.
 - **Design & Glass Panel (`menu.rs`, `theme.rs`)**
   - 4-tab control center (*Wallpapers*, *Colors & Glass*, *Layout & Font*, *Widgets*) with live previews and persistence in `shell-config.json` & `theme.json`.
   - Per-widget bar configuration (*Widgets* tab) with independent **Show/Hide** and **Label On/Icon Only** toggles (icon-only by default).
@@ -36,12 +36,15 @@ A lightweight, GPU-conscious **Wayland desktop shell** for [MangoWM](https://git
   - Captures open apps, workspace assignments, monitor layout, floating/maximized state, and Ghostty working directories into gitignored `saved-session.json` so sessions rebuild cleanly across restarts.
 - **Frameless GPU WebApps (`webapps/install-webapps.sh`)**
   - Installer for standalone Chromium/Brave Wayland WebApps (YouTube, Gmail, Google Calendar, WhatsApp, Google Docs, Sheets, Slides) with Ozone Wayland & VA-API hardware acceleration flags.
+- **Bundled MangoWM Compositor Patches (`patches/`, `scripts/build-patched-mango.sh`)**
+  - **`mangowm-0.19.13-minimize-dir.patch`**: Bar-edge-aware minimize animations synchronized with `mango-shell` bar placement (`bottom`, `top`, `left`, `right`).
+  - **`mangowm-0.19.13-overview-workarea.patch`**: Fits the 3×3 workspace overview edge-to-edge into each monitor's usable work area (`mon->w`) with full cell/camera projection — automatically adapting to bar position (**Top / Bottom / Left / Right**), bar style (**Full / Floating / Dock**), and **Auto-Hide** (`exclusive_zone = 0`).
 
 ---
 
 ## Requirements
 
-- [MangoWM](https://github.com/DreamMaoMao/mango) (`mango`, `mmsg`)
+- [MangoWM](https://github.com/mangowm/mango) (`mango`, `mmsg`; optionally built with bundled shell patches via `--with-mango-patches`)
 - **Rust** toolchain (`cargo` / `rustc`) to build `mango-shell-rs`
 - Runtime utilities: `swaybg`, `mako`, `swayidle`, `wireplumber`, `pipewire`, `grim`, `wl-clipboard`, `wf-recorder`, `ddcutil`, `power-profiles-daemon`, `playerctl`, `lxqt-policykit`, `python3`, `imagemagick`, `xdg-utils`
 - Optional: **Ghostty**, **Brave Origin / Brave / Chromium** (for WebApps), **Colloid-Nord-Yaru-Blue** icons in `~/.local/share/icons/`
@@ -66,6 +69,13 @@ Useful installer flags:
 | `--no-build` | Skip `cargo build --release` |
 | `--no-icons` | Skip downloading Colloid-Nord base icons if missing |
 | `--with-webapps` | Also install GPU frameless WebApps (`brave-origin`, `brave-browser`, `chromium`, or `google-chrome`) |
+| `--with-mango-patches` | Also clone, patch, build, and install patched MangoWM `0.19.13` into `/usr/local/bin` via `scripts/build-patched-mango.sh` |
+
+To build and install only the patched MangoWM compositor binary (automatically cleaning up temporary build dependencies on Fedora):
+
+```bash
+~/.config/mango/scripts/build-patched-mango.sh
+```
 
 After installation:
 
@@ -140,8 +150,10 @@ Trackpad gestures (`3-finger` workspace swipe/overview, `4-finger` directional f
 ~/.config/mango/scripts/mango-shell restart           # Rebuild-safe clean restart (--no-restore)
 ~/.config/mango/scripts/mango-shell toggle <menu>     # apps | network | wallpaper | audio | display | fan | powerprofile | calendar | minimized | power | layout
 ~/.config/mango/scripts/mango-shell capture           # Open capture overlay
-~/.config/mango/scripts/mango-shell show-desktop      # Toggle desktop visibility
-~/.config/mango/scripts/mango-shell reload-theme      # Re-apply theme & CSS tokens
+~/.config/mango/scripts/mango-shell show-desktop      # Toggle desktop visibility (cursor-preserving)
+~/.config/mango/scripts/mango-shell minimize [id]     # Minimize active or target window without cursor warp
+~/.config/mango/scripts/mango-shell restore-minimized [id] # Restore minimized window without cursor warp
+~/.config/mango/scripts/mango-shell reload-theme      # Re-apply theme & folder accent CSS/icons
 ```
 
 ---
@@ -151,7 +163,10 @@ Trackpad gestures (`3-finger` workspace swipe/overview, `4-finger` directional f
 ```text
 .
 ├── config.conf                  # MangoWM compositor, monitor, blur, gesture & keybind config
-├── install.sh                   # Distro-agnostic installer (Arch, Fedora, Debian, openSUSE)
+├── install.sh                   # Standalone distro-agnostic installer (Arch, Fedora, Debian, openSUSE)
+├── patches/
+│   ├── mangowm-0.19.13-minimize-dir.patch      # Bar-edge-aware minimize animation patch
+│   └── mangowm-0.19.13-overview-workarea.patch # Work-area 3x3 overview layout & projection patch
 ├── shell-config.json            # Bar edge, radius, spacing, hot corners, Night Light & workspace names
 ├── theme.json                   # Theme mode, glass opacities & accent color tokens
 ├── mango-shell-rs/
@@ -173,6 +188,7 @@ Trackpad gestures (`3-finger` workspace swipe/overview, `4-finger` directional f
 ├── scripts/
 │   ├── mango-shell              # Daemon control & IPC wrapper script
 │   ├── mango-bar / mango-menu   # Legacy compatibility shims delegating to mango-shell
+│   ├── build-patched-mango.sh   # Automated builder & installer for patched MangoWM 0.19.13
 │   ├── restore-theme.sh         # Restores bundled GTK3/GTK4/Ghostty/Mako dotfiles & gsettings
 │   ├── wallpaper.sh             # Wallpaper setter, random cycler & theme hook (swaybg)
 │   ├── wallpaper-theme.py       # Adaptive color extraction from active wallpaper
