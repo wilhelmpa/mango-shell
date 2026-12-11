@@ -1339,6 +1339,15 @@ pub enum BarStyle {
     Dock,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum DockIconStyle {
+    #[default]
+    Active,
+    Pill,
+    Icon,
+}
+
 impl Default for BarStyle {
     fn default() -> Self {
         Self::Full
@@ -1430,6 +1439,10 @@ pub struct ShellConfig {
     pub bar_edge: BarEdge,
     #[serde(default)]
     pub bar_style: BarStyle,
+    #[serde(default)]
+    pub dock_icon_style: DockIconStyle,
+    #[serde(default)]
+    pub dock_icon_radius: u8,
     #[serde(default = "default_border_radius")]
     pub border_radius: u8,
     #[serde(default)]
@@ -1503,11 +1516,15 @@ pub struct ShellConfig {
     #[serde(default)]
     pub workspace_names: BTreeMap<String, String>,
     #[serde(default = "default_true")]
+    pub workspace_show_names: bool,
+    #[serde(default = "default_true")]
     pub workspace_show_numbers: bool,
     #[serde(default = "default_true")]
     pub workspace_show_layout: bool,
     #[serde(default)]
     pub workspace_show_dividers: bool,
+    #[serde(default)]
+    pub apps_grid_view: bool,
     #[serde(default)]
     pub auto_restore_session: bool,
 }
@@ -1544,6 +1561,8 @@ impl Default for ShellConfig {
             dock_size: 25,
             bar_edge: BarEdge::Bottom,
             bar_style: BarStyle::Full,
+            dock_icon_style: DockIconStyle::Active,
+            dock_icon_radius: 0,
             border_radius: 12,
             goth_corners: false,
             bar_auto_hide: false,
@@ -1580,9 +1599,11 @@ impl Default for ShellConfig {
             fg_muted_sat: 0,
             fg_muted_light: 74,
             workspace_names: BTreeMap::new(),
+            workspace_show_names: true,
             workspace_show_numbers: true,
             workspace_show_layout: true,
             workspace_show_dividers: false,
+            apps_grid_view: false,
             auto_restore_session: false,
         }
     }
@@ -1598,9 +1619,11 @@ impl ShellConfig {
         def.night_light_temp = self.night_light_temp;
         def.calendar_ics_urls = std::mem::take(&mut self.calendar_ics_urls);
         def.workspace_names = std::mem::take(&mut self.workspace_names);
+        def.workspace_show_names = self.workspace_show_names;
         def.workspace_show_numbers = self.workspace_show_numbers;
         def.workspace_show_layout = self.workspace_show_layout;
         def.workspace_show_dividers = self.workspace_show_dividers;
+        def.apps_grid_view = self.apps_grid_view;
         def.auto_restore_session = self.auto_restore_session;
         *self = def;
     }
@@ -1692,6 +1715,8 @@ impl ShellConfig {
             && self.dock_size == d.dock_size
             && self.bar_edge == d.bar_edge
             && self.bar_style == d.bar_style
+            && self.dock_icon_style == d.dock_icon_style
+            && self.dock_icon_radius == d.dock_icon_radius
             && self.border_radius == d.border_radius
             && self.goth_corners == d.goth_corners
             && self.bar_auto_hide == d.bar_auto_hide
@@ -3659,7 +3684,7 @@ mod tests {
 
     #[test]
     fn test_workspace_names_config_roundtrip() {
-        use super::ShellConfig;
+        use super::{DockIconStyle, ShellConfig};
         let mut cfg = ShellConfig::default();
         cfg.set_workspace_name("DP-3", 1, "  Work & Code  ");
         cfg.set_workspace_name("DP-3", 2, "VeryLongWorkspaceName12345");
@@ -3671,18 +3696,30 @@ mod tests {
         cfg.set_workspace_name("DP-3", 1, "   ");
         assert_eq!(cfg.workspace_name("DP-3", 1), None);
 
+        assert!(cfg.workspace_show_names);
         assert!(cfg.workspace_show_numbers);
         assert!(cfg.workspace_show_layout);
         assert!(!cfg.workspace_show_dividers);
+        assert!(!cfg.apps_grid_view);
+        assert_eq!(cfg.dock_icon_style, DockIconStyle::Active);
+        assert_eq!(cfg.dock_icon_radius, 0);
+        cfg.workspace_show_names = false;
         cfg.workspace_show_numbers = false;
         cfg.workspace_show_layout = false;
         cfg.workspace_show_dividers = true;
+        cfg.apps_grid_view = true;
+        cfg.dock_icon_style = DockIconStyle::Pill;
+        cfg.dock_icon_radius = 8;
         cfg.auto_restore_session = true;
         let json = serde_json::to_string(&cfg).expect("serialize ShellConfig");
         let parsed: ShellConfig = serde_json::from_str(&json).expect("deserialize ShellConfig");
+        assert!(!parsed.workspace_show_names);
         assert!(!parsed.workspace_show_numbers);
         assert!(!parsed.workspace_show_layout);
         assert!(parsed.workspace_show_dividers);
+        assert!(parsed.apps_grid_view);
+        assert_eq!(parsed.dock_icon_style, DockIconStyle::Pill);
+        assert_eq!(parsed.dock_icon_radius, 8);
         assert!(parsed.auto_restore_session);
         assert_eq!(parsed.workspace_name("DP-3", 2), cfg.workspace_name("DP-3", 2));
     }

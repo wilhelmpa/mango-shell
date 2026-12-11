@@ -15,6 +15,7 @@ use tiny_skia::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UiIcon {
     Apps,
+    List,
     Fan,
     FanFull,
     Perf,
@@ -159,6 +160,17 @@ pub fn draw_icon(canvas: &mut Canvas, icon: UiIcon, cx: f32, cy: f32, size: f32,
                 };
                 pm.fill_path(&path, &fill_soft, FillRule::Winding, Transform::identity(), None);
                 pm.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+            }
+        }
+        UiIcon::List => {
+            for &ry in &[6.5f32, 12.0, 17.5] {
+                fill_circle_24(4.5, ry, 1.0, &paint, pm);
+                let mut line = PathBuilder::new();
+                let (x0, y0) = pt(8.5, ry);
+                let (x1, y1) = pt(19.5, ry);
+                line.move_to(x0, y0);
+                line.line_to(x1, y1);
+                stroke_path(line, pm);
             }
         }
         UiIcon::Fan => {

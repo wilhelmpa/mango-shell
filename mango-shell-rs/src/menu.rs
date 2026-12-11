@@ -11,8 +11,8 @@ use crate::system::{
     save_calendar_urls, save_shell_config, save_svg_tint_state, script_path, search_user_files,
     set_custom_wallpaper_dir, set_power_profile, set_stream_volume, set_wallpaper_theme_enabled,
     spawn_detached, toggle_dnd, toggle_stream_mute, AppEntry, AudioSink, AudioStream, BarEdge,
-    BarStyle, CalendarEvent, ClientInfo, FileHit, K12FanState, LayoutOption, MediaStatus,
-    NotifItem, ShellConfig, SvgTintState, ThumbRgba, WallpaperItem,
+    BarStyle, CalendarEvent, ClientInfo, DockIconStyle, FileHit, K12FanState, LayoutOption,
+    MediaStatus, NotifItem, ShellConfig, SvgTintState, ThumbRgba, WallpaperItem,
 };
 use crate::theme::{hls_to_rgba, MenuBlurBackdrop, Rgba, Theme};
 use calloop::channel::Sender;
@@ -115,6 +115,7 @@ impl MenuKind {
 #[derive(Clone, Debug)]
 pub enum MenuHitAction {
     LaunchApp(usize),
+    ToggleAppsGridView,
     CopyText(String),
     OpenPath(String),
     OpenUrl(String),
@@ -133,6 +134,7 @@ pub enum MenuHitAction {
     SaveSession,
     RestoreSession,
     ToggleAutoRestoreSession,
+    ToggleWorkspaceShowNames,
     ToggleWorkspaceShowNumbers,
     ToggleWorkspaceShowLayout,
     ToggleWorkspaceShowDividers,
@@ -183,6 +185,7 @@ pub enum MenuHitAction {
     SetFontWeight(u16),
     SetBarEdge(BarEdge),
     SetBarStyle(BarStyle),
+    SetDockIconStyle(DockIconStyle),
     ToggleGothCorners,
     ToggleBarAutoHide,
     ToggleWallpaperAnim,
@@ -354,6 +357,8 @@ pub struct MenuState {
     pub gap_outer_dragging: bool,
     pub border_radius_slider: Option<SliderRect>,
     pub border_radius_dragging: bool,
+    pub dock_icon_radius_slider: Option<SliderRect>,
+    pub dock_icon_radius_dragging: bool,
     pub widget_opacity_slider: Option<SliderRect>,
     pub widget_opacity_dragging: bool,
     pub window_opacity_slider: Option<SliderRect>,
@@ -472,6 +477,8 @@ impl MenuState {
             gap_outer_dragging: false,
             border_radius_slider: None,
             border_radius_dragging: false,
+            dock_icon_radius_slider: None,
+            dock_icon_radius_dragging: false,
             widget_opacity_slider: None,
             widget_opacity_dragging: false,
             window_opacity_slider: None,
@@ -661,6 +668,7 @@ impl MenuState {
             || self.gap_inner_dragging
             || self.gap_outer_dragging
             || self.border_radius_dragging
+            || self.dock_icon_radius_dragging
             || self.widget_opacity_dragging
             || self.window_opacity_dragging
             || self.widget_tone_dragging
@@ -737,6 +745,7 @@ impl MenuState {
         self.gap_inner_dragging = false;
         self.gap_outer_dragging = false;
         self.border_radius_dragging = false;
+        self.dock_icon_radius_dragging = false;
         self.widget_opacity_dragging = false;
         self.window_opacity_dragging = false;
         self.widget_tone_dragging = false;
@@ -912,6 +921,7 @@ impl MenuState {
         self.gap_inner_slider = None;
         self.gap_outer_slider = None;
         self.border_radius_slider = None;
+        self.dock_icon_radius_slider = None;
         self.widget_opacity_slider = None;
         self.window_opacity_slider = None;
         self.widget_tone_slider = None;
@@ -1060,30 +1070,63 @@ impl MenuState {
         theme: &Theme,
         text: &mut TextEngine,
     ) -> Option<Canvas> {
+        let grid_mode = self.shell_config.apps_grid_view;
         let matched = self.filtered_apps();
         let calc_res = eval_math_expr(&self.query);
         let pad_x = 10.0f32;
         let pad_y = 12.0f32;
         let search_h = 36.0f32;
         let search_gap = 10.0f32;
+        let btn_w = 36.0f32;
+        let btn_gap = 6.0f32;
+        let search_w = w - 2.0 * pad_x - btn_w - btn_gap;
+        let btn_x = pad_x + search_w + btn_gap;
         let row_h = 34.0f32;
         let row_gap = 2.0f32;
         let step = row_h + row_gap;
+        let cols = 4usize;
+        let col_gap = 6.0f32;
+        let cell_h = 78.0f32;
+        let grid_row_gap = 6.0f32;
+        let grid_step = cell_h + grid_row_gap;
         let calc_h = if calc_res.is_some() { 40.0 + 8.0 } else { 0.0 };
         let files_hdr_h = if !self.file_hits.is_empty() { 26.0 } else { 0.0 };
         let total_rows = matched.len() + self.file_hits.len();
 
-        let content_h = if total_rows == 0 && calc_res.is_none() {
-            40.0
-        } else {
-            let rows_h = if total_rows > 0 {
-                (total_rows as f32) * step - row_gap
+        let (content_h, view_h, apps_h, apps_files_gap) = if grid_mode {
+            let app_rows = (matched.len() + cols - 1) / cols;
+            let ah = if app_rows > 0 {
+                (app_rows as f32) * grid_step - grid_row_gap
             } else {
                 0.0
             };
-            (calc_h + rows_h + files_hdr_h).max(40.0)
+            let fh = if !self.file_hits.is_empty() {
+                files_hdr_h + (self.file_hits.len() as f32) * step - row_gap
+            } else {
+                0.0
+            };
+            let af_gap = if app_rows > 0 && !self.file_hits.is_empty() { 8.0 } else { 0.0 };
+            let ch = if total_rows == 0 && calc_res.is_none() {
+                40.0
+            } else {
+                (calc_h + ah + af_gap + fh).max(40.0)
+            };
+            let vh = ch.min(5.0 * grid_step - grid_row_gap).max(40.0);
+            (ch, vh, ah, af_gap)
+        } else {
+            let ch = if total_rows == 0 && calc_res.is_none() {
+                40.0
+            } else {
+                let rows_h = if total_rows > 0 {
+                    (total_rows as f32) * step - row_gap
+                } else {
+                    0.0
+                };
+                (calc_h + rows_h + files_hdr_h).max(40.0)
+            };
+            let vh = ch.min(12.0 * step - row_gap).max(40.0);
+            (ch, vh, 0.0, 0.0)
         };
-        let view_h = content_h.min(12.0 * step - row_gap).max(40.0);
         let view_top = pad_y + search_h + search_gap;
         let total_h = (view_top + view_h + pad_y).ceil() as u32;
 
@@ -1101,7 +1144,37 @@ impl MenuState {
 
         let mut canvas = Canvas::new(w as u32, total_h, scale)?;
         self.draw_card_frame(&mut canvas, w, total_h as f32, theme);
-        self.draw_search_box(&mut canvas, text, pad_x, pad_y, w - 2.0 * pad_x, "Apps, Calculate (=), Files…", theme);
+        self.draw_search_box(&mut canvas, text, pad_x, pad_y, search_w, "Apps, Calculate (=), Files…", theme);
+
+        let toggle_hit_idx = self.hits.len();
+        let toggle_hov = self.hover_hit == Some(toggle_hit_idx);
+        canvas.fill_rounded_rect(
+            btn_x,
+            pad_y,
+            btn_w,
+            search_h,
+            9.0,
+            if toggle_hov { theme.hover_btn } else { theme.popover },
+        );
+        if self.shell_config.inner_border {
+            canvas.stroke_rounded_rect(btn_x, pad_y, btn_w, search_h, 9.0, 1.0, theme.border_strong);
+        }
+        draw_icon(
+            &mut canvas,
+            if grid_mode { UiIcon::List } else { UiIcon::Apps },
+            btn_x + btn_w * 0.5,
+            pad_y + search_h * 0.5,
+            14.5,
+            if toggle_hov { theme.fg_main } else { theme.fg_soft },
+        );
+        self.hits.push(MenuHit {
+            x: btn_x,
+            y: pad_y,
+            w: btn_w,
+            h: search_h,
+            list_idx: None,
+            action: MenuHitAction::ToggleAppsGridView,
+        });
 
         let app_ico_sz = (20.0 * crate::icons::app_icon_scale_factor()).round().clamp(14.0, 28.0);
         let icon_target_px = (app_ico_sz as u32 * scale.max(1) as u32).max(20);
@@ -1153,61 +1226,150 @@ impl MenuState {
             cur_y += ch + 8.0;
         }
 
-        for &app_idx in &matched {
-            let ry = cur_y;
-            cur_y += step;
-            let li = list_i;
-            list_i += 1;
-            if ry + row_h <= 0.0 || ry >= view_h {
-                continue;
-            }
-            let vy0 = (view_top + ry).max(view_top);
-            let vy1 = (view_top + ry + row_h).min(view_top + view_h);
-            let hit_idx = self.hits.len();
-            let highlighted = self.selected_idx == li || self.hover_hit == Some(hit_idx);
-            let col = if highlighted { theme.fg_main } else { theme.fg_soft };
+        if grid_mode {
+            let grid_start_y = cur_y;
+            let cell_w = ((item_w - ((cols - 1) as f32) * col_gap) / (cols as f32)).floor();
+            let grid_ico_sz = (36.0 * crate::icons::app_icon_scale_factor()).round().clamp(26.0, 44.0);
+            let grid_icon_target_px = (grid_ico_sz as u32 * scale.max(1) as u32).max(36);
 
-            let name = self.apps_cache[app_idx].name.clone();
-            let icon_name = self.apps_cache[app_idx].icon_name.clone();
-            let desktop_id = self.apps_cache[app_idx].desktop_id.clone();
-            let is_pinned = self
-                .shell_config
-                .is_pinned_on_monitor(&self.target_connector, &desktop_id);
+            for (mi, &app_idx) in matched.iter().enumerate() {
+                let row = mi / cols;
+                let col = mi % cols;
+                let tx = pad_x + (col as f32) * (cell_w + col_gap);
+                let ry = grid_start_y + (row as f32) * grid_step;
+                let li = list_i;
+                list_i += 1;
+                if ry + cell_h <= 0.0 || ry >= view_h {
+                    continue;
+                }
+                let vy0 = (view_top + ry).max(view_top);
+                let vy1 = (view_top + ry + cell_h).min(view_top + view_h);
+                let hit_idx = self.hits.len();
+                let highlighted = self.selected_idx == li || self.hover_hit == Some(hit_idx);
+                let txt_col = if highlighted { theme.fg_main } else { theme.fg_soft };
 
-            if let Some(cached) = self.icon_resolver.get_icon(&icon_name, icon_target_px) {
-                view.blit_rgba(
-                    pad_x + 18.0 - app_ico_sz * 0.5,
-                    ry + (row_h - app_ico_sz) * 0.5,
-                    app_ico_sz,
-                    app_ico_sz,
-                    cached.width,
-                    cached.height,
-                    &cached.premul_rgba,
-                    true,
+                if highlighted {
+                    view.fill_rounded_rect(tx, ry, cell_w, cell_h, 10.0, theme.elevated);
+                    if self.shell_config.inner_border {
+                        view.stroke_rounded_rect(tx, ry, cell_w, cell_h, 10.0, 1.0, theme.border);
+                    }
+                }
+
+                let name = self.apps_cache[app_idx].name.clone();
+                let icon_name = self.apps_cache[app_idx].icon_name.clone();
+                let desktop_id = self.apps_cache[app_idx].desktop_id.clone();
+                let is_pinned = self
+                    .shell_config
+                    .is_pinned_on_monitor(&self.target_connector, &desktop_id);
+
+                if let Some(cached) = self.icon_resolver.get_icon(&icon_name, grid_icon_target_px) {
+                    view.blit_rgba(
+                        tx + (cell_w - grid_ico_sz) * 0.5,
+                        ry + 8.0 + (44.0 - grid_ico_sz) * 0.5,
+                        grid_ico_sz,
+                        grid_ico_sz,
+                        cached.width,
+                        cached.height,
+                        &cached.premul_rgba,
+                        true,
+                    );
+                } else {
+                    draw_icon(
+                        &mut view,
+                        UiIcon::AppFallback,
+                        tx + cell_w * 0.5,
+                        ry + 30.0,
+                        24.0,
+                        if highlighted { theme.fg_main } else { theme.fg_icon },
+                    );
+                }
+
+                view.draw_text_center(
+                    text,
+                    &name,
+                    tx + cell_w * 0.5,
+                    ry + 63.0,
+                    11.0,
+                    txt_col,
+                    Some(cell_w - 8.0),
                 );
-            } else {
-                draw_icon(
-                    &mut view,
-                    UiIcon::AppFallback,
-                    pad_x + 18.0,
-                    ry + row_h * 0.5,
-                    15.0,
-                    if highlighted { theme.fg_main } else { theme.fg_icon },
-                );
+                if is_pinned {
+                    draw_icon(
+                        &mut view,
+                        UiIcon::Pin,
+                        tx + cell_w - 11.0,
+                        ry + 11.0,
+                        10.5,
+                        theme.fg_muted,
+                    );
+                }
+                self.hits.push(MenuHit {
+                    x: tx,
+                    y: vy0,
+                    w: cell_w,
+                    h: (vy1 - vy0).max(0.0),
+                    list_idx: Some(li),
+                    action: MenuHitAction::LaunchApp(app_idx),
+                });
             }
-            let right_resv = if is_pinned { 28.0 } else { 8.0 };
-            view.draw_text_left(text, &name, pad_x + 36.0, ry + row_h * 0.5, 13.0, col, Some(item_w - 36.0 - right_resv));
-            if is_pinned {
-                draw_icon(&mut view, UiIcon::Pin, pad_x + item_w - 14.0, ry + row_h * 0.5, 14.0, theme.fg_muted);
+            cur_y = grid_start_y + apps_h + apps_files_gap;
+        } else {
+            for &app_idx in &matched {
+                let ry = cur_y;
+                cur_y += step;
+                let li = list_i;
+                list_i += 1;
+                if ry + row_h <= 0.0 || ry >= view_h {
+                    continue;
+                }
+                let vy0 = (view_top + ry).max(view_top);
+                let vy1 = (view_top + ry + row_h).min(view_top + view_h);
+                let hit_idx = self.hits.len();
+                let highlighted = self.selected_idx == li || self.hover_hit == Some(hit_idx);
+                let col = if highlighted { theme.fg_main } else { theme.fg_soft };
+
+                let name = self.apps_cache[app_idx].name.clone();
+                let icon_name = self.apps_cache[app_idx].icon_name.clone();
+                let desktop_id = self.apps_cache[app_idx].desktop_id.clone();
+                let is_pinned = self
+                    .shell_config
+                    .is_pinned_on_monitor(&self.target_connector, &desktop_id);
+
+                if let Some(cached) = self.icon_resolver.get_icon(&icon_name, icon_target_px) {
+                    view.blit_rgba(
+                        pad_x + 18.0 - app_ico_sz * 0.5,
+                        ry + (row_h - app_ico_sz) * 0.5,
+                        app_ico_sz,
+                        app_ico_sz,
+                        cached.width,
+                        cached.height,
+                        &cached.premul_rgba,
+                        true,
+                    );
+                } else {
+                    draw_icon(
+                        &mut view,
+                        UiIcon::AppFallback,
+                        pad_x + 18.0,
+                        ry + row_h * 0.5,
+                        15.0,
+                        if highlighted { theme.fg_main } else { theme.fg_icon },
+                    );
+                }
+                let right_resv = if is_pinned { 28.0 } else { 8.0 };
+                view.draw_text_left(text, &name, pad_x + 36.0, ry + row_h * 0.5, 13.0, col, Some(item_w - 36.0 - right_resv));
+                if is_pinned {
+                    draw_icon(&mut view, UiIcon::Pin, pad_x + item_w - 14.0, ry + row_h * 0.5, 14.0, theme.fg_muted);
+                }
+                self.hits.push(MenuHit {
+                    x: pad_x,
+                    y: vy0,
+                    w: item_w,
+                    h: (vy1 - vy0).max(0.0),
+                    list_idx: Some(li),
+                    action: MenuHitAction::LaunchApp(app_idx),
+                });
             }
-            self.hits.push(MenuHit {
-                x: pad_x,
-                y: vy0,
-                w: item_w,
-                h: (vy1 - vy0).max(0.0),
-                list_idx: Some(li),
-                action: MenuHitAction::LaunchApp(app_idx),
-            });
         }
 
         if !self.file_hits.is_empty() {
@@ -1315,7 +1477,7 @@ impl MenuState {
                 self.max_scroll = 0.0;
                 self.scroll_y = 0.0;
                 let extra = if self.session_feedback.is_some() { 18.0 } else { 0.0 };
-                (body_y + 386.0 + extra + pad_y).ceil() as u32
+                (body_y + 420.0 + extra + pad_y).ceil() as u32
             }
         };
         self.card_height = total_h;
@@ -1576,8 +1738,60 @@ impl MenuState {
                 }
                 y += bh + 6.0;
 
-                // Show workspace numbers toggle (Yes / No)
+                // Show workspace names toggle (Yes / No)
                 let row_h = 30.0f32;
+                let pill_w = 42.0f32;
+                let pill_h = 18.0f32;
+                let nam_hidx = self.hits.len();
+                let nam_hov = self.hover_hit == Some(nam_hidx);
+                let show_names = self.shell_config.workspace_show_names;
+                canvas.fill_rounded_rect(
+                    pad_x,
+                    y,
+                    inner_w,
+                    row_h,
+                    8.0,
+                    if nam_hov { theme.hover_btn } else { theme.dialog },
+                );
+                canvas.draw_text_left(
+                    text,
+                    "Show names",
+                    pad_x + 10.0,
+                    y + row_h * 0.5,
+                    12.0,
+                    if nam_hov { theme.fg_main } else { theme.fg_soft },
+                    Some(inner_w - 64.0),
+                );
+                let mapx = pad_x + inner_w - pill_w - 8.0;
+                let mapy = y + (row_h - pill_h) * 0.5;
+                canvas.fill_rounded_rect(
+                    mapx,
+                    mapy,
+                    pill_w,
+                    pill_h,
+                    pill_h * 0.5,
+                    if show_names { theme.active_bg } else { theme.elevated },
+                );
+                canvas.draw_text_center(
+                    text,
+                    if show_names { "Yes" } else { "No" },
+                    mapx + pill_w * 0.5,
+                    mapy + pill_h * 0.5,
+                    10.5,
+                    if show_names { theme.fg_dark } else { theme.fg_muted },
+                    None,
+                );
+                self.hits.push(MenuHit {
+                    x: pad_x,
+                    y,
+                    w: inner_w,
+                    h: row_h,
+                    list_idx: None,
+                    action: MenuHitAction::ToggleWorkspaceShowNames,
+                });
+                y += row_h + 4.0;
+
+                // Show workspace numbers toggle (Yes / No)
                 let num_hidx = self.hits.len();
                 let num_hov = self.hover_hit == Some(num_hidx);
                 let show_nums = self.shell_config.workspace_show_numbers;
@@ -1598,8 +1812,6 @@ impl MenuState {
                     if num_hov { theme.fg_main } else { theme.fg_soft },
                     Some(inner_w - 64.0),
                 );
-                let pill_w = 42.0f32;
-                let pill_h = 18.0f32;
                 let npx = pad_x + inner_w - pill_w - 8.0;
                 let npy = y + (row_h - pill_h) * 0.5;
                 canvas.fill_rounded_rect(
@@ -3198,7 +3410,7 @@ impl MenuState {
         let total_h: u32 = if self.wp_tab == WallpaperTab::Colors {
             636
         } else if self.wp_tab == WallpaperTab::Layout {
-            646
+            682
         } else if has_svg_tint {
             596
         } else {
@@ -4580,9 +4792,9 @@ impl MenuState {
                 self.fg_main_hue_slider = main_slider_out;
                 self.fg_muted_hue_slider = muted_slider_out;
 
-                // Card 2: BAR & DOCK (y = 286, h = 184)
+                // Card 2: BAR & DOCK (y = 286, h = 220)
                 let c2_y = c1_y + c1_h + 8.0;
-                let c2_h = 184.0f32;
+                let c2_h = 220.0f32;
                 Self::draw_section_card(&mut canvas, text, pad_x, c2_y, inner_w, c2_h, "BAR & DOCK", theme, card_bd);
 
                 let tri_gap = 10.0f32;
@@ -4736,18 +4948,54 @@ impl MenuState {
                     });
                 }
 
+                let dock_st_y = c2_y + 180.0;
+                canvas.draw_text_left(text, "Dock Icons", in_x + 2.0, dock_st_y + 14.0, 12.0, theme.fg_soft, None);
+                for (di, (lbl, d_val)) in [
+                    ("Pill", DockIconStyle::Pill),
+                    ("Active", DockIconStyle::Active),
+                    ("Icon", DockIconStyle::Icon),
+                ]
+                .iter()
+                .enumerate()
+                {
+                    let bx = chips_x + (di as f32) * (st_w + chip_gap);
+                    let hidx = self.hits.len();
+                    let hov = self.hover_hit == Some(hidx);
+                    let act = self.shell_config.dock_icon_style == *d_val;
+                    let cbg = if act {
+                        theme.active_bg
+                    } else if hov {
+                        theme.hover_btn
+                    } else {
+                        theme.popover
+                    };
+                    let cfg = if act { theme.fg_dark } else { theme.fg_soft };
+                    canvas.fill_rounded_rect(bx, dock_st_y, st_w, 28.0, 7.0, cbg);
+                    canvas.draw_text_center(text, lbl, bx + st_w * 0.5, dock_st_y + 14.0, 11.5, cfg, None);
+                    self.hits.push(MenuHit {
+                        x: bx,
+                        y: dock_st_y,
+                        w: st_w,
+                        h: 28.0,
+                        list_idx: None,
+                        action: MenuHitAction::SetDockIconStyle(*d_val),
+                    });
+                }
+
                 // Card 3: WINDOWS & CORNERS (h = 74)
                 let c3_y = c2_y + c2_h + 8.0;
                 let c3_h = 74.0f32;
                 Self::draw_section_card(&mut canvas, text, pad_x, c3_y, inner_w, c3_h, "WINDOWS & CORNERS", theme, card_bd);
 
+                let quad_gap = 8.0f32;
+                let quad_w = ((in_w - 3.0 * quad_gap) / 4.0).floor();
                 let gi_px = self.shell_config.window_gap_inner.min(24);
                 self.gap_inner_slider = Some(Self::draw_design_slider(
                     &mut canvas,
                     text,
                     in_x,
                     c3_y + 24.0,
-                    tri_w,
+                    quad_w,
                     "Inner Gap",
                     &format!("{gi_px} px"),
                     (gi_px as f32) / 24.0,
@@ -4759,9 +5007,9 @@ impl MenuState {
                 self.gap_outer_slider = Some(Self::draw_design_slider(
                     &mut canvas,
                     text,
-                    in_x + tri_w + tri_gap,
+                    in_x + quad_w + quad_gap,
                     c3_y + 24.0,
-                    tri_w,
+                    quad_w,
                     "Outer Gap",
                     &format!("{go_px} px"),
                     (go_px as f32) / 24.0,
@@ -4773,12 +5021,31 @@ impl MenuState {
                 self.border_radius_slider = Some(Self::draw_design_slider(
                     &mut canvas,
                     text,
-                    in_x + 2.0 * (tri_w + tri_gap),
+                    in_x + 2.0 * (quad_w + quad_gap),
                     c3_y + 24.0,
-                    tri_w,
-                    "Corner Radius",
+                    quad_w,
+                    "Corner R",
                     &format!("{br_px} px"),
                     (br_px as f32) / 24.0,
+                    true,
+                    theme,
+                ));
+
+                let dr_px = self.shell_config.dock_icon_radius.min(16);
+                let dr_lbl = if dr_px == 0 {
+                    "Auto".to_string()
+                } else {
+                    format!("{dr_px} px")
+                };
+                self.dock_icon_radius_slider = Some(Self::draw_design_slider(
+                    &mut canvas,
+                    text,
+                    in_x + 3.0 * (quad_w + quad_gap),
+                    c3_y + 24.0,
+                    quad_w,
+                    "Dock R",
+                    &dr_lbl,
+                    (dr_px as f32) / 16.0,
                     true,
                     theme,
                 ));
@@ -4852,9 +5119,34 @@ impl MenuState {
         }
         let (top, bottom) = match kind {
             MenuKind::Apps => {
-                let step = 36.0f32;
-                let t = (self.selected_idx as f32) * step;
-                (t, t + 34.0)
+                if self.shell_config.apps_grid_view {
+                    let calc_off = usize::from(eval_math_expr(&self.query).is_some());
+                    let calc_h = if calc_off > 0 { 48.0f32 } else { 0.0 };
+                    let app_cnt = self.filtered_apps().len();
+                    let app_rows = (app_cnt + 3) / 4;
+                    let apps_h = if app_rows > 0 {
+                        (app_rows as f32) * 84.0 - 6.0
+                    } else {
+                        0.0
+                    };
+                    if self.selected_idx < calc_off {
+                        (0.0, 40.0)
+                    } else if self.selected_idx < calc_off + app_cnt {
+                        let row = (self.selected_idx - calc_off) / 4;
+                        let t = calc_h + (row as f32) * 84.0;
+                        (t, t + 78.0)
+                    } else {
+                        let fi = self.selected_idx - calc_off - app_cnt;
+                        let gap = if app_rows > 0 { 8.0 } else { 0.0 };
+                        let files_hdr_h = 26.0f32;
+                        let t = calc_h + apps_h + gap + files_hdr_h + (fi as f32) * 36.0;
+                        (t, t + 34.0)
+                    }
+                } else {
+                    let step = 36.0f32;
+                    let t = (self.selected_idx as f32) * step;
+                    (t, t + 34.0)
+                }
             }
             MenuKind::Minimized | MenuKind::Audio => {
                 let step = 34.0f32;
@@ -4891,6 +5183,12 @@ impl MenuState {
         self.reset_caret_blink();
 
         let wp_grid_active = kind == MenuKind::Wallpaper && self.wp_tab == WallpaperTab::Wallpapers;
+        let apps_grid_active = kind == MenuKind::Apps && self.shell_config.apps_grid_view;
+        let (calc_off, app_cnt) = if apps_grid_active {
+            (usize::from(eval_math_expr(&self.query).is_some()), self.filtered_apps().len())
+        } else {
+            (0, 0)
+        };
         let ws_name_active = kind == MenuKind::Layout && self.layout_tab == LayoutTab::Workspaces;
         let can_type_search = kind == MenuKind::Apps || wp_grid_active;
         if ws_name_active {
@@ -4927,7 +5225,16 @@ impl MenuState {
                     return MenuEventResult::None;
                 }
                 if cnt > 0 {
-                    let step = if wp_grid_active { 2 } else { 1 };
+                    let step = if wp_grid_active {
+                        2
+                    } else if apps_grid_active
+                        && self.selected_idx >= calc_off
+                        && self.selected_idx < calc_off + app_cnt
+                    {
+                        4
+                    } else {
+                        1
+                    };
                     self.selected_idx = (self.selected_idx + step).min(cnt - 1);
                     self.ensure_selected_visible();
                     return MenuEventResult::Redraw;
@@ -4938,20 +5245,29 @@ impl MenuState {
                     return MenuEventResult::None;
                 }
                 if cnt > 0 {
-                    let step = if wp_grid_active { 2 } else { 1 };
+                    let step = if wp_grid_active {
+                        2
+                    } else if apps_grid_active
+                        && self.selected_idx >= calc_off
+                        && self.selected_idx < calc_off + app_cnt
+                    {
+                        4
+                    } else {
+                        1
+                    };
                     self.selected_idx = self.selected_idx.saturating_sub(step);
                     self.ensure_selected_visible();
                     return MenuEventResult::Redraw;
                 }
             }
-            "Right" | "KP_Right" if wp_grid_active => {
+            "Right" | "KP_Right" if wp_grid_active || apps_grid_active => {
                 if cnt > 0 {
                     self.selected_idx = (self.selected_idx + 1).min(cnt - 1);
                     self.ensure_selected_visible();
                     return MenuEventResult::Redraw;
                 }
             }
-            "Left" | "KP_Left" if wp_grid_active => {
+            "Left" | "KP_Left" if wp_grid_active || apps_grid_active => {
                 if cnt > 0 {
                     self.selected_idx = self.selected_idx.saturating_sub(1);
                     self.ensure_selected_visible();
@@ -5075,6 +5391,7 @@ impl MenuState {
                 (self.gap_inner_slider, &mut self.gap_inner_dragging),
                 (self.gap_outer_slider, &mut self.gap_outer_dragging),
                 (self.border_radius_slider, &mut self.border_radius_dragging),
+                (self.dock_icon_radius_slider, &mut self.dock_icon_radius_dragging),
             ] {
                 if let Some(sl) = rect_opt {
                     if x >= sl.x && x <= sl.x + sl.w && y >= sl.y && y <= sl.y + sl.h {
@@ -5485,6 +5802,20 @@ impl MenuState {
             }
             return MenuEventResult::None;
         }
+        if self.dock_icon_radius_dragging {
+            if let Some(drsl) = self.dock_icon_radius_slider {
+                let real_x = drsl.x + 6.0;
+                let real_w = (drsl.w - 12.0).max(1.0);
+                let frac = ((x - real_x) / real_w).clamp(0.0, 1.0);
+                let dr = (frac * 16.0).round() as u8;
+                if self.shell_config.dock_icon_radius != dr {
+                    self.shell_config.dock_icon_radius = dr;
+                    save_shell_config(&self.shell_config);
+                    return MenuEventResult::ApplyTheme;
+                }
+            }
+            return MenuEventResult::None;
+        }
         if self.wallpaper_dim_dragging {
             if let Some(wdsl) = self.wallpaper_dim_slider {
                 let real_x = wdsl.x + 6.0;
@@ -5572,6 +5903,14 @@ impl MenuState {
                     launch_app(app);
                 }
                 MenuEventResult::Close
+            }
+            MenuHitAction::ToggleAppsGridView => {
+                self.shell_config.apps_grid_view = !self.shell_config.apps_grid_view;
+                save_shell_config(&self.shell_config);
+                self.scroll_y = 0.0;
+                self.hover_hit = None;
+                self.ensure_selected_visible();
+                MenuEventResult::Redraw
             }
             MenuHitAction::CopyText(txt) => {
                 copy_to_clipboard(&txt);
@@ -5720,6 +6059,11 @@ impl MenuState {
                 self.shell_config.auto_restore_session = !self.shell_config.auto_restore_session;
                 save_shell_config(&self.shell_config);
                 MenuEventResult::Redraw
+            }
+            MenuHitAction::ToggleWorkspaceShowNames => {
+                self.shell_config.workspace_show_names = !self.shell_config.workspace_show_names;
+                save_shell_config(&self.shell_config);
+                MenuEventResult::ApplyBarLayout
             }
             MenuHitAction::ToggleWorkspaceShowNumbers => {
                 self.shell_config.workspace_show_numbers = !self.shell_config.workspace_show_numbers;
@@ -5981,6 +6325,14 @@ impl MenuState {
             MenuHitAction::SetBarStyle(style) => {
                 if self.shell_config.bar_style != style {
                     self.shell_config.bar_style = style;
+                    save_shell_config(&self.shell_config);
+                    return MenuEventResult::ApplyBarLayout;
+                }
+                MenuEventResult::None
+            }
+            MenuHitAction::SetDockIconStyle(style) => {
+                if self.shell_config.dock_icon_style != style {
+                    self.shell_config.dock_icon_style = style;
                     save_shell_config(&self.shell_config);
                     return MenuEventResult::ApplyBarLayout;
                 }

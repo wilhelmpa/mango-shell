@@ -1,8 +1,8 @@
 use crate::icons::{draw_icon, IconResolver, UiIcon};
 use crate::render::{Canvas, TextEngine};
 use crate::system::{
-    format_clock, mmsg_dispatch, script_path, spawn_detached, BarEdge, BarStyle, MediaStatus,
-    MonitorState, TagState,
+    format_clock, mmsg_dispatch, script_path, spawn_detached, BarEdge, BarStyle, DockIconStyle,
+    MediaStatus, MonitorState, TagState,
 };
 use crate::theme::{Rgba, Theme};
 use chrono::Local;
@@ -147,7 +147,16 @@ pub fn collect_visible_tags(mon: &MonitorState, workspace_order: &[i32]) -> Vec<
     visible
 }
 
-fn dock_item_bg(item: &DockItem, hovered: bool, is_dragged: bool, theme: &Theme) -> Option<Rgba> {
+fn dock_item_bg(
+    item: &DockItem,
+    hovered: bool,
+    is_dragged: bool,
+    style: DockIconStyle,
+    theme: &Theme,
+) -> Option<Rgba> {
+    if style == DockIconStyle::Icon {
+        return None;
+    }
     if is_dragged {
         Some(theme.hover_btn)
     } else {
@@ -155,7 +164,7 @@ fn dock_item_bg(item: &DockItem, hovered: bool, is_dragged: bool, theme: &Theme)
             (DockState::Focused, true) => Some(theme.hover_btn),
             (DockState::Focused, false) => Some(theme.elevated),
             (_, true) => Some(theme.elevated),
-            (_, false) => None,
+            (_, false) => (style == DockIconStyle::Pill).then_some(theme.dialog),
         }
     }
 }
@@ -166,9 +175,14 @@ fn dock_slot_metrics(
     bar_cross: f32,
     min_pill_along: f32,
     app_icon_scale: f32,
+    style: DockIconStyle,
 ) -> (f32, f32) {
     let base_icon = (dock_size.clamp(20, 36) as f32).min((pill_cross - 4.0).max(14.0));
-    let max_fit = (pill_cross * 1.14).round().min((bar_cross - 4.0).max(14.0));
+    let max_fit = if style == DockIconStyle::Pill {
+        (pill_cross - 4.0).max(14.0)
+    } else {
+        (pill_cross * 1.14).round().min((bar_cross - 4.0).max(14.0))
+    };
     let icon_sz = (base_icon * app_icon_scale).round().clamp(12.0, max_fit);
     let pill_along = (icon_sz + 4.0).min(pill_cross).max(min_pill_along);
     (icon_sz, pill_along)
@@ -533,6 +547,8 @@ pub fn render_bar(
     window_gap_outer: u8,
     goth_corners: bool,
     dock_size: u8,
+    dock_icon_style: DockIconStyle,
+    dock_icon_radius: u8,
     widget_padding: u8,
     widget_padding_v: u8,
     inner_border: bool,
@@ -545,6 +561,7 @@ pub fn render_bar(
     mon: &MonitorState,
     workspace_names: &std::collections::BTreeMap<String, String>,
     workspace_order: &[i32],
+    workspace_show_names: bool,
     workspace_show_numbers: bool,
     workspace_show_layout: bool,
     workspace_show_dividers: bool,
@@ -566,6 +583,8 @@ pub fn render_bar(
             window_gap_outer,
             goth_corners,
             dock_size,
+            dock_icon_style,
+            dock_icon_radius,
             widget_padding,
             widget_padding_v,
             inner_border,
@@ -578,6 +597,7 @@ pub fn render_bar(
             mon,
             workspace_names,
             workspace_order,
+            workspace_show_names,
             workspace_show_numbers,
             workspace_show_layout,
             workspace_show_dividers,
@@ -599,6 +619,8 @@ pub fn render_bar(
         window_gap_outer,
         goth_corners,
         dock_size,
+        dock_icon_style,
+        dock_icon_radius,
         widget_padding,
         widget_padding_v,
         inner_border,
@@ -611,6 +633,7 @@ pub fn render_bar(
         mon,
         workspace_names,
         workspace_order,
+        workspace_show_names,
         workspace_show_numbers,
         workspace_show_layout,
         workspace_show_dividers,
@@ -634,6 +657,8 @@ fn render_bar_horizontal(
     window_gap_outer: u8,
     goth_corners: bool,
     dock_size: u8,
+    dock_icon_style: DockIconStyle,
+    dock_icon_radius: u8,
     widget_padding: u8,
     widget_padding_v: u8,
     inner_border: bool,
@@ -646,6 +671,7 @@ fn render_bar_horizontal(
     mon: &MonitorState,
     workspace_names: &std::collections::BTreeMap<String, String>,
     workspace_order: &[i32],
+    workspace_show_names: bool,
     workspace_show_numbers: bool,
     workspace_show_layout: bool,
     workspace_show_dividers: bool,
@@ -683,10 +709,21 @@ fn render_bar_horizontal(
     let gap = (pad_x * 0.55).round().clamp(3.0, 9.0);
     let ico_sz = BAR_ICON_SIZE * crate::icons::icon_scale_factor();
     let icon_pill_w = (ico_sz + 2.0 * pad_x).ceil().max(square_w);
-    let (dock_icon_sz, dock_pill_w) =
-        dock_slot_metrics(dock_size, pill_h, h, square_w, crate::icons::app_icon_scale_factor());
+    let (dock_icon_sz, dock_pill_w) = dock_slot_metrics(
+        dock_size,
+        pill_h,
+        h,
+        square_w,
+        crate::icons::app_icon_scale_factor(),
+        dock_icon_style,
+    );
     let rad_px = border_radius.min(24) as f32;
     let pill_r = (rad_px * 0.72).min(pill_h * 0.5);
+    let dock_pill_r = if dock_icon_radius == 0 {
+        pill_r
+    } else {
+        (dock_icon_radius.min(16) as f32).min(pill_h * 0.5)
+    };
     let slot_r = (pill_r - 2.0).max(0.0);
 
     // --- Center geometry ---
@@ -728,7 +765,10 @@ fn render_bar_horizontal(
         .map(|t| {
             if show_desktop_tag == Some(t.index) && t.client_count == 0 {
                 (String::new(), ws_slot)
-            } else if let Some(name) = lookup_workspace_name(workspace_names, &mon.name, t.index) {
+            } else if let Some(name) = workspace_show_names
+                .then(|| lookup_workspace_name(workspace_names, &mon.name, t.index))
+                .flatten()
+            {
                 let lbl = if workspace_show_numbers {
                     format!("{} {}", t.index, name)
                 } else {
@@ -943,16 +983,16 @@ fn render_bar_horizontal(
             let hit_idx = hits.len();
             let hovered = hover_idx == Some(hit_idx);
             let is_dragged = dragging_dock == Some(di);
-            let bg_opt = dock_item_bg(item, hovered, is_dragged, theme);
+            let bg_opt = dock_item_bg(item, hovered, is_dragged, dock_icon_style, theme);
             if let Some(bg) = bg_opt {
-                canvas.fill_rounded_rect(lx, pill_y, dock_pill_w, pill_h, pill_r, bg);
+                canvas.fill_rounded_rect(lx, pill_y, dock_pill_w, pill_h, dock_pill_r, bg);
             }
             if is_dragged {
-                canvas.stroke_rounded_rect(lx, pill_y, dock_pill_w, pill_h, pill_r, 1.5, theme.active_bg);
-            } else if item.state == DockState::Minimized {
-                canvas.stroke_rounded_rect(lx, pill_y, dock_pill_w, pill_h, pill_r, 1.0, theme.border);
+                canvas.stroke_rounded_rect(lx, pill_y, dock_pill_w, pill_h, dock_pill_r, 1.5, theme.active_bg);
+            } else if item.state == DockState::Minimized && dock_icon_style != DockIconStyle::Icon {
+                canvas.stroke_rounded_rect(lx, pill_y, dock_pill_w, pill_h, dock_pill_r, 1.0, theme.border);
             } else if inner_border && bg_opt.is_some() {
-                canvas.stroke_rounded_rect(lx, pill_y, dock_pill_w, pill_h, pill_r, 1.0, theme.border);
+                canvas.stroke_rounded_rect(lx, pill_y, dock_pill_w, pill_h, dock_pill_r, 1.0, theme.border);
             }
 
             let alpha = if item.state == DockState::Minimized {
@@ -1199,6 +1239,8 @@ fn render_bar_vertical(
     window_gap_outer: u8,
     goth_corners: bool,
     dock_size: u8,
+    dock_icon_style: DockIconStyle,
+    dock_icon_radius: u8,
     widget_padding: u8,
     widget_padding_v: u8,
     inner_border: bool,
@@ -1211,6 +1253,7 @@ fn render_bar_vertical(
     mon: &MonitorState,
     _workspace_names: &std::collections::BTreeMap<String, String>,
     workspace_order: &[i32],
+    _workspace_show_names: bool,
     _workspace_show_numbers: bool,
     workspace_show_layout: bool,
     workspace_show_dividers: bool,
@@ -1252,9 +1295,15 @@ fn render_bar_vertical(
         w,
         pill_w.min((w - 10.0).max(24.0)),
         crate::icons::app_icon_scale_factor(),
+        dock_icon_style,
     );
     let rad_px = border_radius.min(24) as f32;
     let pill_r = (rad_px * 0.72).min(pill_w * 0.5);
+    let dock_pill_r = if dock_icon_radius == 0 {
+        pill_r
+    } else {
+        (dock_icon_radius.min(16) as f32).min(pill_w * 0.5)
+    };
     let slot_r = (pill_r - 2.0).max(0.0);
 
     // Center Clock + optional Media controls height
@@ -1455,16 +1504,16 @@ fn render_bar_vertical(
             let hit_idx = hits.len();
             let hovered = hover_idx == Some(hit_idx);
             let is_dragged = dragging_dock == Some(di);
-            let bg_opt = dock_item_bg(item, hovered, is_dragged, theme);
+            let bg_opt = dock_item_bg(item, hovered, is_dragged, dock_icon_style, theme);
             if let Some(bg) = bg_opt {
-                canvas.fill_rounded_rect(pill_x, ly, pill_w, dock_pill_h, pill_r, bg);
+                canvas.fill_rounded_rect(pill_x, ly, pill_w, dock_pill_h, dock_pill_r, bg);
             }
             if is_dragged {
-                canvas.stroke_rounded_rect(pill_x, ly, pill_w, dock_pill_h, pill_r, 1.5, theme.active_bg);
-            } else if item.state == DockState::Minimized {
-                canvas.stroke_rounded_rect(pill_x, ly, pill_w, dock_pill_h, pill_r, 1.0, theme.border);
+                canvas.stroke_rounded_rect(pill_x, ly, pill_w, dock_pill_h, dock_pill_r, 1.5, theme.active_bg);
+            } else if item.state == DockState::Minimized && dock_icon_style != DockIconStyle::Icon {
+                canvas.stroke_rounded_rect(pill_x, ly, pill_w, dock_pill_h, dock_pill_r, 1.0, theme.border);
             } else if inner_border && bg_opt.is_some() {
-                canvas.stroke_rounded_rect(pill_x, ly, pill_w, dock_pill_h, pill_r, 1.0, theme.border);
+                canvas.stroke_rounded_rect(pill_x, ly, pill_w, dock_pill_h, dock_pill_r, 1.0, theme.border);
             }
             let alpha = if item.state == DockState::Minimized { 0.45 } else { 1.0 };
             let ix = cx - dock_icon_sz * 0.5;
@@ -1769,6 +1818,7 @@ pub fn handle_bar_workspace_scroll(connector: &str, prev: bool) {
 #[cfg(test)]
 mod tests {
     use super::{dock_slot_metrics, format_fan_bar_label};
+    use crate::system::DockIconStyle;
 
     #[test]
     fn fan_label_drops_mode_only_in_vertical_bar() {
@@ -1779,9 +1829,10 @@ mod tests {
 
     #[test]
     fn dock_slot_metrics_fits_icons_inside_pill() {
-        assert_eq!(dock_slot_metrics(36, 29.0, 49.0, 29.0, 1.0), (25.0, 29.0));
-        assert_eq!(dock_slot_metrics(36, 29.0, 49.0, 29.0, 0.8), (20.0, 29.0));
-        assert_eq!(dock_slot_metrics(36, 29.0, 49.0, 29.0, 1.35), (33.0, 29.0));
-        assert_eq!(dock_slot_metrics(36, 41.0, 49.0, 39.0, 1.0), (36.0, 40.0));
+        assert_eq!(dock_slot_metrics(36, 29.0, 49.0, 29.0, 1.0, DockIconStyle::Active), (25.0, 29.0));
+        assert_eq!(dock_slot_metrics(36, 29.0, 49.0, 29.0, 0.8, DockIconStyle::Active), (20.0, 29.0));
+        assert_eq!(dock_slot_metrics(36, 29.0, 49.0, 29.0, 1.35, DockIconStyle::Active), (33.0, 29.0));
+        assert_eq!(dock_slot_metrics(36, 29.0, 49.0, 29.0, 1.35, DockIconStyle::Pill), (25.0, 29.0));
+        assert_eq!(dock_slot_metrics(36, 41.0, 49.0, 39.0, 1.0, DockIconStyle::Active), (36.0, 40.0));
     }
 }

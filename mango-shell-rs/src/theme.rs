@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use wayland_client::protocol::wl_shm;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rgba {
     pub r: u8,
     pub g: u8,
@@ -330,11 +330,24 @@ impl Theme {
         self.elevated.a = (wfrac.max(0.24) * 255.0).round() as u8;
         self.hover_btn.a = (wfrac.max(0.30) * 255.0).round() as u8;
         let (_, bg_l, _) = rgb_to_hls(self.bg);
-        self.sep = if bg_l > 0.65 {
-            Rgba::new(0, 0, 0, 28)
+        if bg_l > 0.65 {
+            self.border = Rgba::new(0, 0, 0, 42);
+            self.border_strong = Rgba::new(0, 0, 0, 68);
+            self.sep = Rgba::new(0, 0, 0, 34);
+        } else if bar_opacity < 98 || widget_tone > 40 {
+            let (bh, _, bs) = rgb_to_hls(self.border);
+            if bs <= 0.02 {
+                self.border = Rgba::new(255, 255, 255, 48);
+                self.border_strong = Rgba::new(255, 255, 255, 76);
+                self.sep = Rgba::new(255, 255, 255, 36);
+            } else {
+                self.border = hls_to_rgba(bh, 0.80, (bs * 0.65).min(0.55), 58);
+                self.border_strong = hls_to_rgba(bh, 0.84, (bs * 0.70).min(0.60), 86);
+                self.sep = hls_to_rgba(bh, 0.78, (bs * 0.55).min(0.45), 42);
+            }
         } else {
-            Rgba::new(255, 255, 255, 24)
-        };
+            self.sep = Rgba::new(255, 255, 255, 24);
+        }
     }
 
     pub fn apply_border_color(&mut self, custom: bool, hue: u16, sat: u8) {
@@ -1072,5 +1085,31 @@ impl MenuBlurBackdrop {
         let start = start_row * row_bytes;
         let end = (start_row + sub_h as usize) * row_bytes;
         (self.raw_w, sub_h, &self.blurred_rgba[start..end])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{adjust_surface_rgb, build_tonal_theme, Rgba};
+
+    #[test]
+    fn auto_border_harmonizes_with_dark_light_glass_and_custom_override() {
+        let mut dark = build_tonal_theme(0.0, 0);
+        adjust_surface_rgb(&mut dark.bg, -100);
+        dark.apply_surface_style(50, 10, 100);
+        dark.apply_border_color(false, 200, 0);
+        assert_eq!(dark.border, Rgba::new(255, 255, 255, 48));
+
+        let mut light = build_tonal_theme(0.0, 0);
+        adjust_surface_rgb(&mut light.bg, 100);
+        light.apply_surface_style(60, 10, 0);
+        light.apply_border_color(false, 200, 0);
+        assert_eq!(light.border, Rgba::new(0, 0, 0, 42));
+
+        let mut custom = build_tonal_theme(0.0, 0);
+        adjust_surface_rgb(&mut custom.bg, -100);
+        custom.apply_surface_style(50, 10, 100);
+        custom.apply_border_color(true, 200, 0);
+        assert_eq!(custom.border.a, 170);
     }
 }
