@@ -2062,6 +2062,7 @@ impl AppState {
                 &ws_order,
                 self.menu.shell_config.workspace_show_numbers,
                 self.menu.shell_config.workspace_show_layout,
+                self.menu.shell_config.workspace_show_dividers,
                 &bar.dock_items,
                 &self.status,
                 bar_media,
@@ -2927,6 +2928,25 @@ impl AppState {
                     mo.dirty = true;
                 }
                 self.redraw_menu();
+            }
+            MenuEventResult::PickWallpaperDir => {
+                let target_conn = (!self.menu.target_connector.is_empty())
+                    .then(|| self.menu.target_connector.clone());
+                self.close_menu();
+                let tx = self.bg_tx.clone();
+                let initial_dir = crate::system::active_wallpaper_dir_path();
+                let script = script_path("pick-folder.py");
+                thread::spawn(move || {
+                    let picked = Command::new(&script)
+                        .arg(initial_dir)
+                        .output()
+                        .ok()
+                        .filter(|out| out.status.success())
+                        .and_then(|out| String::from_utf8(out.stdout).ok())
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty() && std::path::Path::new(s).is_dir());
+                    let _ = tx.send(BgMessage::WallpaperDirPicked(picked, target_conn));
+                });
             }
             MenuEventResult::ApplyWallpaperAnim => {
                 self.sync_wallpaper_anim();
@@ -5761,6 +5781,14 @@ fn handle_bg_message(msg: BgMessage, state: &mut AppState) {
                 state.redraw_menu();
             }
         }
+        BgMessage::WallpaperDirPicked(picked, target_conn) => {
+            if let Some(dir) = picked {
+                crate::system::set_custom_wallpaper_dir(Some(&dir));
+                state.menu.thumbs.clear();
+                state.menu.thumbs_pending.clear();
+                state.open_menu(MenuKind::Wallpaper, target_conn.as_deref());
+            }
+        }
         BgMessage::FolderIconsUpdated => {
             state.menu.icon_resolver.clear_cache();
             state.mark_all_bars_dirty();
@@ -6016,6 +6044,12 @@ fn main() {
     let mut last_sec_tick = Instant::now();
     let _ = loop_handle.insert_source(Timer::from_duration(Duration::from_millis(1000)), move |_, _, state| {
         let now = Instant::now();
+        if state.menu.tick_caret_blink(now) {
+            if let Some(ref mut mo) = state.menu_overlay {
+                mo.dirty = true;
+            }
+            state.redraw_menu();
+        }
         if state.menu.kind.is_none() && state.dock_drag.is_none() && state.ws_drag.is_none() {
             let mut hide_dirty = false;
             for bar in &mut state.bars {
@@ -6117,8 +6151,9 @@ fn main() {
             }
         }
 
-        let need_fast_reveal = state.bars.iter().any(|b| b.reveal_hide_at.is_some());
-        TimeoutAction::ToDuration(Duration::from_millis(if need_fast_reveal { 200 } else { 1000 }))
+        let need_fast_tick = state.bars.iter().any(|b| b.reveal_hide_at.is_some())
+            || state.menu.has_text_input();
+        TimeoutAction::ToDuration(Duration::from_millis(if need_fast_tick { 180 } else { 1000 }))
     });
 
     let _ = event_loop.run(None, &mut state, |_| {});

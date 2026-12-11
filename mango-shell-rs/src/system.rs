@@ -752,8 +752,82 @@ pub fn builtin_wallpapers_dir() -> PathBuf {
     home_dir().join(".config/mango/wallpapers")
 }
 
+fn wallpaper_dir_file() -> PathBuf {
+    home_dir().join(".config/mango/wallpaper-dir")
+}
+
+fn expand_home_prefix(raw: &str) -> PathBuf {
+    let trimmed = raw.trim();
+    if trimmed == "~" {
+        return home_dir();
+    }
+    if let Some(rest) = trimmed.strip_prefix("~/") {
+        return home_dir().join(rest);
+    }
+    PathBuf::from(trimmed)
+}
+
+pub fn get_custom_wallpaper_dir() -> Option<PathBuf> {
+    let raw = fs::read_to_string(wallpaper_dir_file()).ok()?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let p = expand_home_prefix(trimmed);
+    if p.is_dir() {
+        Some(fs::canonicalize(&p).unwrap_or(p))
+    } else {
+        None
+    }
+}
+
+pub fn set_custom_wallpaper_dir(dir: Option<&str>) {
+    let file = wallpaper_dir_file();
+    match dir.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => {
+            let p = expand_home_prefix(raw);
+            if !p.is_dir() {
+                return;
+            }
+            let canonical = fs::canonicalize(&p).unwrap_or(p);
+            if let Some(parent) = file.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            let tmp = file.with_extension("tmp");
+            if fs::write(&tmp, format!("{}\n", canonical.to_string_lossy())).is_ok() {
+                let _ = fs::rename(&tmp, &file);
+            }
+        }
+        None => {
+            let _ = fs::remove_file(&file);
+        }
+    }
+}
+
+pub fn active_wallpaper_dir_path() -> PathBuf {
+    get_custom_wallpaper_dir().unwrap_or_else(builtin_wallpapers_dir)
+}
+
+pub fn active_wallpaper_dir_display() -> (String, bool) {
+    let Some(p) = get_custom_wallpaper_dir() else {
+        return ("Built-in".to_string(), false);
+    };
+    let home = home_dir();
+    let label = if let Ok(rel) = p.strip_prefix(&home) {
+        let rel_s = rel.to_string_lossy();
+        if rel_s.is_empty() {
+            "~".to_string()
+        } else {
+            format!("~/{rel_s}")
+        }
+    } else {
+        p.to_string_lossy().to_string()
+    };
+    (label, true)
+}
+
 pub fn list_wallpapers() -> Vec<WallpaperItem> {
-    let dir = builtin_wallpapers_dir();
+    let dir = active_wallpaper_dir_path();
     let mut seen = HashSet::new();
     let mut items = Vec::new();
     if let Ok(rd) = fs::read_dir(&dir) {
@@ -1433,6 +1507,8 @@ pub struct ShellConfig {
     #[serde(default = "default_true")]
     pub workspace_show_layout: bool,
     #[serde(default)]
+    pub workspace_show_dividers: bool,
+    #[serde(default)]
     pub auto_restore_session: bool,
 }
 
@@ -1506,6 +1582,7 @@ impl Default for ShellConfig {
             workspace_names: BTreeMap::new(),
             workspace_show_numbers: true,
             workspace_show_layout: true,
+            workspace_show_dividers: false,
             auto_restore_session: false,
         }
     }
@@ -1523,6 +1600,7 @@ impl ShellConfig {
         def.workspace_names = std::mem::take(&mut self.workspace_names);
         def.workspace_show_numbers = self.workspace_show_numbers;
         def.workspace_show_layout = self.workspace_show_layout;
+        def.workspace_show_dividers = self.workspace_show_dividers;
         def.auto_restore_session = self.auto_restore_session;
         *self = def;
     }
@@ -3595,13 +3673,16 @@ mod tests {
 
         assert!(cfg.workspace_show_numbers);
         assert!(cfg.workspace_show_layout);
+        assert!(!cfg.workspace_show_dividers);
         cfg.workspace_show_numbers = false;
         cfg.workspace_show_layout = false;
+        cfg.workspace_show_dividers = true;
         cfg.auto_restore_session = true;
         let json = serde_json::to_string(&cfg).expect("serialize ShellConfig");
         let parsed: ShellConfig = serde_json::from_str(&json).expect("deserialize ShellConfig");
         assert!(!parsed.workspace_show_numbers);
         assert!(!parsed.workspace_show_layout);
+        assert!(parsed.workspace_show_dividers);
         assert!(parsed.auto_restore_session);
         assert_eq!(parsed.workspace_name("DP-3", 2), cfg.workspace_name("DP-3", 2));
     }

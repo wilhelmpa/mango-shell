@@ -2,17 +2,17 @@ use crate::bar::DockItem;
 use crate::icons::{draw_icon, IconResolver, UiIcon};
 use crate::render::{Canvas, TextEngine};
 use crate::system::{
-    apply_fan_mode, build_tinted_svg, copy_to_clipboard, dismiss_all_mako, eval_math_expr,
-    fetch_and_parse_calendars, find_svg_source_for_wallpaper, fuzzy_subsequence,
-    get_current_wallpaper, get_default_sink_info, get_power_profile, is_dnd_enabled, launch_app,
-    list_audio_sinks, list_audio_streams, list_mako_history, list_mango_layouts,
-    list_minimized_clients, list_wallpapers, load_desktop_apps, load_shell_config,
-    load_svg_tint_state, mmsg_dispatch, read_clipboard_text, read_fan_state, save_calendar_urls,
-    save_shell_config, save_svg_tint_state, script_path, search_user_files, set_power_profile,
-    set_stream_volume, set_wallpaper_theme_enabled, spawn_detached, toggle_dnd,
-    toggle_stream_mute, AppEntry, AudioSink, AudioStream, BarEdge, BarStyle, CalendarEvent,
-    ClientInfo, FileHit, K12FanState, LayoutOption, MediaStatus, NotifItem, ShellConfig,
-    SvgTintState, ThumbRgba, WallpaperItem,
+    active_wallpaper_dir_display, apply_fan_mode, build_tinted_svg, copy_to_clipboard,
+    dismiss_all_mako, eval_math_expr, fetch_and_parse_calendars, find_svg_source_for_wallpaper,
+    fuzzy_subsequence, get_current_wallpaper, get_default_sink_info, get_power_profile,
+    is_dnd_enabled, launch_app, list_audio_sinks, list_audio_streams, list_mako_history,
+    list_mango_layouts, list_minimized_clients, list_wallpapers, load_desktop_apps,
+    load_shell_config, load_svg_tint_state, mmsg_dispatch, read_clipboard_text, read_fan_state,
+    save_calendar_urls, save_shell_config, save_svg_tint_state, script_path, search_user_files,
+    set_custom_wallpaper_dir, set_power_profile, set_stream_volume, set_wallpaper_theme_enabled,
+    spawn_detached, toggle_dnd, toggle_stream_mute, AppEntry, AudioSink, AudioStream, BarEdge,
+    BarStyle, CalendarEvent, ClientInfo, FileHit, K12FanState, LayoutOption, MediaStatus,
+    NotifItem, ShellConfig, SvgTintState, ThumbRgba, WallpaperItem,
 };
 use crate::theme::{hls_to_rgba, MenuBlurBackdrop, Rgba, Theme};
 use calloop::channel::Sender;
@@ -135,6 +135,7 @@ pub enum MenuHitAction {
     ToggleAutoRestoreSession,
     ToggleWorkspaceShowNumbers,
     ToggleWorkspaceShowLayout,
+    ToggleWorkspaceShowDividers,
     PowerAction(PowerOp),
     SetPowerProfile(String),
     ToggleMute,
@@ -143,6 +144,8 @@ pub enum MenuHitAction {
     SetFanMode(String),
     ApplyWallpaper(String),
     RandomWallpaper,
+    PickWallpaperDir,
+    ResetWallpaperDir,
     ResetSvgTint,
     SetSvgTint(u16, u8),
     RestoreMinimized(i64),
@@ -234,6 +237,7 @@ pub enum MenuEventResult {
     ApplyTheme,
     ApplyBlur,
     ApplyWallpaperDim,
+    PickWallpaperDir,
     ApplyBarLayout,
     ApplyWallpaperAnim,
     ApplyFolderAccent,
@@ -263,6 +267,7 @@ pub enum BgMessage {
     MailChecked(crate::system::MailCheckResult),
     DesktopChanged,
     ThumbLoaded(u64, String, ThumbRgba),
+    WallpaperDirPicked(Option<String>, Option<String>),
     FolderIconsUpdated,
     FanChanged,
     RedrawMenu,
@@ -292,6 +297,10 @@ pub struct MenuState {
     pub session_feedback: Option<String>,
     pub wallpapers: Vec<WallpaperItem>,
     pub current_wp: String,
+    pub wp_dir_label: String,
+    pub wp_dir_custom: bool,
+    pub caret_visible: bool,
+    pub caret_blink_at: std::time::Instant,
     pub wp_tab: WallpaperTab,
     pub svg_tint: SvgTintState,
     pub svg_hue_slider: Option<SliderRect>,
@@ -384,6 +393,7 @@ pub struct MenuState {
 impl MenuState {
     pub fn new() -> Self {
         let now = Local::now();
+        let (wp_dir_label, wp_dir_custom) = active_wallpaper_dir_display();
         let svg_tint = load_svg_tint_state();
         Self {
             kind: None,
@@ -407,6 +417,10 @@ impl MenuState {
             session_feedback: None,
             wallpapers: list_wallpapers(),
             current_wp: get_current_wallpaper(),
+            wp_dir_label,
+            wp_dir_custom,
+            caret_visible: true,
+            caret_blink_at: std::time::Instant::now(),
             wp_tab: WallpaperTab::Wallpapers,
             svg_tint,
             svg_hue_slider: None,
@@ -492,9 +506,36 @@ impl MenuState {
         }
     }
 
+    pub fn reset_caret_blink(&mut self) {
+        self.caret_visible = true;
+        self.caret_blink_at = std::time::Instant::now();
+    }
+
+    pub fn has_text_input(&self) -> bool {
+        match self.kind {
+            Some(MenuKind::Apps) => true,
+            Some(MenuKind::Wallpaper) => self.wp_tab == WallpaperTab::Wallpapers,
+            Some(MenuKind::Layout) => self.layout_tab == LayoutTab::Workspaces,
+            _ => false,
+        }
+    }
+
+    pub fn tick_caret_blink(&mut self, now: std::time::Instant) -> bool {
+        if !self.has_text_input() {
+            return false;
+        }
+        if now.duration_since(self.caret_blink_at) >= std::time::Duration::from_millis(530) {
+            self.caret_visible = !self.caret_visible;
+            self.caret_blink_at = now;
+            return true;
+        }
+        false
+    }
+
     pub fn open(&mut self, kind: MenuKind, bg_tx: &Sender<BgMessage>) {
         self.kind = Some(kind);
         self.query.clear();
+        self.reset_caret_blink();
         self.file_hits.clear();
         self.scroll_y = 0.0;
         self.max_scroll = 0.0;
@@ -580,6 +621,9 @@ impl MenuState {
                 self.minimized = list_minimized_clients();
             }
             MenuKind::Wallpaper => {
+                let (lbl, cust) = active_wallpaper_dir_display();
+                self.wp_dir_label = lbl;
+                self.wp_dir_custom = cust;
                 self.wallpapers = list_wallpapers();
                 self.current_wp = get_current_wallpaper();
                 self.svg_tint = load_svg_tint_state();
@@ -956,7 +1000,9 @@ impl MenuState {
         let text_x = x + 31.0;
         let caret_y = y + (h - 15.0) * 0.5;
         if self.query.is_empty() {
-            canvas.fill_rounded_rect(text_x, caret_y, 1.5, 15.0, 0.75, theme.fg_main);
+            if self.caret_visible {
+                canvas.fill_rounded_rect(text_x, caret_y, 1.5, 15.0, 0.75, theme.fg_main);
+            }
             canvas.draw_text_left(
                 text,
                 placeholder,
@@ -978,7 +1024,9 @@ impl MenuState {
             );
             let qw = text.measure_width(&self.query, 13.0);
             let caret_x = (text_x + qw + 1.0).min(x + w - 12.0);
-            canvas.fill_rounded_rect(caret_x, caret_y, 1.5, 15.0, 0.75, theme.fg_main);
+            if self.caret_visible {
+                canvas.fill_rounded_rect(caret_x, caret_y, 1.5, 15.0, 0.75, theme.fg_main);
+            }
         }
     }
 
@@ -1055,7 +1103,7 @@ impl MenuState {
         self.draw_card_frame(&mut canvas, w, total_h as f32, theme);
         self.draw_search_box(&mut canvas, text, pad_x, pad_y, w - 2.0 * pad_x, "Apps, Calculate (=), Files…", theme);
 
-        let app_ico_sz = (20.0 * crate::icons::app_icon_scale_factor()).round().clamp(14.0, 26.0);
+        let app_ico_sz = (20.0 * crate::icons::app_icon_scale_factor()).round().clamp(14.0, 28.0);
         let icon_target_px = (app_ico_sz as u32 * scale.max(1) as u32).max(20);
         let item_w = w - 2.0 * pad_x - if self.max_scroll > 0.0 { 8.0 } else { 0.0 };
         let mut view = Canvas::new(w as u32, view_h.ceil() as u32, scale)?;
@@ -1267,7 +1315,7 @@ impl MenuState {
                 self.max_scroll = 0.0;
                 self.scroll_y = 0.0;
                 let extra = if self.session_feedback.is_some() { 18.0 } else { 0.0 };
-                (body_y + 352.0 + extra + pad_y).ceil() as u32
+                (body_y + 386.0 + extra + pad_y).ceil() as u32
             }
         };
         self.card_height = total_h;
@@ -1456,7 +1504,9 @@ impl MenuState {
                 let inp_tx = pad_x + 10.0;
                 let caret_y = y + (inp_h - 15.0) * 0.5;
                 if self.ws_name_input.is_empty() {
-                    canvas.fill_rounded_rect(inp_tx, caret_y, 1.5, 15.0, 0.75, theme.fg_main);
+                    if self.caret_visible {
+                        canvas.fill_rounded_rect(inp_tx, caret_y, 1.5, 15.0, 0.75, theme.fg_main);
+                    }
                     canvas.draw_text_left(
                         text,
                         "Type name + Enter...",
@@ -1478,7 +1528,9 @@ impl MenuState {
                     );
                     let nw = text.measure_width(&self.ws_name_input, 12.5);
                     let caret_x = (inp_tx + nw + 1.0).min(pad_x + inner_w - 10.0);
-                    canvas.fill_rounded_rect(caret_x, caret_y, 1.5, 15.0, 0.75, theme.fg_main);
+                    if self.caret_visible {
+                        canvas.fill_rounded_rect(caret_x, caret_y, 1.5, 15.0, 0.75, theme.fg_main);
+                    }
                 }
                 y += inp_h + 6.0;
 
@@ -1624,6 +1676,56 @@ impl MenuState {
                     h: row_h,
                     list_idx: None,
                     action: MenuHitAction::ToggleWorkspaceShowLayout,
+                });
+                y += row_h + 4.0;
+
+                // Show workspace dividers toggle (Yes / No)
+                let div_hidx = self.hits.len();
+                let div_hov = self.hover_hit == Some(div_hidx);
+                let show_divs = self.shell_config.workspace_show_dividers;
+                canvas.fill_rounded_rect(
+                    pad_x,
+                    y,
+                    inner_w,
+                    row_h,
+                    8.0,
+                    if div_hov { theme.hover_btn } else { theme.dialog },
+                );
+                canvas.draw_text_left(
+                    text,
+                    "Show dividers",
+                    pad_x + 10.0,
+                    y + row_h * 0.5,
+                    12.0,
+                    if div_hov { theme.fg_main } else { theme.fg_soft },
+                    Some(inner_w - 64.0),
+                );
+                let dpx = pad_x + inner_w - pill_w - 8.0;
+                let dpy = y + (row_h - pill_h) * 0.5;
+                canvas.fill_rounded_rect(
+                    dpx,
+                    dpy,
+                    pill_w,
+                    pill_h,
+                    pill_h * 0.5,
+                    if show_divs { theme.active_bg } else { theme.elevated },
+                );
+                canvas.draw_text_center(
+                    text,
+                    if show_divs { "Yes" } else { "No" },
+                    dpx + pill_w * 0.5,
+                    dpy + pill_h * 0.5,
+                    10.5,
+                    if show_divs { theme.fg_dark } else { theme.fg_muted },
+                    None,
+                );
+                self.hits.push(MenuHit {
+                    x: pad_x,
+                    y,
+                    w: inner_w,
+                    h: row_h,
+                    list_idx: None,
+                    action: MenuHitAction::ToggleWorkspaceShowDividers,
                 });
                 y += row_h + 10.0;
 
@@ -2642,7 +2744,7 @@ impl MenuState {
         self.draw_card_frame(&mut canvas, w, total_h as f32, theme);
         canvas.draw_text_left(text, &hdr, pad_x + 8.0, pad_y + 10.0, 11.0, theme.fg_muted, None);
 
-        let app_ico_sz = (18.0 * crate::icons::app_icon_scale_factor()).round().clamp(14.0, 24.0);
+        let app_ico_sz = (18.0 * crate::icons::app_icon_scale_factor()).round().clamp(14.0, 25.0);
         let icon_target_px = (app_ico_sz as u32 * scale.max(1) as u32).max(18);
         let item_w = w - 2.0 * pad_x - if self.max_scroll > 0.0 { 8.0 } else { 0.0 };
         let all_ids: Vec<i64> = self.minimized.iter().map(|c| c.id).collect();
@@ -3098,9 +3200,9 @@ impl MenuState {
         } else if self.wp_tab == WallpaperTab::Layout {
             646
         } else if has_svg_tint {
-            562
+            596
         } else {
-            528
+            562
         };
 
         let tab_y = pad_y + 34.0;
@@ -3110,12 +3212,14 @@ impl MenuState {
         self.card_height = total_h;
 
         // Grid metrics (used only when WallpaperTab::Wallpapers is active)
-        let tint_y = body_y;
+        let folder_h = 28.0f32;
+        let folder_gap = if has_svg_tint { 6.0f32 } else { 8.0f32 };
+        let tint_y = body_y + folder_h + folder_gap; // 120.0
         let tint_h = 30.0f32;
         let search_y = if has_svg_tint {
-            tint_y + tint_h + 6.0
+            tint_y + tint_h + 6.0 // 156.0
         } else {
-            body_y
+            body_y + folder_h + folder_gap // 122.0
         };
         let search_h = 34.0f32;
         let search_gap = 8.0f32;
@@ -3319,6 +3423,114 @@ impl MenuState {
 
         match self.wp_tab {
             WallpaperTab::Wallpapers => {
+                let folder_y = body_y;
+                let reset_w = 26.0f32;
+                let reset_gap = 6.0f32;
+                let btn_w = if self.wp_dir_custom {
+                    inner_w - reset_w - reset_gap
+                } else {
+                    inner_w
+                };
+                let f_hit_idx = self.hits.len();
+                let f_hov = self.hover_hit == Some(f_hit_idx);
+                canvas.fill_rounded_rect(
+                    pad_x,
+                    folder_y,
+                    btn_w,
+                    folder_h,
+                    8.0,
+                    if f_hov { theme.hover_btn } else { theme.popover },
+                );
+                if self.shell_config.inner_border {
+                    canvas.stroke_rounded_rect(
+                        pad_x,
+                        folder_y,
+                        btn_w,
+                        folder_h,
+                        8.0,
+                        1.0,
+                        if f_hov { theme.scrollbar_hover } else { theme.border },
+                    );
+                }
+                draw_icon(
+                    &mut canvas,
+                    UiIcon::Folder,
+                    pad_x + 15.0,
+                    folder_y + folder_h * 0.5,
+                    12.5,
+                    if f_hov { theme.fg_main } else { theme.fg_icon },
+                );
+                let action_lbl = "Choose Folder";
+                let action_w = text.measure_width(action_lbl, 11.5);
+                let max_dir_w = (btn_w - 30.0 - action_w - 18.0).max(60.0);
+                canvas.draw_text_left(
+                    text,
+                    &self.wp_dir_label,
+                    pad_x + 28.0,
+                    folder_y + folder_h * 0.5,
+                    11.5,
+                    if f_hov { theme.fg_main } else { theme.fg_soft },
+                    Some(max_dir_w),
+                );
+                canvas.draw_text_right(
+                    text,
+                    action_lbl,
+                    pad_x + btn_w - 10.0,
+                    folder_y + folder_h * 0.5,
+                    11.5,
+                    if f_hov { theme.fg_main } else { theme.active_bg },
+                );
+                self.hits.push(MenuHit {
+                    x: pad_x,
+                    y: folder_y,
+                    w: btn_w,
+                    h: folder_h,
+                    list_idx: None,
+                    action: MenuHitAction::PickWallpaperDir,
+                });
+
+                if self.wp_dir_custom {
+                    let rx = pad_x + btn_w + reset_gap;
+                    let r_idx = self.hits.len();
+                    let r_hov = self.hover_hit == Some(r_idx);
+                    canvas.fill_rounded_rect(
+                        rx,
+                        folder_y,
+                        reset_w,
+                        folder_h,
+                        8.0,
+                        if r_hov { theme.hover_btn } else { theme.popover },
+                    );
+                    if self.shell_config.inner_border {
+                        canvas.stroke_rounded_rect(
+                            rx,
+                            folder_y,
+                            reset_w,
+                            folder_h,
+                            8.0,
+                            1.0,
+                            if r_hov { theme.scrollbar_hover } else { theme.border },
+                        );
+                    }
+                    canvas.draw_text_center(
+                        text,
+                        "×",
+                        rx + reset_w * 0.5,
+                        folder_y + folder_h * 0.5,
+                        13.5,
+                        if r_hov { theme.fg_main } else { theme.fg_soft },
+                        None,
+                    );
+                    self.hits.push(MenuHit {
+                        x: rx,
+                        y: folder_y,
+                        w: reset_w,
+                        h: folder_h,
+                        list_idx: None,
+                        action: MenuHitAction::ResetWallpaperDir,
+                    });
+                }
+
                 if has_svg_tint {
                     canvas.fill_rounded_rect(pad_x, tint_y, inner_w, tint_h, 8.0, theme.dialog);
                     if self.shell_config.inner_border {
@@ -4153,7 +4365,7 @@ impl MenuState {
                     theme,
                 ));
 
-                let ais_pct = self.shell_config.app_icon_scale.clamp(60, 125);
+                let ais_pct = self.shell_config.app_icon_scale.clamp(60, 140);
                 self.app_icon_scale_slider = Some(Self::draw_design_slider(
                     &mut canvas,
                     text,
@@ -4162,7 +4374,7 @@ impl MenuState {
                     tri_w,
                     "App Icons",
                     &format!("{ais_pct}%"),
-                    ((ais_pct - 60) as f32) / 65.0,
+                    ((ais_pct - 60) as f32) / 80.0,
                     true,
                     theme,
                 ));
@@ -4492,10 +4704,11 @@ impl MenuState {
 
                 let opt_y = c2_y + 144.0;
                 canvas.draw_text_left(text, "Options", in_x + 2.0, opt_y + 14.0, 12.0, theme.fg_soft, None);
-                let opt_w = (((in_x + in_w) - chips_x - chip_gap) / 2.0).floor();
+                let opt_w = (((in_x + in_w) - chips_x - 2.0 * chip_gap) / 3.0).floor();
                 for (oi, (lbl, act_on, opt_act)) in [
                     ("Goth Corners", self.shell_config.goth_corners, MenuHitAction::ToggleGothCorners),
                     ("Auto-Hide", self.shell_config.bar_auto_hide, MenuHitAction::ToggleBarAutoHide),
+                    ("WS Dividers", self.shell_config.workspace_show_dividers, MenuHitAction::ToggleWorkspaceShowDividers),
                 ]
                 .into_iter()
                 .enumerate()
@@ -4675,6 +4888,7 @@ impl MenuState {
         if keysym_name == "Escape" {
             return MenuEventResult::Close;
         }
+        self.reset_caret_blink();
 
         let wp_grid_active = kind == MenuKind::Wallpaper && self.wp_tab == WallpaperTab::Wallpapers;
         let ws_name_active = kind == MenuKind::Layout && self.layout_tab == LayoutTab::Workspaces;
@@ -5110,9 +5324,9 @@ impl MenuState {
                 let real_x = aisl.x + 6.0;
                 let real_w = (aisl.w - 12.0).max(1.0);
                 let frac = ((x - real_x) / real_w).clamp(0.0, 1.0);
-                let ais = (60.0 + frac * 65.0).round() as u8;
+                let ais = (60.0 + frac * 80.0).round() as u8;
                 let stepped = ((ais + 2) / 5) * 5;
-                let ais_clamped = stepped.clamp(60, 125);
+                let ais_clamped = stepped.clamp(60, 140);
                 if self.shell_config.app_icon_scale != ais_clamped {
                     self.shell_config.app_icon_scale = ais_clamped;
                     save_shell_config(&self.shell_config);
@@ -5434,6 +5648,7 @@ impl MenuState {
                     self.layout_tab = tab;
                     self.scroll_y = 0.0;
                     self.hover_hit = None;
+                    self.reset_caret_blink();
                     if tab == LayoutTab::Workspaces {
                         let mon = self.active_layout_connector();
                         self.ws_name_input = self
@@ -5515,6 +5730,25 @@ impl MenuState {
                 self.shell_config.workspace_show_layout = !self.shell_config.workspace_show_layout;
                 save_shell_config(&self.shell_config);
                 MenuEventResult::ApplyBarLayout
+            }
+            MenuHitAction::ToggleWorkspaceShowDividers => {
+                self.shell_config.workspace_show_dividers = !self.shell_config.workspace_show_dividers;
+                save_shell_config(&self.shell_config);
+                MenuEventResult::ApplyBarLayout
+            }
+            MenuHitAction::PickWallpaperDir => MenuEventResult::PickWallpaperDir,
+            MenuHitAction::ResetWallpaperDir => {
+                set_custom_wallpaper_dir(None);
+                let (lbl, cust) = active_wallpaper_dir_display();
+                self.wp_dir_label = lbl;
+                self.wp_dir_custom = cust;
+                self.wallpapers = list_wallpapers();
+                self.thumbs.clear();
+                self.thumbs_pending.clear();
+                self.scroll_y = 0.0;
+                self.selected_idx = 0;
+                self.request_missing_thumbs(bg_tx);
+                MenuEventResult::Redraw
             }
             MenuHitAction::PowerAction(op) => {
                 match op {
@@ -5721,6 +5955,7 @@ impl MenuState {
                     self.wp_tab = tab;
                     self.scroll_y = 0.0;
                     self.hover_hit = None;
+                    self.reset_caret_blink();
                     self.stop_slider_drag();
                     return MenuEventResult::Redraw;
                 }

@@ -4,7 +4,23 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MANGO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 STATE_FILE="$MANGO_DIR/current-wallpaper"
-WALLPAPER_DIR="${MANGO_WALLPAPER_DIR:-$MANGO_DIR/wallpapers}"
+DIR_FILE="$MANGO_DIR/wallpaper-dir"
+CUSTOM_WP_DIR=""
+if [ -f "$DIR_FILE" ]; then
+    CUSTOM_WP_DIR="$(tr -d '\r\n' < "$DIR_FILE")"
+    if [ "$CUSTOM_WP_DIR" = "~" ]; then
+        CUSTOM_WP_DIR="$HOME"
+    elif [[ "$CUSTOM_WP_DIR" == "~/"* ]]; then
+        CUSTOM_WP_DIR="$HOME/${CUSTOM_WP_DIR:2}"
+    fi
+fi
+if [ -n "${MANGO_WALLPAPER_DIR:-}" ]; then
+    WALLPAPER_DIR="$MANGO_WALLPAPER_DIR"
+elif [ -n "$CUSTOM_WP_DIR" ] && [ -d "$CUSTOM_WP_DIR" ]; then
+    WALLPAPER_DIR="$CUSTOM_WP_DIR"
+else
+    WALLPAPER_DIR="$MANGO_DIR/wallpapers"
+fi
 DEFAULT_WP="$MANGO_DIR/wallpapers/mango-lofi-fireplace-cabin.jpg"
 LOCK_FILE="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/mango-wallpaper.lock"
 

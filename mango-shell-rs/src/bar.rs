@@ -160,11 +160,17 @@ fn dock_item_bg(item: &DockItem, hovered: bool, is_dragged: bool, theme: &Theme)
     }
 }
 
-fn dock_slot_metrics(dock_size: u8, pill_cross: f32, min_pill_along: f32, app_icon_scale: f32) -> (f32, f32) {
+fn dock_slot_metrics(
+    dock_size: u8,
+    pill_cross: f32,
+    bar_cross: f32,
+    min_pill_along: f32,
+    app_icon_scale: f32,
+) -> (f32, f32) {
     let base_icon = (dock_size.clamp(20, 36) as f32).min((pill_cross - 4.0).max(14.0));
-    let max_fit = (pill_cross - 2.0).max(14.0);
+    let max_fit = (pill_cross * 1.14).round().min((bar_cross - 4.0).max(14.0));
     let icon_sz = (base_icon * app_icon_scale).round().clamp(12.0, max_fit);
-    let pill_along = (icon_sz + 4.0).max(min_pill_along);
+    let pill_along = (icon_sz + 4.0).min(pill_cross).max(min_pill_along);
     (icon_sz, pill_along)
 }
 
@@ -541,6 +547,7 @@ pub fn render_bar(
     workspace_order: &[i32],
     workspace_show_numbers: bool,
     workspace_show_layout: bool,
+    workspace_show_dividers: bool,
     dock_items: &[DockItem],
     status: &BarSharedStatus,
     media: Option<&MediaStatus>,
@@ -573,6 +580,7 @@ pub fn render_bar(
             workspace_order,
             workspace_show_numbers,
             workspace_show_layout,
+            workspace_show_dividers,
             dock_items,
             status,
             media,
@@ -605,6 +613,7 @@ pub fn render_bar(
         workspace_order,
         workspace_show_numbers,
         workspace_show_layout,
+        workspace_show_dividers,
         dock_items,
         status,
         media,
@@ -639,6 +648,7 @@ fn render_bar_horizontal(
     workspace_order: &[i32],
     workspace_show_numbers: bool,
     workspace_show_layout: bool,
+    workspace_show_dividers: bool,
     dock_items: &[DockItem],
     status: &BarSharedStatus,
     media: Option<&MediaStatus>,
@@ -673,7 +683,8 @@ fn render_bar_horizontal(
     let gap = (pad_x * 0.55).round().clamp(3.0, 9.0);
     let ico_sz = BAR_ICON_SIZE * crate::icons::icon_scale_factor();
     let icon_pill_w = (ico_sz + 2.0 * pad_x).ceil().max(square_w);
-    let (dock_icon_sz, dock_pill_w) = dock_slot_metrics(dock_size, pill_h, square_w, crate::icons::app_icon_scale_factor());
+    let (dock_icon_sz, dock_pill_w) =
+        dock_slot_metrics(dock_size, pill_h, h, square_w, crate::icons::app_icon_scale_factor());
     let rad_px = border_radius.min(24) as f32;
     let pill_r = (rad_px * 0.72).min(pill_h * 0.5);
     let slot_r = (pill_r - 2.0).max(0.0);
@@ -738,7 +749,7 @@ fn render_bar_horizontal(
     };
 
     let ws_pad = 2.0f32;
-    let ws_gap = 2.0f32;
+    let ws_gap = if workspace_show_dividers { 7.0f32 } else { 2.0f32 };
     let ws_y = pill_y + 2.0;
     let n_tags = visible_tags.len();
     let div_w = 7.0f32;
@@ -869,6 +880,9 @@ fn render_bar_horizontal(
         cur_x += entry_w;
 
         if i + 1 < n_tags {
+            if workspace_show_dividers {
+                canvas.fill_rounded_rect(cur_x + 3.0, cy - 6.0, 1.0, 12.0, 0.5, theme.border);
+            }
             cur_x += ws_gap;
         }
     }
@@ -1199,6 +1213,7 @@ fn render_bar_vertical(
     workspace_order: &[i32],
     _workspace_show_numbers: bool,
     workspace_show_layout: bool,
+    workspace_show_dividers: bool,
     dock_items: &[DockItem],
     status: &BarSharedStatus,
     media: Option<&MediaStatus>,
@@ -1234,6 +1249,7 @@ fn render_bar_vertical(
     let (dock_icon_sz, dock_pill_h) = dock_slot_metrics(
         dock_size,
         pill_w,
+        w,
         pill_w.min((w - 10.0).max(24.0)),
         crate::icons::app_icon_scale_factor(),
     );
@@ -1259,7 +1275,7 @@ fn render_bar_vertical(
     };
 
     let ws_pad = 2.0f32;
-    let ws_gap = 2.0f32;
+    let ws_gap = if workspace_show_dividers { 7.0f32 } else { 2.0f32 };
     let ws_x = pill_x + 2.0;
     let n_tags = visible_tags.len();
     let div_h = 7.0f32;
@@ -1386,6 +1402,9 @@ fn render_bar_vertical(
         cur_y += ws_slot;
 
         if i + 1 < n_tags {
+            if workspace_show_dividers {
+                canvas.fill_rounded_rect(cx - 6.0, cur_y + 3.0, 12.0, 1.0, 0.5, theme.border);
+            }
             cur_y += ws_gap;
         }
     }
@@ -1760,9 +1779,9 @@ mod tests {
 
     #[test]
     fn dock_slot_metrics_fits_icons_inside_pill() {
-        assert_eq!(dock_slot_metrics(36, 29.0, 29.0, 1.0), (25.0, 29.0));
-        assert_eq!(dock_slot_metrics(36, 29.0, 29.0, 0.8), (20.0, 29.0));
-        assert_eq!(dock_slot_metrics(36, 29.0, 29.0, 1.25), (27.0, 31.0));
-        assert_eq!(dock_slot_metrics(36, 41.0, 39.0, 1.0), (36.0, 40.0));
+        assert_eq!(dock_slot_metrics(36, 29.0, 49.0, 29.0, 1.0), (25.0, 29.0));
+        assert_eq!(dock_slot_metrics(36, 29.0, 49.0, 29.0, 0.8), (20.0, 29.0));
+        assert_eq!(dock_slot_metrics(36, 29.0, 49.0, 29.0, 1.35), (33.0, 29.0));
+        assert_eq!(dock_slot_metrics(36, 41.0, 49.0, 39.0, 1.0), (36.0, 40.0));
     }
 }

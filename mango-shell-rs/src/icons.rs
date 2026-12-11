@@ -73,7 +73,7 @@ pub fn icon_scale_factor() -> f32 {
 }
 
 pub fn set_app_icon_scale_pct(pct: u8) {
-    APP_ICON_SCALE_PCT.store(pct.clamp(60, 125), Ordering::Relaxed);
+    APP_ICON_SCALE_PCT.store(pct.clamp(60, 140), Ordering::Relaxed);
 }
 
 pub fn app_icon_scale_factor() -> f32 {
