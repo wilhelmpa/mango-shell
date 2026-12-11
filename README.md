@@ -64,6 +64,7 @@ Useful installer flags:
 | :--- | :--- |
 | `--no-pkgs` | Skip distro package installation |
 | `--no-build` | Skip `cargo build --release` |
+| `--no-icons` | Skip downloading Colloid-Nord base icons if missing |
 | `--with-webapps` | Also install GPU frameless WebApps (`brave-origin`, `brave-browser`, `chromium`, or `google-chrome`) |
 
 After installation:
@@ -183,7 +184,7 @@ Trackpad gestures (`3-finger` workspace swipe/overview, `4-finger` directional f
 │   ├── idle.sh                  # DPMS & idle timeout manager (swayidle)
 │   ├── power-menu.sh            # Standalone fuzzel power menu fallback
 │   └── power-profile.sh         # power-profiles-daemon CLI & fuzzel wrapper
-├── dotfiles/                    # Tracked GTK3, GTK4, Colloid-Grey-Dark-Nord, Ghostty & Mako configs
+├── dotfiles/                    # Tracked GTK3, GTK4, Colloid-Grey-Dark-Nord, Colloid-Nord-Yaru-Blue icons, Ghostty & Mako configs
 ├── wallpapers/                  # 32 bundled 4K raster wallpapers + 12 tintable SVGs (wallpapers/svg/)
 └── webapps/
     └── install-webapps.sh       # Frameless Wayland GPU WebApp installer

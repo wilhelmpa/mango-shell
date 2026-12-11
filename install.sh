@@ -6,12 +6,14 @@ REPO_DIR="$(cd -- "$(dirname -- "$0")" && pwd)"
 INSTALL_PKGS=1
 BUILD_SHELL=1
 INSTALL_WEBAPPS=0
+INSTALL_ICONS=1
 
 usage() {
   cat <<'EOF'
 Usage: ./install.sh [options]
   --no-pkgs        Skip system package installation
   --no-build       Skip building mango-shell-rs
+  --no-icons       Skip downloading Colloid-Nord base icon theme if missing
   --with-webapps   Also install frameless GPU WebApps (YouTube, Gmail, Calendar, WhatsApp, Docs/Sheets/Slides)
   -h, --help       Show this help
 EOF
@@ -21,6 +23,7 @@ for arg in "$@"; do
   case "$arg" in
     --no-pkgs) INSTALL_PKGS=0 ;;
     --no-build) BUILD_SHELL=0 ;;
+    --no-icons) INSTALL_ICONS=0 ;;
     --with-webapps) INSTALL_WEBAPPS=1 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $arg" >&2; usage >&2; exit 2 ;;
@@ -54,7 +57,7 @@ install_packages() {
     arch)
       sudo pacman -S --needed --noconfirm \
         rustup swaybg mako swayidle wireplumber pipewire grim wl-clipboard \
-        wf-recorder glib2 ddcutil power-profiles-daemon playerctl \
+        wf-recorder glib2 ddcutil power-profiles-daemon playerctl networkmanager \
         lxqt-policykit python imagemagick xdg-user-dirs xdg-utils
       if ! command -v cargo >/dev/null 2>&1 && command -v rustup >/dev/null 2>&1; then
         rustup default stable
@@ -66,7 +69,7 @@ install_packages() {
     fedora)
       sudo dnf install -y \
         cargo rust swaybg mako swayidle wireplumber pipewire grim wl-clipboard \
-        wf-recorder glib2 ddcutil power-profiles-daemon playerctl \
+        wf-recorder glib2 ddcutil power-profiles-daemon playerctl NetworkManager \
         lxqt-policykit python3 ImageMagick xdg-user-dirs xdg-utils gtk4 gtk3
       ;;
     debian)
@@ -74,13 +77,13 @@ install_packages() {
       sudo apt-get install -y \
         cargo rustc swaybg mako-notifier swayidle wireplumber pipewire \
         grim wl-clipboard wf-recorder libglib2.0-bin ddcutil \
-        power-profiles-daemon playerctl lxqt-policykit python3 \
+        power-profiles-daemon playerctl network-manager lxqt-policykit python3 \
         imagemagick xdg-user-dirs xdg-utils libgtk-3-0
       ;;
     opensuse)
       sudo zypper install -y \
         cargo rust swaybg mako swayidle wireplumber pipewire grim wl-clipboard \
-        glib2-tools ddcutil power-profiles-daemon playerctl \
+        glib2-tools ddcutil power-profiles-daemon playerctl NetworkManager \
         lxqt-policykit python3 ImageMagick xdg-user-dirs xdg-utils
       ;;
     *)
@@ -89,8 +92,33 @@ install_packages() {
   esac
 }
 
+install_colloid_base_icons() {
+  local base_dir="$HOME/.local/share/icons/Colloid-Nord"
+  if [ -d "$base_dir" ]; then
+    return 0
+  fi
+  if ! command -v git >/dev/null 2>&1; then
+    echo "Note: git not found — skipping Colloid-Nord base icon download." >&2
+    return 0
+  fi
+  echo "==> Installing Colloid-Nord base icon theme into ~/.local/share/icons/ ..."
+  local tmp_dir
+  tmp_dir="$(mktemp -d)"
+  if git clone --depth 1 https://github.com/vinceliuice/Colloid-icon-theme.git "$tmp_dir/Colloid-icon-theme"; then
+    mkdir -p "$HOME/.local/share/icons"
+    (cd "$tmp_dir/Colloid-icon-theme" && ./install.sh -t default -s nord -d "$HOME/.local/share/icons") || true
+  else
+    echo "Warning: Failed to clone Colloid-icon-theme; custom Colloid-Nord-Yaru-Blue overlay will still be installed." >&2
+  fi
+  rm -rf "$tmp_dir"
+}
+
 if [ "$INSTALL_PKGS" -eq 1 ]; then
   install_packages "$(detect_distro)"
+fi
+
+if [ "$INSTALL_ICONS" -eq 1 ]; then
+  install_colloid_base_icons
 fi
 
 echo "==> Setting permissions & restoring themes ..."
@@ -118,8 +146,7 @@ Installation complete!
 Next steps:
   1. Check your monitors (wlr-randr or mmsg get all-monitors) and update monitor_rule in:
      $REPO_DIR/config.conf
-  2. If not already installed, place your Colloid icon theme (e.g. Colloid-Nord-Yaru-Blue) in ~/.local/share/icons/.
-  3. Reload compositor & start shell:
+  2. Reload compositor & start shell:
      mmsg dispatch reload_config
      "$REPO_DIR/scripts/mango-shell" restart
 EOF

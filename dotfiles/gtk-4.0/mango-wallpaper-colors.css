@@ -3,8 +3,8 @@
 @define-color wp_win_bg rgba(0, 0, 0, 0.50);
 @define-color wp_fg_main #ffffff;
 @define-color wp_fg_muted #bdbdbd;
-@define-color wp_dialog #141414;
+@define-color wp_dialog #1a1a1a;
 @define-color wp_popover #1a1a1a;
-@define-color wp_thumb #141414;
+@define-color wp_thumb #1a1a1a;
 @define-color wp_elevated #292929;
 @define-color wp_card_bg rgba(255, 255, 255, 0.05);

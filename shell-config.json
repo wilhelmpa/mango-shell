@@ -31,7 +31,7 @@
   "border_custom_color": false,
   "border_hue": 360,
   "border_sat": 0,
-  "folder_accent_custom": true,
+  "folder_accent_custom": false,
   "folder_accent_hue": 0,
   "folder_accent_sat": 0,
   "widget_padding": 7,

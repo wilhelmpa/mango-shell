@@ -1871,7 +1871,7 @@ pub struct ShellConfig {
     pub border_hue: u16,
     #[serde(default)]
     pub border_sat: u8,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub folder_accent_custom: bool,
     #[serde(default = "default_folder_accent_hue")]
     pub folder_accent_hue: u16,
@@ -1977,7 +1977,7 @@ impl Default for ShellConfig {
             border_custom_color: false,
             border_hue: 360,
             border_sat: 0,
-            folder_accent_custom: true,
+            folder_accent_custom: false,
             folder_accent_hue: 0,
             folder_accent_sat: 0,
             widget_padding: 7,
