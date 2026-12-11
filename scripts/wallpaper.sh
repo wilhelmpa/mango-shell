@@ -62,10 +62,11 @@ apply_wallpaper() {
 
     exec 9>&-
 
+    if [ -x "$SCRIPT_DIR/mango-shell" ]; then
+        setsid -f "$SCRIPT_DIR/mango-shell" reload-theme </dev/null >/dev/null 2>&1
+    fi
     if [ ! -f "$MANGO_DIR/disable-wallpaper-theme" ] && [ -x "$SCRIPT_DIR/wallpaper-theme.py" ]; then
         setsid -f "$SCRIPT_DIR/wallpaper-theme.py" apply "$resolved" </dev/null >/dev/null 2>&1
-    elif [ -x "$SCRIPT_DIR/mango-shell" ]; then
-        setsid -f "$SCRIPT_DIR/mango-shell" reload-theme </dev/null >/dev/null 2>&1
     fi
 }
 

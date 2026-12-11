@@ -3027,6 +3027,9 @@ impl AppState {
                 if !dragging && self.menu.shell_config.window_sync_bar {
                     self.sync_mango_window_style();
                 }
+                if !dragging && self.menu.shell_config.folder_accent_from_wallpaper {
+                    self.sync_folder_accent();
+                }
             }
             MenuEventResult::ApplyBarLayout => {
                 self.reconfigure_all_bars();
@@ -5999,6 +6002,10 @@ fn handle_bg_message(msg: BgMessage, state: &mut AppState) {
             state.mark_all_bars_dirty();
             state.redraw_dirty_bars();
             state.request_desktop_redraw();
+            if let Some(ref mut mo) = state.menu_overlay {
+                mo.dirty = true;
+            }
+            state.redraw_menu();
         }
         BgMessage::FanChanged => {
             state.menu.fan_busy = false;
