@@ -996,7 +996,7 @@ impl AppState {
         }
         match action {
             HotCornerAction::WorkspaceOverview => {
-                mmsg_dispatch(&["toggleworkspaceoverview,scroll_all"]);
+                mmsg_dispatch(&["toggleworkspaceoverview,all"]);
             }
             HotCornerAction::ShowDesktop => {
                 self.toggle_show_desktop(connector);
