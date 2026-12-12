@@ -4,6 +4,7 @@
 ![Wayland](https://img.shields.io/badge/Wayland-wlr--layer--shell-blue?style=flat-square&logo=wayland)
 ![Compositor](https://img.shields.io/badge/MangoWM-0.19.13-7aa2f7?style=flat-square)
 ![Linux](https://img.shields.io/badge/Linux-Arch%20%7C%20Fedora%20%7C%20Debian%20%7C%20openSUSE-informational?style=flat-square&logo=linux)
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg?style=flat-square)](LICENSE)
 
 A lightweight, GPU-conscious **standalone Wayland Desktop Shell, Panel & Dock** for [MangoWM](https://github.com/mangowm/mango), written in **Rust** around a single `calloop` + `smithay-client-toolkit` event-loop daemon (`mango-shell-rs`). Combines a configurable layer-shell bar & workspace switcher, app launcher, multi-monitor Display/Scale/Night Light controls, PipeWire audio mixer, NetworkManager UI, desktop icons, compositor blur/theme sync, custom 4K wallpapers, and bundled MangoWM patches.
 
@@ -208,6 +209,7 @@ Trackpad gestures (`3-finger` workspace swipe/overview, `4-finger` directional f
 .
 ├── config.conf                  # MangoWM compositor, monitor, blur, gesture & keybind config
 ├── install.sh                   # Standalone distro-agnostic installer (Arch, Fedora, Debian, openSUSE)
+├── LICENSE                      # GNU General Public License v3.0 (GPL-3.0)
 ├── THIRD_PARTY_LICENSES.md      # Attribution & licenses for bundled Colloid (GPL-3.0) and Yaru (CC BY-SA 4.0) assets
 ├── patches/
 │   ├── mangowm-0.19.13-minimize-dir.patch      # Bar-edge-aware minimize animation patch
@@ -253,9 +255,11 @@ Trackpad gestures (`3-finger` workspace swipe/overview, `4-finger` directional f
 
 ---
 
-## Licenses & Third-Party Attribution
+## License & Third-Party Attribution
 
-Bundled and automatically installed theme assets comply with their upstream open-source licenses (see [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md) for full details and modification notes):
+`mango-shell` is licensed under the **[GNU General Public License v3.0 (GPL-3.0)](LICENSE)**.
+
+Bundled and automatically installed third-party theme assets follow their upstream open-source licenses (see [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md) for full details and modification notes):
 
 - **Colloid GTK & Icon Theme** (`dotfiles/themes/Colloid-Grey-Dark-Nord`, `dotfiles/gtk-4.0/colloid-grey-nord`, `Colloid-Nord` base icons): **GNU GPL-3.0** by [vinceliuice](https://github.com/vinceliuice).
 - **Ubuntu Yaru Icons** (Yaru Blue Dark `places` & matching file-manager icons adapted in `dotfiles/icons/Colloid-Nord-Yaru-Blue`): **CC BY-SA 4.0** by Canonical Ltd. / Ubuntu Yaru Team ([ubuntu/yaru](https://github.com/ubuntu/yaru)).
