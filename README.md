@@ -52,7 +52,7 @@ A lightweight, GPU-conscious **standalone Wayland Desktop Shell, Panel & Dock** 
 - [MangoWM](https://github.com/mangowm/mango) (`mango`, `mmsg`; optionally built with bundled shell patches via `--with-mango-patches`)
 - **Rust** toolchain (`cargo` / `rustc`) to build `mango-shell-rs`
 - Runtime utilities: `swaybg`, `mako`, `swayidle`, `wireplumber`, `pipewire`, `grim`, `wl-clipboard`, `wf-recorder`, `ddcutil`, `power-profiles-daemon`, `playerctl`, `lxqt-policykit`, `python3`, `imagemagick`, `xdg-utils`
-- Optional: **Ghostty**, **Brave Origin / Brave / Chromium** (for WebApps), **Colloid-Nord-Yaru-Blue** icons in `~/.local/share/icons/`
+- Optional: **Ghostty**, **Brave Origin / Brave / Chromium** (for WebApps). The custom **Colloid-Nord-Yaru-Blue** icon overlay and **Colloid-Grey-Dark-Nord** GTK3/GTK4 theme are bundled directly in [`dotfiles/`](dotfiles/) and deployed automatically by `./install.sh` (which also installs the upstream `Colloid-Nord` base icon theme).
 
 ---
 
@@ -208,6 +208,7 @@ Trackpad gestures (`3-finger` workspace swipe/overview, `4-finger` directional f
 .
 ├── config.conf                  # MangoWM compositor, monitor, blur, gesture & keybind config
 ├── install.sh                   # Standalone distro-agnostic installer (Arch, Fedora, Debian, openSUSE)
+├── THIRD_PARTY_LICENSES.md      # Attribution & licenses for bundled Colloid (GPL-3.0) and Yaru (CC BY-SA 4.0) assets
 ├── patches/
 │   ├── mangowm-0.19.13-minimize-dir.patch      # Bar-edge-aware minimize animation patch
 │   └── mangowm-0.19.13-overview-workarea.patch # Work-area 3x3 overview layout & projection patch
@@ -249,6 +250,15 @@ Trackpad gestures (`3-finger` workspace swipe/overview, `4-finger` directional f
 └── webapps/
     └── install-webapps.sh       # Frameless Wayland GPU WebApp installer
 ```
+
+---
+
+## Licenses & Third-Party Attribution
+
+Bundled and automatically installed theme assets comply with their upstream open-source licenses (see [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md) for full details and modification notes):
+
+- **Colloid GTK & Icon Theme** (`dotfiles/themes/Colloid-Grey-Dark-Nord`, `dotfiles/gtk-4.0/colloid-grey-nord`, `Colloid-Nord` base icons): **GNU GPL-3.0** by [vinceliuice](https://github.com/vinceliuice).
+- **Ubuntu Yaru Icons** (Yaru Blue Dark `places` & matching file-manager icons adapted in `dotfiles/icons/Colloid-Nord-Yaru-Blue`): **CC BY-SA 4.0** by Canonical Ltd. / Ubuntu Yaru Team ([ubuntu/yaru](https://github.com/ubuntu/yaru)).
 
 ---
 

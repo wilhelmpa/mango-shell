@@ -33,6 +33,32 @@ ICON_BACKUP="$HOME/.local/share/icons/.Colloid-Nord-Yaru-Blue-places-orig"
 if [ -d "$DOTFILES_DIR/icons/Colloid-Nord-Yaru-Blue" ]; then
   mkdir -p "$ICON_DST"
   cp -a "$DOTFILES_DIR/icons/Colloid-Nord-Yaru-Blue/." "$ICON_DST/"
+  if [ -d "$HOME/.local/share/icons/Colloid-Nord-Light" ]; then
+    for ctx in actions categories devices emblems mimetypes; do
+      if [ -d "$HOME/.local/share/icons/Colloid-Nord-Light/$ctx" ] && [ ! -e "$ICON_DST/$ctx" ] && [ ! -L "$ICON_DST/$ctx" ]; then
+        ln -s "../Colloid-Nord-Light/$ctx" "$ICON_DST/$ctx"
+      fi
+    done
+    mkdir -p "$ICON_DST/places" "$ICON_DST/apps"
+    if [ -d "$HOME/.local/share/icons/Colloid-Nord-Light/places/symbolic" ] && [ ! -e "$ICON_DST/places/symbolic" ] && [ ! -L "$ICON_DST/places/symbolic" ]; then
+      ln -s "../../Colloid-Nord-Light/places/symbolic" "$ICON_DST/places/symbolic"
+    fi
+    if [ -d "$HOME/.local/share/icons/Colloid-Nord-Light/apps/symbolic" ] && [ ! -e "$ICON_DST/apps/symbolic" ] && [ ! -L "$ICON_DST/apps/symbolic" ]; then
+      ln -s "../../Colloid-Nord-Light/apps/symbolic" "$ICON_DST/apps/symbolic"
+    fi
+  fi
+  if [ -d "$HOME/.local/share/icons/Colloid-Nord-Dark/status" ] && [ ! -e "$ICON_DST/status" ] && [ ! -L "$ICON_DST/status" ]; then
+    ln -s "../Colloid-Nord-Dark/status" "$ICON_DST/status"
+  fi
+  for ctx in actions apps categories devices emblems mimetypes places status; do
+    if [ -e "$ICON_DST/$ctx" ]; then
+      for scale in 2x 3x; do
+        if [ ! -e "$ICON_DST/$ctx@$scale" ] && [ ! -L "$ICON_DST/$ctx@$scale" ]; then
+          ln -s "$ctx" "$ICON_DST/$ctx@$scale"
+        fi
+      done
+    fi
+  done
   if [ -d "$ICON_BACKUP" ]; then
     mkdir -p "$ICON_BACKUP/apps/scalable" "$ICON_BACKUP/apps/22"
     [ -f "$ICON_DST/apps/scalable/file-manager.svg" ] && cp -a "$ICON_DST/apps/scalable/file-manager.svg" "$ICON_BACKUP/apps/scalable/file-manager.svg"
