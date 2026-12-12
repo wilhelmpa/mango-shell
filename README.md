@@ -57,16 +57,21 @@ A lightweight, GPU-conscious **standalone Wayland Desktop Shell, Panel & Dock** 
 
 ---
 
-## Quick Start & Installation
+## Quick Start & Safe Installation
+
+> **Non-Destructive & Reversible by Design:** `mango-shell` never silently clobbers your existing desktop setup.
+> - **Automatic Backups:** Before applying any theme, icon, Ghostty, Mako, WebApp, or `gsettings` change, [`install.sh`](install.sh) and [`scripts/restore-theme.sh`](scripts/restore-theme.sh) snapshot your existing files and original `gsettings` values into `~/.local/state/mango-shell/backups/<timestamp>/`.
+> - **File-Level Precision:** Only the specific theme/config files managed by `mango-shell` are touched — unrelated files inside `~/.config/gtk-4.0`, `~/.config/ghostty/themes`, your browser profiles, and distro packages are left completely untouched.
+> - **Choose Your Scope:** Pick **Full Setup**, **Shell Only (`--minimal`)** (installs packages & builds `mango-shell-rs` without altering any GTK/icon/Ghostty/Mako configs), or **Custom** component-by-component selection.
 
 ### Prerequisites
 
-- A **Wayland** session running **[MangoWM](https://github.com/mangowm/mango)** (`mango`, `mmsg`; optionally built with the bundled workspace/minimize patches via `--with-mango-patches`)
+- A **Wayland** session running **[MangoWM](https://github.com/mangowm/mango)** (`mango`, `mmsg`; optionally built with the bundled workspace/minimize patches via `--with-mango-patches` or **Full Setup**)
 - **Rust** toolchain (`cargo` / `rustc`) and standard Wayland desktop utilities (`install.sh` installs these automatically on supported distributions)
 
-### Step 1 — Clone & Run the Automated Installer
+### Step 1 — Clone & Run the Interactive Installer
 
-[`install.sh`](install.sh) auto-detects **Arch / CachyOS / EndeavourOS / Manjaro**, **Fedora / Nobara**, **Debian / Ubuntu / Pop!_OS / Linux Mint**, and **openSUSE (Tumbleweed / Leap)**, installs required packages, fetches the base **Colloid-Nord** icon theme (if missing), deploys GTK3/GTK4/Ghostty/Mako theme dotfiles, and compiles `mango-shell-rs --release`:
+[`install.sh`](install.sh) auto-detects **Arch / CachyOS / EndeavourOS / Manjaro**, **Fedora / Nobara**, **Debian / Ubuntu / Pop!_OS / Linux Mint**, and **openSUSE (Tumbleweed / Leap)**:
 
 ```bash
 git clone https://github.com/wilhelmpa/mango-shell.git ~/.config/mango
@@ -74,17 +79,51 @@ cd ~/.config/mango
 ./install.sh
 ```
 
-> **Note:** On Arch-based distros, install `mango` / `mangowm` first if not already present (for example via AUR: `paru -S mangowm-git`), or pass `--with-mango-patches` to compile patched MangoWM `0.19.13` directly into `/usr/local/bin`.
+When run in a terminal, `./install.sh` launches an interactive menu:
+
+1. **Full mango-shell Setup (Recommended)** — Distro packages, `mango-shell-rs` release binary, patched MangoWM `0.19.13` (`/usr/local/bin`), `Colloid-Nord` + `Colloid-Nord-Yaru-Blue` icons, GTK3/GTK4/Ghostty/Mako themes + `gsettings` sync, and optional GPU WebApps.
+2. **Shell Only (Minimal)** — Distro packages and Rust release build only. Leaves all your existing GTK/icon/terminal/notification configs and `gsettings` completely untouched.
+3. **Custom Selection** — Prompt `[Y/n]` / `[y/N]` for every component individually.
+
+For non-interactive / scripted installs:
+
+```bash
+./install.sh --full       # Non-interactive full setup (mirrors the reference desktop setup)
+./install.sh --minimal    # Non-interactive shell-only install (no theme/icon/gsettings changes)
+```
+
+> **Note:** On Arch-based distros, install `mango` / `mangowm` first if not already present (for example via AUR: `paru -S mangowm-git`), or choose **Full Setup** / `--with-mango-patches` to compile patched MangoWM `0.19.13` directly into `/usr/local/bin` without overwriting `/usr/bin/mango`.
 
 ### Installer Options
 
 | Flag | Description |
 | :--- | :--- |
-| `--no-pkgs` | Skip system package installation (use existing system tools) |
+| `--interactive` | Force interactive mode selection (*Full* / *Minimal* / *Custom*) |
+| `--full` | Non-interactive full setup (packages, build, patched MangoWM, icons, GTK/Ghostty/Mako, `gsettings`) |
+| `--minimal`, `--shell-only` | Non-interactive minimal setup (packages + Rust build only; zero theme or `gsettings` changes) |
+| `-y`, `--yes` | Run non-interactively with current flags |
+| `--no-pkgs` | Skip system package installation |
 | `--no-build` | Skip `cargo build --release` |
-| `--no-icons` | Skip downloading the base `Colloid-Nord` icon theme if missing |
-| `--with-webapps` | Also install frameless Wayland GPU WebApps (`brave-origin`, `brave-browser`, `chromium`, or `google-chrome`) |
-| `--with-mango-patches` | Also clone, patch, build, and install patched MangoWM `0.19.13` into `/usr/local/bin` via [`scripts/build-patched-mango.sh`](scripts/build-patched-mango.sh) |
+| `--no-icons` | Skip `Colloid-Nord` base icons & `Colloid-Nord-Yaru-Blue` overlay |
+| `--no-gtk` | Skip GTK3/GTK4 configs & `Colloid-Grey-Dark-Nord` system theme |
+| `--no-ghostty` | Skip Ghostty config & themes |
+| `--no-mako` | Skip Mako notification daemon config |
+| `--no-themes` | Skip all GTK, Ghostty, and Mako theme files (`--no-gtk --no-ghostty --no-mako`) |
+| `--no-gsettings` | Skip GNOME/GTK `gsettings` updates |
+| `--with-webapps` | Install frameless Wayland GPU WebApps (`brave-origin`, `brave-browser`, `chromium`, or `google-chrome`) |
+| `--with-mango-patches` | Clone, patch, build, and install patched MangoWM `0.19.13` into `/usr/local/bin` via [`scripts/build-patched-mango.sh`](scripts/build-patched-mango.sh) |
+
+### What `install.sh` Touches (and How `uninstall.sh` Reverts It)
+
+| Component | Target Paths Modified | Existing User Data Safety | Reverted by `uninstall.sh` |
+| :--- | :--- | :--- | :--- |
+| **Rust Shell Binary** | `~/.config/mango/mango-shell-rs/target/release/mango-shell-rs` | Self-contained inside repo | Stopped cleanly; repo kept or removed with `--remove-repo` / `--purge` |
+| **Patched MangoWM** | `/usr/local/bin/mango`, `/usr/local/bin/mmsg` | Leaves `/usr/bin/mango` package untouched | Removed if installed by `mango-shell` (or via `--remove-patched-mango`) |
+| **Icons** | `~/.local/share/icons/Colloid-Nord*`, `Colloid-Nord-Yaru-Blue` | Pre-existing `Colloid-Nord*` themes are preserved and not deleted on uninstall | Restores pre-existing overlay backup; deletes newly added base icons only if `mango-shell` installed them |
+| **GTK3 / GTK4 / Theme** | Managed files in `~/.config/gtk-3.0/`, `~/.config/gtk-4.0/`, `~/.local/share/themes/Colloid-Grey-Dark-Nord` | File-level backup; unrelated user files (e.g. custom CSS) are untouched | Exact pre-install files restored; newly added files removed |
+| **Ghostty & Mako** | `~/.config/ghostty/config.ghostty`, `themes/Neutral *`, `~/.config/mako/config` | Existing configs backed up verbatim; other Ghostty themes untouched | Exact pre-install configs restored; newly added files removed |
+| **`gsettings`** | `org.gnome.desktop.interface` (`color-scheme`, `gtk-theme`, `icon-theme`, fonts, `cursor-theme`), `TextEditor.recolor-window` | Previous values saved to `gsettings.tsv` before changing | Restored to exact previous values (or reset if previously unset) |
+| **WebApps** *(opt-in)* | `~/.local/bin/*-webapp`, `~/.local/share/applications/*-webapp.desktop` | Browser profiles & user data are never modified | Removes launchers & `.desktop` files only; browser profiles always kept |
 
 To build and install only the patched MangoWM compositor binary (automatically cleaning up temporary build dependencies on Fedora):
 
@@ -115,6 +154,26 @@ git pull
 (cd mango-shell-rs && cargo build --release)
 ./scripts/mango-shell restart
 ```
+
+---
+
+## Clean Uninstallation (Zero Traces)
+
+[`uninstall.sh`](uninstall.sh) uses the backup snapshot in `~/.local/state/mango-shell/backups/latest` (`entries.tsv`, `gsettings.tsv`, `manifest.env`) to cleanly reverse what `install.sh` changed without deleting unrelated user files:
+
+```bash
+# 1. Preview every restore & removal action first (modifies nothing)
+~/.config/mango/uninstall.sh --dry-run
+
+# 2. Interactive uninstall (restores configs + gsettings, prompts before removing icons/binaries/repo)
+~/.config/mango/uninstall.sh
+
+# 3. Complete zero-trace removal (restores configs + gsettings, removes repo, backups, WebApp launchers & /usr/local/bin/mango)
+~/.config/mango/uninstall.sh --purge
+```
+
+- **Safe by default:** `--remove-repo` and `--purge-backups` default to **No** in interactive mode and require explicit flags in `-y`/`--yes` mode.
+- **Browser profiles stay safe:** Removing WebApps only deletes `~/.local/bin/*-webapp` and `~/.local/share/applications/*-webapp.desktop`; your browser profiles and logins are never touched.
 
 ---
 
@@ -208,7 +267,8 @@ Trackpad gestures (`3-finger` workspace swipe/overview, `4-finger` directional f
 ```text
 .
 ├── config.conf                  # MangoWM compositor, monitor, blur, gesture & keybind config
-├── install.sh                   # Standalone distro-agnostic installer (Arch, Fedora, Debian, openSUSE)
+├── install.sh                   # Interactive, backup-safe distro-agnostic installer (Arch, Fedora, Debian, openSUSE)
+├── uninstall.sh                 # Backup-restoring, zero-trace uninstaller (--dry-run, --purge)
 ├── LICENSE                      # GNU General Public License v3.0 (GPL-3.0)
 ├── THIRD_PARTY_LICENSES.md      # Attribution & licenses for bundled Colloid (GPL-3.0) and Yaru (CC BY-SA 4.0) assets
 ├── patches/
