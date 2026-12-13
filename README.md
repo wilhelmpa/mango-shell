@@ -8,6 +8,18 @@
 
 A lightweight, GPU-conscious **standalone Wayland Desktop Shell, Panel & Dock** for [MangoWM](https://github.com/mangowm/mango), written in **Rust** around a single `calloop` + `smithay-client-toolkit` event-loop daemon (`mango-shell-rs`). Combines a configurable layer-shell bar & workspace switcher, app launcher, multi-monitor Display/Scale/Night Light controls, PipeWire audio mixer, NetworkManager UI, desktop icons, compositor blur/theme sync, custom 4K wallpapers, and bundled MangoWM patches.
 
+![mango-shell Desktop, Glass Edge Bar & Design Panel](docs/screenshots/wallpapers.webp)
+
+---
+
+## Screenshots
+
+| App Launcher Grid | Display, Scale & Night Light |
+| :---: | :---: |
+| ![Application Launcher](docs/screenshots/apps.webp) | ![Display & Monitors Popup](docs/screenshots/display.webp) |
+| **Fan & Thermal Curves (EC / hwmon)** | **Floating Vertical Edge Bar & Power Menu** |
+| ![Fan & Thermal Control](docs/screenshots/fan.webp) | ![Floating Left Bar & Power Menu](docs/screenshots/vertical-bar.webp) |
+
 ---
 
 ## Features
@@ -308,6 +320,7 @@ Trackpad gestures (`3-finger` workspace swipe/overview, `4-finger` directional f
 │   ├── power-menu.sh            # Standalone fuzzel power menu fallback
 │   └── power-profile.sh         # Multi-standard power profile CLI (UPower / hadess / ACPI platform_profile)
 ├── dotfiles/                    # Tracked GTK3, GTK4, Colloid-Grey-Dark-Nord, Colloid-Nord-Yaru-Blue icons, Ghostty & Mako configs
+├── docs/screenshots/            # README showcase screenshots (WebP)
 ├── wallpapers/                  # 32 bundled 4K raster wallpapers + 12 tintable SVGs (wallpapers/svg/)
 └── webapps/
     └── install-webapps.sh       # Frameless Wayland GPU WebApp installer

@@ -136,7 +136,7 @@ if [ "$NO_GTK" -eq 0 ]; then
   set_manifest_var "INSTALLED_GTK" "1"
 fi
 
-# Colloid-Nord-Yaru-Blue folder & Files/Hermes icon overlay
+# Colloid-Nord-Yaru-Blue folder & Files icon overlay
 ICON_DST="$HOME/.local/share/icons/Colloid-Nord-Yaru-Blue"
 ICON_BACKUP="$HOME/.local/share/icons/.Colloid-Nord-Yaru-Blue-places-orig"
 if [ "$NO_ICONS" -eq 0 ] && [ -d "$DOTFILES_DIR/icons/Colloid-Nord-Yaru-Blue" ]; then
