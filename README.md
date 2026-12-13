@@ -6,57 +6,74 @@
 ![Linux](https://img.shields.io/badge/Linux-Arch%20%7C%20Fedora%20%7C%20Debian%20%7C%20openSUSE-informational?style=flat-square&logo=linux)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg?style=flat-square)](LICENSE)
 
-A lightweight, GPU-conscious **standalone Wayland Desktop Shell, Panel & Dock** for [MangoWM](https://github.com/mangowm/mango), written in **Rust** around a single `calloop` + `smithay-client-toolkit` event-loop daemon (`mango-shell-rs`). Combines a configurable layer-shell bar & workspace switcher, app launcher, multi-monitor Display/Scale/Night Light controls, PipeWire audio mixer, NetworkManager UI, desktop icons, compositor blur/theme sync, custom 4K wallpapers, and bundled MangoWM patches.
+A lightweight, **performance-tuned standalone Wayland Desktop Shell, Panel & Dock** for [MangoWM](https://github.com/mangowm/mango), written in **Rust** around a single `calloop` + `smithay-client-toolkit` event-loop daemon (`mango-shell-rs`). Combines minimal frosted-glass compositor blur, live adaptive GTK4/GTK3/Ghostty/Mako theming, folder accent tinting, workspace naming & drag-and-drop, multi-monitor Display/Scale/Night Light controls, PipeWire audio mixing, NetworkManager UI, desktop icons, and bundled MangoWM patches.
 
-![mango-shell Desktop, Glass Edge Bar & Design Panel](docs/screenshots/wallpapers.webp)
+![mango-shell Frosted Glass, GTK4 Theme Sync & Edge Bar](docs/screenshots/hero-glass.webp)
 
 ---
 
 ## Screenshots
 
-| App Launcher Grid | Display, Scale & Night Light |
+| Minimal Floating Bar & Neon Frosted Glass | Adaptive Glass & Design Control Center |
 | :---: | :---: |
+| ![Minimal Floating Bar & Neon Frosted Glass](docs/screenshots/glass-minimal.webp) | ![Vibrant Adaptive Glass & Design Panel](docs/screenshots/design-panel-pop.webp) |
+| **Application Launcher Grid & Search** | **Display, Scale, Resolution & Night Light** |
 | ![Application Launcher](docs/screenshots/apps.webp) | ![Display & Monitors Popup](docs/screenshots/display.webp) |
 | **Fan & Thermal Curves (EC / hwmon)** | **Floating Vertical Edge Bar & Power Menu** |
 | ![Fan & Thermal Control](docs/screenshots/fan.webp) | ![Floating Left Bar & Power Menu](docs/screenshots/vertical-bar.webp) |
 
 ---
 
+## Performance & Architecture
+
+Designed from the ground up in **Rust** for ultra-low idle CPU usage, instant input latency, and minimal memory overhead on multi-monitor 4K HiDPI desktops:
+
+- **Single Event-Driven Daemon:** Built on `calloop`, `smithay-client-toolkit`, `tiny-skia`, `cosmic-text`, and `resvg` — no Electron, WebView, GTK widget tree, or heavyweight runtime processes behind the shell itself.
+- **Zero-Poll Wayland & Compositor Sync:** Subscribes to MangoWM's persistent `mmsg -w` event stream and paces redraws strictly via `wl_surface::frame` callbacks (`frame_pending`), keeping idle CPU near `0%`.
+- **Dirty-Tile Swizzle & Canvas Reuse:** Reuses offscreen `cached_canvas` surfaces across frames and updates Wayland SHM buffers incrementally with tile-level damage bitmasks (`rgba_pm_to_bgra_tiles`) instead of re-copying full 4K framebuffers.
+- **Non-Blocking Background I/O:** NetworkManager scans, PipeWire introspection, `.ics` calendar sync, IMAP mail checks, DRM/DDC-CI probes, and thumbnail decoding run on dedicated background workers so UI clicks and animations never stutter.
+- **Smart Animation Pacing & Memory Cap:** Procedural wallpaper micro-animations render only small affected strips (`wp_anim.rs`) and automatically pause during window moves/resizes; `mallopt(M_ARENA_MAX, 2)` caps glibc arena fragmentation under HiDPI workloads.
+- **Zero Cursor-Warp Desktop Interactions:** **Minimize** and **Show Desktop** preserve your exact cursor position across multi-monitor HiDPI setups via `MinimizePositionTracker` and virtual pointer restoration.
+
+---
+
 ## Features
 
-- **Edge Bar (`bar.rs`)**
-  - Configurable placement on **Top, Bottom, Left, or Right** monitor edges.
-  - Three bar styles: **Full Width**, **Floating** (configurable margin and corner radius), and **Dock** (compact pill).
-  - Workspace switcher with **drag-and-drop reordering** synchronized to MangoWM, custom workspace names, optional workspace numbers, optional per-workspace app icons, and layout indicator (`Tile`, `Monocle`, `Deck`, `Vertical`, `Right Tile`).
-  - Integrated media pill (MPRIS Play/Pause, Next, Previous), **Show Desktop** button, cursor-preserving window minimize/restore (`mango-shell minimize` / `restore-minimized`), notification dot on the clock pill, and minimized window indicator.
-- **Design & Glass Panel (`menu.rs`, `theme.rs`)**
-  - 4-tab control center (*Wallpapers*, *Colors & Glass*, *Layout & Font*, *Widgets*) with live previews and persistence in `shell-config.json` & `theme.json`.
-  - Per-widget bar configuration (*Widgets* tab, grouped into *System & Hardware*, *Shell & Utilities*, and *Quick Actions*) with independent **Show/Hide** and **Label On/Icon Only** toggles plus automatic hardware detection (unavailable Brightness, Power Profile, or Fan pills auto-hide from the bar without errors).
-  - Dynamic symbolic status icons across Power Mode, Brightness (low/half/full sun), Audio (mute/low/mid/high speaker), Fan (off/normal/mid/high), and Network (Ethernet, Wi-Fi signal bars, Offline).
-  - Real-time glass tuning (Bar Opacity, Surface Opacity, Bar Scrim, plus compositor blur noise/brightness/saturation synced with MangoWM).
-  - **Adaptive**, **Dark**, and **Light** modes with 12 accent presets synced automatically across `mango-shell-rs`, **GTK4**, **GTK3**, **Ghostty**, and **Mako**.
-  - Built-in **Colloid folder icon accent tinting** (original, adaptive wallpaper color, or custom hue/presets) and live `gtk-4.0` CSS color tokens.
-  - Outer **Hot Corners** (top-left/top-right 3×3 Workspace Overview, bottom-left/bottom-right Show Desktop) and window border radius / gap synchronization.
-- **Bundled 4K Wallpapers & Live Animations (`wp_anim.rs`)**
-  - **32 curated 4K wallpapers** bundled in `wallpapers/` (cozy lofi scenes, alpine mist, Nordic grain, obsidian architecture) plus **12 tintable SVG sources** in `wallpapers/svg/` rendered via `scripts/render-svg-dither.py` with Floyd-Steinberg dithering to prevent gradient banding.
-  - Optional hardware-friendly procedural animated overlays for lofi scenes (flickering fireplace, steam, ambient rain/glow) and adaptive accent extraction via `scripts/wallpaper-theme.py`.
-- **Launcher, Search & System Popups (`menu.rs`, `system.rs`)**
-  - Application launcher (`Super + Space`) with frecency sorting, inline math evaluator, and fast user file search (`Desktop`, `Documents`, `Downloads` — including German XDG folder fallbacks).
-  - Native **NetworkManager (`nmcli`)** popover (Wi-Fi toggle, scan, active IP/VPN badge, inline password prompt, wired Ethernet connect, and `nm-connection-editor` shortcut), **PipeWire / WirePlumber** audio sink & app stream mixer, **Display & Monitors** popover (internal `/sys/class/backlight/*` & DDC/CI **Brightness slider**, native `wlr-gamma-control` **Night Light**, per-monitor **Scale presets**, **DRM resolution switcher**, and **Set Primary** persisted to `config.conf`), K12 EC / generic `hwmon` thermal & fan status/control, multi-standard power profile switcher (`UPower`, `power-profiles-daemon`, ACPI `platform_profile`), and unified rounded context & power menus.
-- **Calendar, Agenda & Email Notifications (`system.rs`, `scripts/mail-check.py`)**
-  - Interactive monthly calendar & upcoming agenda popup powered by private `.ics` feeds (`calendar-urls.local.json`, gitignored).
-  - Desktop notifications (`mako`) before events (*"Event in 10 min"* / *"Event starting now"*) and unread counter alerts across multiple IMAP accounts (`mail.local.json`, gitignored).
-- **Native Desktop Icons & 120 FPS Drag Ghost (`desktop.rs`)**
-  - Layer-shell desktop icon canvas (`~/Desktop` with `~/Schreibtisch` fallback) supporting rubber-band selection, keyboard/mouse drag repositioning, and context actions (New Folder, Open in Terminal, Copy/Duplicate, Trash, Open With).
-- **Capture Overlay (`capture.rs`)**
-  - Region, Monitor, or Window screenshots (`grim` -> `~/Pictures/Screenshots`) and screen recordings (`wf-recorder` -> `~/Videos/Recordings`) with instant clipboard copy and desktop alerts (`Print` / `Super + Shift + S`).
-- **Session Save & Reboot Restore (`session.rs`)**
-  - Captures open apps, workspace assignments, monitor layout, floating/maximized state, and Ghostty working directories into gitignored `saved-session.json` so sessions rebuild cleanly across restarts.
-- **Frameless GPU WebApps (`webapps/install-webapps.sh`)**
-  - Installer for standalone Chromium/Brave Wayland WebApps (YouTube, Gmail, Google Calendar, WhatsApp, Google Docs, Sheets, Slides) with Ozone Wayland & VA-API hardware acceleration flags.
-- **Bundled MangoWM Compositor Patches (`patches/`, `scripts/build-patched-mango.sh`)**
-  - **`mangowm-0.19.13-minimize-dir.patch`**: Bar-edge-aware minimize animations synchronized with `mango-shell` bar placement (`bottom`, `top`, `left`, `right`).
-  - **`mangowm-0.19.13-overview-workarea.patch`**: Fits the 3×3 workspace overview edge-to-edge into each monitor's usable work area (`mon->w`) with full cell/camera projection — automatically adapting to bar position (**Top / Bottom / Left / Right**), bar style (**Full / Floating / Dock**), and **Auto-Hide** (`exclusive_zone = 0`).
+### Edge Bar, Workspaces & Dock (`bar.rs`, `main.rs`)
+- **Flexible Placement & Styles:** Dock the bar on **Top, Bottom, Left, or Right** monitor edges in **Full Width**, **Floating** (configurable outer margin & corner radius), or compact **Dock** mode.
+- **Goth Corners & Auto-Hide:** Optional concave **Goth Corners** frame windows cleanly in Full Width mode; toggleable **Auto-Hide** reveals the bar automatically on edge hover or fullscreen triggers.
+- **Custom Workspace Naming & Display:** Assign custom per-monitor names (right-click any workspace pill or open the *Layout & Workspaces* popover) and independently toggle **Workspace Names**, **Numbers**, **Per-Workspace App Icons**, **Layout Symbol** (`Tile`, `Monocle`, `Deck`, `Vertical`, `Right Tile`), and **Dividers**.
+- **Drag-and-Drop Reordering:** Reorder workspaces (synced live into MangoWM tags) and reorder pinned/running dock icons via direct drag-and-drop.
+- **Integrated Taskbar & Context Menu:** Optional **Workspace Isolation** per workspace, 3 **Dock Icon Styles** (`Icon`, `Pill`, `Active`), configurable dock size, icon scale, and pill border radius, plus a unified right-click menu (*Pin/Unpin*, *Launch New*, *Focus*, *Minimize*, *Close*, *Isolate Workspaces*).
+- **Per-Monitor MPRIS Media & Quick Actions:**
+  - Independent per-monitor **MPRIS Media Pill** (Previous / Play-Pause / Next) tied to windows on each screen.
+  - **Audio:** Left-click mute toggle, right-click PipeWire mixer, scroll wheel `±5%` volume (up to `150%`).
+  - **Display / Brightness:** Left-click Display & Night Light popup, scroll wheel `±5%` brightness.
+  - **Power Profile / Wallpaper / Network / Layout:** Single-click quick actions (cycle power profile, open Design panel, open Network popover, open Layout/Workspaces) and right-click shortcuts (Power Profile popup, instant random wallpaper, `nm-connection-editor`, cycle window layout).
+  - **Clock & Alerts:** Live unread notification badge + Do Not Disturb indicator, **Show Desktop** button, **Minimized Windows** restore menu, and live **Stop Recording** pill.
+
+### 4-Tab Design, Glass & Widgets Control Center (`menu.rs`, `theme.rs`, `icons.rs`)
+- **Wallpapers Tab:** **38 curated 4K raster wallpapers** + **12 tintable SVGs** rasterized with Floyd-Steinberg dithering (`scripts/render-svg-dither.py`, preventing gradient banding), thumbnail grid, live search with blinking caret, **Random** picker, **Custom Folder** chooser & reset, per-SVG Hue/Saturation tinting, **Wallpaper Dimming** slider, and optional hardware-friendly **Procedural Lofi Animations** (`FireplaceCabin`, `CozyRain`, `StarryNight`).
+- **Colors & Glass Tab:** **Adaptive Wallpaper Palette** (automatic accent & tonal extraction via `wallpaper-theme.py`) or 12 manual presets; independent **Bar Opacity/Tone**, **Widget Opacity/Tone**, compositor **Blur Strength**, **Window Blur**, and **Window Opacity** synced directly into MangoWM (`window_sync_bar`); toggleable **Overlay Borders**, **Inner Borders**, and Auto/Custom border & text colors; **Colloid Folder Icon Accent Tinting** (`Original`, `Wallpaper Adaptive` updating live on wallpaper change, or custom presets); real-time theme & CSS synchronization across **mango-shell**, **GTK4** (`mango-wallpaper-colors.css`), **GTK3**, **Ghostty**, and **Mako**; one-click **Reset Defaults**.
+- **Layout & Font Tab:** Live controls for Bar Edge/Style, Goth Corners, Auto-Hide, Dock Size & Icon Style/Radius, Window Border Radius, Inner & Outer Window Gaps, Horizontal & Vertical Widget Padding, Font Scale & Weight, UI Icon Scale, and App Icon Scale.
+- **Widgets Tab:** Organized into **System & Hardware**, **Shell & Utilities**, and **Quick Actions** (*Displays*, *Audio*, *Network*, *Power*) with per-widget **Show/Hide** and **Label On / Icon Only** toggles, bulk controls, inline hardware status badges, and automatic bar auto-hide when sensors are absent.
+
+### Launcher, System Popups & Universal Hardware Backends (`menu.rs`, `system.rs`, `gamma.rs`)
+- **Application Launcher (`Super + Space`):** Switchable **Grid** (with or without app labels) and **List** views, frecency ranking, inline **math evaluator** (click result to copy), and instant local file search (`Desktop`, `Documents`, `Downloads`, with German XDG folder fallbacks).
+- **Display & Monitors:** Dual **Brightness** backend supporting internal laptop `/sys/class/backlight/*` (`brightnessctl` / sysfs) and external **DDC/CI** (`ddcutil`), native **`wlr-gamma-control` Night Light** (`3500K Warm`, `4500K Dusk`, `5500K Mild` + Kelvin slider), multi-monitor selector, fractional **Scale presets** (`1x`, `1.25x`, `1.5x`, `2x`), live **DRM Resolution** switcher, and **Set Primary** persisted into `config.conf`.
+- **NetworkManager (`nmcli`):** Wi-Fi radio toggle, network scan, signal strength bars, security indicators, inline password prompt, active IP & VPN badge, wired Ethernet connect/disconnect, and `nm-connection-editor` shortcut.
+- **Audio (`PipeWire / WirePlumber`):** Master volume slider, mute toggle, output sink switcher, and per-application stream mute/controls.
+- **Fan & Thermal Control:** Full GMKtec K12 EC fan control (`Auto (BIOS)`, *Custom Curve*, Fixed levels `0–5`, dual CPU & System RPM/temp) with automatic **generic Linux `hwmon`** read-only sensor fallback.
+- **Power Profiles & Session Power Menu:** Multi-standard backend (`UPower.PowerProfiles`, `net.hadess.PowerProfiles`, ACPI `/sys/firmware/acpi/platform_profile`) plus unified rounded **Session & Power** menu (*Suspend*, *Log Out*, *Restart*, *Shut Down*).
+- **Calendar, Agenda, Notification History & Email Alerts:** Monthly calendar & multi-feed `.ics` agenda (`calendar-urls.local.json`, gitignored) with `mako` pre-event notifications, interactive notification center (*Do Not Disturb*, click-to-focus, *Dismiss All*), and async IMAP unread alerts (`mail.local.json`, gitignored) + Gmail window-title fallback.
+
+### Desktop Icons, Capture, Session Restore & Compositor Patches
+- **Native Desktop Icons & 120 FPS Drag Ghost (`desktop.rs`):** Layer-shell desktop grid (`~/Desktop` / `~/Schreibtisch`) on the primary/first monitor with rubber-band selection, smooth cursor drag ghost, *New Folder*, *Open in Terminal*, *Copy/Cut/Paste*, *Duplicate*, *Sort by Name*, *Trash*, and *Empty Trash*.
+- **Capture Overlay (`capture.rs`):** `Print` / `Super + Shift + S` screenshot (`grim` -> `~/Pictures/Screenshots` + clipboard) and screen recording (`wf-recorder` -> `~/Videos/Recordings`) across **Region**, **Monitor**, or **Window** scopes.
+- **Session Save & Reboot Restore (`session.rs`):** Saves running apps, workspace assignments, monitor layout, tile ordering, floating/maximized state, and Ghostty working directories to gitignored `saved-session.json` with optional auto-restore.
+- **Outer Hot Corners (`main.rs`):** Invisible `4×4 px` `Layer::Overlay` sensors on the outermost monitor corners (`550 ms` debounce) for 3×3 Workspace Overview (top corners) and cursor-preserving Show Desktop (bottom corners).
+- **Frameless GPU WebApps (`webapps/install-webapps.sh`):** Optional standalone Wayland WebApp installer (YouTube, Gmail, Google Calendar, WhatsApp, Google Docs, Sheets, Slides) with Ozone Wayland & VA-API acceleration.
+- **Bundled MangoWM Compositor Patches (`patches/`, `scripts/build-patched-mango.sh`):** **`mangowm-0.19.13-minimize-dir.patch`** (bar-edge-aware minimize slide directions) and **`mangowm-0.19.13-overview-workarea.patch`** (edge-to-edge 3×3 overview fitted to each monitor's work area across Top/Bottom/Left/Right bars, Floating/Dock styles, and Auto-Hide).
 
 ---
 
@@ -321,7 +338,7 @@ Trackpad gestures (`3-finger` workspace swipe/overview, `4-finger` directional f
 │   └── power-profile.sh         # Multi-standard power profile CLI (UPower / hadess / ACPI platform_profile)
 ├── dotfiles/                    # Tracked GTK3, GTK4, Colloid-Grey-Dark-Nord, Colloid-Nord-Yaru-Blue icons, Ghostty & Mako configs
 ├── docs/screenshots/            # README showcase screenshots (WebP)
-├── wallpapers/                  # 32 bundled 4K raster wallpapers + 12 tintable SVGs (wallpapers/svg/)
+├── wallpapers/                  # 38 bundled 4K raster wallpapers + 12 tintable SVGs (wallpapers/svg/)
 └── webapps/
     └── install-webapps.sh       # Frameless Wayland GPU WebApp installer
 ```
